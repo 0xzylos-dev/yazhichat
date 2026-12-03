@@ -1,0 +1,935 @@
+Modern Realtime YazhiChat Platform — Detailed Consolidated Specification
+----------------------------------------------------------------------------------------------------
+
+MODERN REALTIME YAZHICHAT PLATFORM
+Detailed Product + Architecture + Permission + Reward System Specification
+Consolidated agreed requirements — implementation reference
+
+1. System Definition
+====================
+
+Build an independent modern realtime YazhiChat website with approximately 5,000 registered accounts
+and a planning target of 300–400 actual concurrent users. The platform is designed around realtime
+communication, temporary public chat, persistent private messaging, hierarchical moderation, media,
+leaderboards and bounded reward features. The initial deployment must avoid a VPS and use free-tier
+services.
+The most important architectural rule is to separate temporary realtime state from durable data. The
+public room is intentionally temporary, so it belongs in the Node.js process memory and should not
+generate a database write for every public message. Durable account, private-message, permission and
+reward data belongs in MongoDB. Binary media belongs in object storage.
+
+2. Target Architecture
+======================
+
+                         ┌─────────────────────────────┐
+                         │        React + Vite          │
+                         │       Frontend Web App       │
+                         └──────────────┬──────────────┘
+                                        │ HTTPS / WebSocket
+                                        ▼
+                         ┌─────────────────────────────┐
+                         │   Node.js + Express          │
+                         │   Socket.IO                  │
+                         │   Authentication             │
+                         │   Authorization              │
+                         │   Chat / Notifications       │
+                         └───────┬─────────────┬───────┘
+                                 │             │
+                    durable data │             │ realtime / temporary
+                                 ▼             ▼
+                    ┌──────────────────┐   ┌──────────────────┐
+                    │ MongoDB Atlas     │   │ Node.js RAM      │
+                    │                  │   │                  │
+                    │ Accounts         │   │ Public 500 msgs │
+                    │ Roles            │   │ Online users     │
+                    │ Permissions      │   │ Typing state     │
+                    │ Private messages │   │ Temporary state  │
+                    │ Unread state     │   └──────────────────┘
+                    │ Leaderboard data │
+                    │ Rewards          │
+                    └──────────────────┘
+                                 │
+                                 │ media metadata
+                                 ▼
+                    ┌──────────────────────────┐
+                    │      Cloudflare R2       │
+                    │ Profile images / BGM      │
+                    │ Stickers / media assets   │
+                    └──────────────────────────┘
+
+             Redis: NOT USED INITIALLY
+             Add later only if multiple backend instances require
+             cross-server coordination.
+
+
+3. Component Responsibilities
+=============================
+
+
++------------+-------------------------------------------------------+-----------------------------+
+| Component  | Primary responsibility                                | Must NOT be used for        |
++============+=======================================================+=============================+
+| React +    | Chat UI, profiles, mentions, panels, leaderboards,    | Security authority. Hiding  |
+| Vite       | media rendering, local interaction state.             | a button does not grant     |
+| frontend   |                                                       | security.                   |
++------------+-------------------------------------------------------+-----------------------------+
+| Cloudflare | Serve the static frontend.                            | Persistent                  |
+| Pages      |                                                       | Node.js/Socket.IO server.   |
++------------+-------------------------------------------------------+-----------------------------+
+| Node.js +  | HTTP APIs, authentication, authorization, validation, | Permanent storage of large  |
+| Express    | account operations and administrative APIs.           | media.                      |
++------------+-------------------------------------------------------+-----------------------------+
+| Socket.IO  | Realtime messages, online state, typing indicators,   | Durable storage.            |
+|            | targeted mention notifications and realtime updates.  |                             |
++------------+-------------------------------------------------------+-----------------------------+
+| Node.js    | Latest 500 public messages, online/presence state and | Private-message persistence |
+| RAM        | temporary realtime state.                             | or long-term records.       |
++------------+-------------------------------------------------------+-----------------------------+
+| MongoDB    | Accounts, roles, permissions, private conversations,  | Every public chat message   |
+| Atlas      | unread state, statistics, achievements and reward     | or binary media.            |
+|            | configuration.                                        |                             |
++------------+-------------------------------------------------------+-----------------------------+
+| Cloudflare | Profile pictures, BGM, stickers and other allowed     | User/account/business       |
+| R2         | media objects.                                        | logic.                      |
++------------+-------------------------------------------------------+-----------------------------+
+| Redis      | Not required for the first single-backend deployment. | Per-message storage in the  |
+|            | Later: cross-server pub/sub, distributed              | initial architecture.       |
+|            | presence/rate limiting.                               |                             |
++------------+-------------------------------------------------------+-----------------------------+
+
+
+
+4. Why Realtime Chat Does Not Mean Millions of Database Operations
+==================================================================
+
+A common misconception is that if 400 users receive a message, the application must perform 400
+database writes. That is not necessary. Socket.IO can broadcast one event from the backend to all
+connected clients. The network fan-out happens in the realtime layer; it is not equivalent to 400
+MongoDB writes.
+Example:
+A sends one public message.
+
+A → Node.js/Socket.IO → public room
+                         ├── B
+                         ├── C
+                         ├── D
+                         └── ...connected clients
+
+MongoDB writes: 1 durable public-message archive record.
+Redis commands: 0 in the initial architecture.
+Node RAM: message is added to the current-day rolling 500-message buffer.
+At 00:00 Asia/Kolkata, the live buffer is cleared; archived records remain.
+This is why Redis is not required merely because the site is realtime. Redis becomes useful when the
+backend is split across multiple Node.js instances and those instances need shared coordination.
+
+5. Public Main Chat
+===================
+
+
++---------------+----------------------------------------------------------------------------------+
+| Requirement   | Decision                                                                         |
++===============+==================================================================================+
+| Persistence   | Full-datetime message archive in MongoDB; retain records indefinitely.           |
++---------------+----------------------------------------------------------------------------------+
+| History limit | Latest 500 messages from the current Asia/Kolkata calendar day.                  |
++---------------+----------------------------------------------------------------------------------+
+| Storage       | Current-day live buffer in Node.js; durable archive in MongoDB.                  |
++---------------+----------------------------------------------------------------------------------+
+| Overflow      | When message 501 arrives, remove the oldest message.                             |
++---------------+----------------------------------------------------------------------------------+
+| Midnight      | Clear the live buffer at 00:00 Asia/Kolkata without deleting archived records.    |
+| Reset         |                                                                                  |
+| Restart       | Restore the latest 500 archived messages for the current lounge day.             |
+| behavior      |                                                                                  |
++---------------+----------------------------------------------------------------------------------+
+| Realtime      | Socket.IO broadcast.                                                             |
+| delivery      |                                                                                  |
++---------------+----------------------------------------------------------------------------------+
+| Typing/online | Temporary Node.js memory.                                                        |
+| state         |                                                                                  |
++---------------+----------------------------------------------------------------------------------+
+| Moderation    | Moderators/admins can remove or restrict messages/users according to             |
+|               | permissions; moderation records can be audited separately.                       |
++---------------+----------------------------------------------------------------------------------+
+
+For badge testing, the database seed data includes test users for roles that do not
+have regular sample accounts (including Patrol and Guest) and idempotently stores
+three current-day Main Lounge sample messages for every role.
+
+
+
+6. Public Message Lifecycle
+===========================
+
+1. Client sends message through Socket.IO.
+2. Backend authenticates the sender/session.
+3. Backend validates message length, content type, rate limits and mentions.
+4. Backend normalizes the structured message.
+5. Backend archives the message with its full ISO timestamp in MongoDB.
+6. Message is appended to the current-day in-memory 500-message rolling buffer.
+7. Socket.IO broadcasts the message to the public room.
+8. If mentions exist, targeted notification events are sent to the mentioned users.
+9. At 00:00 Asia/Kolkata, the live buffer is cleared while the archive is retained.
+The frontend should never be trusted to decide whether a user is allowed to perform a privileged
+action. The backend performs the final authorization check.
+
+7. Mention / Tagging System
+===========================
+
+A user can tap another user's name in the public message list. The selected username is inserted
+into the message input as an @mention. Typing @ can also open a user suggestion list.
+User taps B
+      ↓
+Input becomes:
+@B |
+
+User types:
+@B are you coming?
+
+Structured message:
+{
+  text: "@B are you coming?",
+  mentions: [
+    { userId: "B", displayName: "B" }
+  ]
+}
+The backend validates that the mentioned user exists and that the mention is valid. The visible
+message is broadcast normally, while the mentioned user receives an additional targeted
+notification.
+
+8. Per-User Mention Rendering Example
+=====================================
+
+
++--------------+-----------------------------------------------+----------------------------------+
+| Viewer       | What they see                                 | Notification                     |
++==============+===============================================+==================================+
+| A (sender)   | A: @B are you coming?                         | No self-notification required.   |
++--------------+-----------------------------------------------+----------------------------------+
+| B (mentioned | A: @B are you coming? — only @B/B's name is   | Notification event + sound +     |
+| user)        | visually highlighted.                         | mention indicator.               |
++--------------+-----------------------------------------------+----------------------------------+
+| C            | A: @B are you coming? — completely normal     | None.                            |
+|              | message styling.                              |                                  |
++--------------+-----------------------------------------------+----------------------------------+
+| S            | A: @B are you coming? — completely normal     | None.                            |
+|              | message styling.                              |                                  |
++--------------+-----------------------------------------------+----------------------------------+
+
+
+The message itself is not duplicated into separate database records for A, B, C and S. One normal
+room event is broadcast, plus a small targeted notification event to B.
+
+9. Rich Chat Features
+=====================
+
+
++-------------+------------------------------------+-------------------------------------------------+
+| Feature     | Expected behavior                  | Storage/processing                              |
++=============+====================================+=================================================+
+| Emoji       | Normal inline emoji support.       | No special server storage required.             |
++-------------+------------------------------------+-------------------------------------------------+
+| Stickers    | Sticker picker and sticker         | Sticker assets in R2; message contains sticker  |
+|             | messages.                          | ID/metadata.                                    |
++-------------+------------------------------------+-------------------------------------------------+
+| GIFs        | GIF picker and GIF messages.       | Approved GIF URL/asset reference; do not store  |
+|             |                                    | binary in MongoDB.                              |
++-------------+------------------------------------+-------------------------------------------------+
+| GIF URL     | Pasting a supported GIF URL can    | Validate URL and render safely; avoid blind     |
+|             | render the GIF inline.             | server-side fetching.                           |
++-------------+------------------------------------+-------------------------------------------------+
+| YouTube URL | Recognize supported YouTube links  | Use safe/official embedding rather than         |
+|             | and render an embedded player.     | downloading/rehosting the video.                |
++-------------+------------------------------------+-------------------------------------------------+
+| Image/media | Recognize supported direct media   | Use URL validation and browser security         |
+| URL         | URLs and render inline where safe. | controls.                                       |
++-------------+------------------------------------+-------------------------------------------------+
+| Normal URL  | Clickable link; preview can be     | Server-side preview generation is a later       |
+|             | added later.                       | feature to avoid unnecessary backend fetch      |
+|             |                                    | workload.                                       |
++-------------+------------------------------------+-------------------------------------------------+
+| Typing      | Realtime typing state.             | Node RAM/Socket.IO only.                        |
+| indicator   |                                    |                                                 |
++-------------+------------------------------------+-------------------------------------------------+
+| Online      | Realtime online/offline presence.  | Node RAM initially.                             |
+| indicator   |                                    |                                                 |
++-------------+------------------------------------+-------------------------------------------------+
+
+
+
+10. Private Messaging
+=====================
+
+
++---------------+---------------------------------------------------------------------------------+
+| Requirement   | Implementation                                                                  |
++===============+=================================================================================+
+| Type          | Persistent one-to-one private conversations.                                    |
++---------------+---------------------------------------------------------------------------------+
+| Maximum       | 100 messages per conversation.                                                  |
+| history       |                                                                                 |
++---------------+---------------------------------------------------------------------------------+
+| Storage       | MongoDB.                                                                        |
++---------------+---------------------------------------------------------------------------------+
+| Unread state  | Persistent until the recipient opens the conversation.                          |
++---------------+---------------------------------------------------------------------------------+
+| Clear Chat    | Manual user action; clears/removes the user's conversation history according to |
+|               | the chosen data model.                                                          |
++---------------+---------------------------------------------------------------------------------+
+| Realtime      | Socket.IO.                                                                      |
+| delivery      |                                                                                 |
++---------------+---------------------------------------------------------------------------------+
+| Public vs     | Public messages are temporary; private messages are durable.                    |
+| private       |                                                                                 |
++---------------+---------------------------------------------------------------------------------+
+| Media         | Only metadata/reference in MongoDB; binary media remains in R2 if supported     |
+|               | later.                                                                          |
++---------------+---------------------------------------------------------------------------------+
+
+
+
+11. Account and Media Limits
+============================
+
+
++-----------------+--------------------------------------------+----------------------------------+
+| Item            | Agreed planning rule                       | Example at 5,000 accounts        |
++=================+============================================+==================================+
+| Registered      | ~5,000 total.                              | 5,000 account records.           |
+| accounts        |                                            |                                  |
++-----------------+--------------------------------------------+----------------------------------+
+| Base account    | ~5 KB planning allowance.                  | ~25 MB before indexes/overhead.  |
+| metadata        |                                            |                                  |
++-----------------+--------------------------------------------+----------------------------------+
+| Profile picture | ~500 KB maximum per account.               | Worst-case ~2.5 GB of profile    |
+|                 |                                            | media.                           |
++-----------------+--------------------------------------------+----------------------------------+
+| BGM             | Maximum 3 MB per eligible account; one BGM | 3 MB × eligible accounts.        |
+|                 | per eligible account.                      |                                  |
++-----------------+--------------------------------------------+----------------------------------+
+| Total BGM pool  | 10 GB application-level maximum.           | BGM allocation must stop at the  |
+|                 |                                            | configured quota.                |
++-----------------+--------------------------------------------+----------------------------------+
+| Binary media in | Not allowed.                               | MongoDB stores                   |
+| MongoDB         |                                            | metadata/references only.        |
++-----------------+--------------------------------------------+----------------------------------+
+
+
+Important free-tier storage distinction: Cloudflare R2's free storage allowance is 10 GB total. If
+profile images consume up to ~2.5 GB and the application separately allows a full 10 GB BGM pool,
+the absolute combined media volume could reach ~12.5 GB. If strict $0 storage is mandatory, the
+combined R2 allocation must remain within the current free allowance.
+
+12. Authority Hierarchy
+=======================
+
+The authority hierarchy is separate from leaderboard ranking. A high leaderboard position never
+automatically grants administrative authority.
+
++------------+----------------+-----------------+------------------------------------+-----------------------------+
+| Rank       | Authority      | Panel/UI        | Typical powers                     | Explicit limits             |
+|            | level          |                 |                                    |                             |
++============+================+=================+====================================+=============================+
+| OWNER      | Highest        | Full            | Full site control; manage          | Only Owner-level actions    |
+|            | authority.     | Owner/Admin     | admins/moderators/users; security  | can modify                  |
+|            |                | panel.          | and core settings; moderation;     | ownership/security-critical |
+|            |                |                 | reward configuration;              | settings.                   |
+|            |                |                 | ownership/security-critical        |                             |
+|            |                |                 | controls.                          |                             |
++------------+----------------+-----------------+------------------------------------+-----------------------------+
+| ADMIN      | High           | Full Admin      | Manage moderators; manage users;   | Cannot perform Owner-only   |
+|            | administrative | panel, but      | moderation; reports; permitted     | operations or modify Owner  |
+|            | authority.     | narrower than   | site/reward settings.              | authority.                  |
+|            |                | Owner.          |                                    |                             |
++------------+----------------+-----------------+------------------------------------+-----------------------------+
+| MODERATOR  | Operational    | Moderator       | Handle reports; delete/modify      | No admin management,        |
+|            | moderation     | panel.          | permitted chat messages; mute      | ownership control or core   |
+|            | authority.     |                 | users; apply temporary             | site configuration.         |
+|            |                |                 | restrictions; moderation           |                             |
+|            |                |                 | workflows.                         |                             |
++------------+----------------+-----------------+------------------------------------+-----------------------------+
+| RANKED     | Enhanced       | Ranked features | Ranked badge, BGM eligibility,     | Cannot moderate, ban or     |
+| USER       | normal-user    | only; no        | profile customization and reward   | administer users unless     |
+|            | status, not    | moderation      | perks.                             | separately granted an       |
+|            | administrative | panel by        |                                    | explicit permission.        |
+|            | authority.     | default.        |                                    |                             |
++------------+----------------+-----------------+------------------------------------+-----------------------------+
+| REGISTERED | Standard       | Normal          | Public chat, PM, mentions,         | No administrative or        |
+| USER       | account.       | account/profile | stickers/GIFs and standard profile | moderation authority.       |
+|            |                | controls.       | features.                          |                             |
++------------+----------------+-----------------+------------------------------------+-----------------------------+
+| GUEST      | Lowest access. | Guest-level     | Limited public chat access and     | No account-level            |
+|            |                | chat UI.        | temporary identity.                | persistence, PM or          |
+|            |                |                 |                                    | administrative features.    |
++------------+----------------+-----------------+------------------------------------+-----------------------------+
+
+
+YAZHI_SHARKS replaces the former YAZHI_KINGS and YAZHI_WOLFS membership ranks
+and uses the Sharks badge animation. RJ (Radio Jacky) and DJ are lounge staff
+roles with matching permissions: public chat and FM control only, without
+moderation or other staff-control permissions. Each role has its own animated
+badge, and DJ-authored messages appear in the Main Lounge.
+The FM panel is available from the Main Lounge and private-chat composers.
+RJ and DJ can save or clear one shared station using a direct HTTPS audio
+stream URL; members can listen with their local player controls.
+
+
+
+13. Control Hierarchy — Concrete UI Examples
+============================================
+
+
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Feature / Action               | Owner  | Admin            | Moderator       | Ranked | Registered | Guest  |
++================================+========+==================+=================+========+============+========+
+| Public chat                    | ✓      | ✓                | ✓               | ✓      | ✓          | ✓      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Private messages               | ✓      | ✓                | ✓               | ✓      | ✓          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Profile                        | ✓      | ✓                | ✓               | ✓      | ✓          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| BGM                            | ✓      | ✓                | ✓               | ✓      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Delete own message             | ✓      | ✓                | ✓               | ✓      | ✓          | ✓      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Delete another user's message  | ✓      | ✓                | ✓               | —      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Mute user                      | ✓      | ✓                | ✓               | —      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Temporary restriction          | ✓      | ✓                | ✓               | —      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Ban user                       | ✓      | ✓                | Policy/assigned | —      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Reports panel                  | ✓      | ✓                | ✓               | —      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Moderator management           | ✓      | ✓                | —               | —      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Admin management               | ✓      | Owner-controlled | —               | —      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Reward configuration           | ✓      | Assigned         | —               | —      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Core site settings             | ✓      | Selected         | —               | —      | —          | —      |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+| Ownership/security-critical    | ✓      | —                | —               | —      | —          | —      |
+| controls                       |        |                  |                 |        |            |        |
++--------------------------------+--------+------------------+-----------------+--------+------------+--------+
+
+
+The exact Admin/Moderator permission matrix can be configured later, but the security model must
+remain explicit: the backend checks the authenticated user's role and permission before every
+privileged operation.
+
+14. Panel Degradation by Rank
+=============================
+
+OWNER
+┌──────────────────────────────┐
+│ OWNER PANEL                  │
+│ Users                        │
+│ Administrators               │
+│ Moderators                   │
+│ Ranked Users                 │
+│ Reports / Moderation         │
+│ Rewards / Leaderboards       │
+│ Media / BGM                  │
+│ Site Settings                │
+│ Security / System            │
+└──────────────────────────────┘
+
+ADMIN
+┌──────────────────────────────┐
+│ ADMIN PANEL                  │
+│ Users                        │
+│ Moderators                   │
+│ Reports / Moderation         │
+│ Rewards (assigned controls)  │
+└──────────────────────────────┘
+
+MODERATOR
+┌──────────────────────────────┐
+│ MODERATOR PANEL              │
+│ Reports                      │
+│ Chat Moderation              │
+│ Mutes / Restrictions         │
+│ Active Users                 │
+└──────────────────────────────┘
+
+RANKED
+No administration panel.
+Profile → Ranked perks / BGM / customization / rewards.
+
+REGISTERED
+Profile → Account / Preferences.
+
+GUEST
+Public chat only (within guest policy).
+
+15. Permission Model and Security
+=================================
+
+Role names are not enough. Implement permissions as explicit backend checks. A role can map to a set
+of allowed actions, while sensitive actions can additionally require a minimum authority level.
+Request
+  ↓
+Authenticate session/token
+  ↓
+Identify user + role
+  ↓
+Load/resolve permission
+  ↓
+Check target user's authority where applicable
+  ↓
+Allow action OR return 403
+  ↓
+Audit sensitive action
+  - Never rely on hidden frontend buttons as security.
+  - A user must not be able to modify an equal or higher-authority account.
+  - Owner-only operations require explicit Owner permission.
+  - Sensitive moderation/admin actions should record actor, target, action, time and relevant
+    reason/details.
+  - Use rate limits for messages, mentions, GIF/sticker actions, Gold generation and abuse-prone
+    endpoints.
+  - Validate upload type and file size before accepting media.
+  - Store secrets only in server-side environment variables/secrets.
+  - Use safe URL validation and CSP/embedding restrictions for external media.
+
+16. Leaderboard System
+======================
+
+Leaderboards provide recognition and rewards but do not change administrative authority. Multiple
+independent leaderboards can coexist.
+
++------------------+----------------------------------+-------------------------------------------+
+| Leaderboard      | Primary metric                   | Possible UI reward                        |
++==================+==================================+===========================================+
+| Top Liked        | Likes received.                  | Like milestone badge, profile effect.     |
+| Accounts         |                                  |                                           |
++------------------+----------------------------------+-------------------------------------------+
+| Top GIFs         | GIF activity/shared GIF          | GIF-related badge, extra bounded GIF      |
+|                  | performance.                     | allowance.                                |
++------------------+----------------------------------+-------------------------------------------+
+| Top Gold         | Gold earned.                     | Gold milestone badge, reward tier         |
+|                  |                                  | progress.                                 |
++------------------+----------------------------------+-------------------------------------------+
+| Top Chatters     | Valid/useful chat activity.      | Activity badge and bounded perks.         |
++------------------+----------------------------------+-------------------------------------------+
+| Top Ranked       | Daily activity and period bonuses. | Ranked tier/perks.                        |
++------------------+----------------------------------+-------------------------------------------+
+| Top Streak       | Active-day streak.               | Streak badge and cosmetic reward.         |
++------------------+----------------------------------+-------------------------------------------+
+| Overall          | Combined configured score.       | Overall position and reward tier.         |
++------------------+----------------------------------+-------------------------------------------+
+
+Top Ranked scoring rules
+------------------------
+
+- Each day: min(valid public-room messages, 100) * 0.22 + current streak * 0.55.
+- A valid public-room message follows the Top Chatters validity rules. Private messages
+  do not contribute to this daily message component.
+- Gifts received during a completed week/month contribute 10% of their catalog value
+  to the following week/month, respectively. They are credited once, after period close.
+- Weekly podium awards from every leaderboard category except Overall and Top Ranked:
+  1st = 100 points, 2nd = 50 points, 3rd = 25 points.
+- Monthly podium awards use 500, 300 and 150 points for 1st, 2nd and 3rd.
+- Top Liked, Top Gifts and Top Level are all-time-only views; their podiums use the
+  standings recorded at the end of the completed weekly/monthly period.
+- All-time Top Ranked accumulates daily points and all completed, paid gift and podium
+  bonuses. Period results are settled once and retained across server restarts.
+- New activity tracking starts when this scoring system is enabled; earlier activity is
+  not reconstructed from the limited chat buffer.
+
+Overall scoring rules
+---------------------
+
+- Only registered, non-banned accounts count as participants; Guest accounts are excluded.
+- For each source category, reverse rank points are participant count - category rank + 1.
+  Add those points across the included categories after applying the period multiplier.
+- Weekly includes categories with a weekly view and uses a 0.4 multiplier.
+- Monthly includes categories with a monthly view and uses a 0.6 multiplier.
+- All-time includes every category except Overall and uses a 0.8 multiplier.
+- Top Ranked is included as a source category. Top Liked, Top Gifts and Top Level
+  contribute only to all-time Overall because they have no weekly/monthly view.
+
+
+17. Leaderboard Periods
+=======================
+
+
++----------+-----------------------------------------------+-----------------------+
+| Period   | Purpose                                       | Example               |
++==========+===============================================+=======================+
+| Weekly   | Short-term competition and recurring rewards. | This week's top 10.   |
++----------+-----------------------------------------------+-----------------------+
+| Monthly  | Larger seasonal competition.                  | November leaderboard. |
++----------+-----------------------------------------------+-----------------------+
+| All-time | Long-term achievements and history.           | Lifetime top 100.     |
++----------+-----------------------------------------------+-----------------------+
+
+
+Scoring formulas should be configurable. Avoid rewarding unlimited raw message volume because it
+encourages spam. Use quality/validity rules, daily caps and anti-abuse controls where appropriate.
+
+18. Gold Currency
+=================
+
+Gold is an in-app reward currency. Users can earn it through controlled activities such as daily
+activity, valid engagement, likes received, approved events and other configured actions.
+Example:
+Daily activity        → small capped Gold reward
+Like received         → controlled reward
+Event participation   → configured reward
+Spam / repeated abuse → no reward / possible penalty
+
+All earning mechanisms should have limits so Gold cannot be generated without bound.
+Gold should not be directly tied to administrative authority. It is a progression/reward mechanism.
+
+19. Reward Tiers and Bounded Feature Allowances
+===============================================
+
+
++----------+----------------------------------------------------+-----------------------------------+
+| Tier     | Example allowance                                  | Purpose                           |
++==========+====================================================+===================================+
+| Bronze   | Basic bonus / badge.                               | Entry recognition.                |
++----------+----------------------------------------------------+-----------------------------------+
+| Silver   | Small increase in GIF/sticker/profile allowance.   | Encourage continued               |
+|          |                                                    | participation.                    |
++----------+----------------------------------------------------+-----------------------------------+
+| Gold     | Higher but bounded GIF/sticker allowance;          | Meaningful reward.                |
+|          | additional profile cosmetics.                      |                                   |
++----------+----------------------------------------------------+-----------------------------------+
+| Platinum | Larger bounded allowances; advanced profile/chat   | High achievement.                 |
+|          | cosmetics.                                         |                                   |
++----------+----------------------------------------------------+-----------------------------------+
+| Diamond  | Highest bounded cosmetic/feature package.          | Top recognition without unlimited |
+|          |                                                    | resource use.                     |
++----------+----------------------------------------------------+-----------------------------------+
+
+
+Exact numeric allowances are configurable. The key rule is that rewards are bounded. Example: a
+reward tier may increase GIF uploads from 5/day to 10/day, 20/day or 40/day, but should not become
+unlimited.
+
+20. Example Reward Progression
+==============================
+
+REGISTERED USER
+  5 GIFs/day
+  10 sticker slots
+  Basic profile customization
+
+        ↓ leaderboard / achievement progress
+
+SILVER
+  10 GIFs/day
+  20 sticker slots
+  Profile badge
+
+        ↓
+
+GOLD
+  20 GIFs/day
+  40 sticker slots
+  More profile customization
+  Special badge
+
+        ↓
+
+PLATINUM
+  40 GIFs/day
+  60 sticker slots
+  Advanced profile/chat cosmetics
+  Special effects
+
+        ↓
+
+DIAMOND
+  Highest configured bounded allowances
+  Premium cosmetics / recognition
+
+No tier receives unlimited storage or unlimited resource-heavy operations.
+The Owner/Admin control system should allow authorized staff to configure reward thresholds, feature
+allowances, leaderboard categories and achievement definitions without changing the fundamental
+authorization model.
+
+21. Achievements
+================
+
+
++----------------+-------------------------------------------------------------+
+| Category       | Example milestones                                          |
++================+=============================================================+
+| Likes          | 100, 1,000, 10,000 likes received.                          |
++----------------+-------------------------------------------------------------+
+| GIFs           | 100, 1,000 GIFs shared.                                     |
++----------------+-------------------------------------------------------------+
+| Gold           | 1,000, 10,000 Gold earned.                                  |
++----------------+-------------------------------------------------------------+
+| Messages       | 1,000 valid messages.                                       |
++----------------+-------------------------------------------------------------+
+| Streak         | 7-day, 30-day, 100-day activity streak.                     |
++----------------+-------------------------------------------------------------+
+| Special events | Event-specific achievements configured by authorized staff. |
++----------------+-------------------------------------------------------------+
+
+
+
+22. Profile Example
+===================
+
+┌──────────────────────────────────────────┐
+│                  👑 USER A               │
+│               ⭐ PLATINUM                │
+│                                          │
+│  ❤️ 12.4K     🎞 820     🪙 18.2K       │
+│                                          │
+│  🏆 Overall Rank #3                      │
+│  🔥 42-day streak                        │
+│                                          │
+│  ACHIEVEMENTS                            │
+│  🏅 10K Likes                            │
+│  🎞 GIF Master                            │
+│  🔥 30-Day Streak                        │
+│                                          │
+│  [Chat] [Profile] [Leaderboard]           │
+└──────────────────────────────────────────┘
+
+23. Data Model — High Level
+===========================
+
+
++---------------------+------------------------------------------------------------------------------+
+| Entity              | Important fields / purpose                                                   |
++=====================+==============================================================================+
+| User                | userId, username, account status, role, profile metadata, ranked status,     |
+|                     | reward tier.                                                                 |
++---------------------+------------------------------------------------------------------------------+
+| Permission          | permission key, allowed roles/overrides, configuration.                      |
++---------------------+------------------------------------------------------------------------------+
+| PrivateConversation | conversationId, participants, bounded message history, unread metadata.      |
++---------------------+------------------------------------------------------------------------------+
+| PrivateMessage      | messageId, sender, recipient/conversation, content, timestamp, read state.   |
++---------------------+------------------------------------------------------------------------------+
+| LeaderboardStats    | userId, likes, GIF metrics, Gold, activity, streak and derived scores.       |
++---------------------+------------------------------------------------------------------------------+
+| Achievement         | achievement ID, criteria, display metadata.                                  |
++---------------------+------------------------------------------------------------------------------+
+| RewardConfig        | tier thresholds, feature allowances, daily limits.                           |
++---------------------+------------------------------------------------------------------------------+
+| MediaMetadata       | owner, object key, media type, size, status and usage metadata.              |
++---------------------+------------------------------------------------------------------------------+
+| AuditEvent          | actor, target, action, timestamp, reason/context for sensitive operations.   |
++---------------------+------------------------------------------------------------------------------+
+
+
+
+24. Storage Strategy
+====================
+
+
++----------------------------+----------+--------------------------------------------------+
+| Data                       | Store    | Reason                                           |
++============================+==========+==================================================+
+| Public latest 500 messages | Node RAM | Temporary, fast, no persistent write load.       |
++----------------------------+----------+--------------------------------------------------+
+| Online/typing state        | Node RAM | Short-lived realtime state.                      |
++----------------------------+----------+--------------------------------------------------+
+| Private messages           | MongoDB  | Persistent user-controlled conversation history. |
++----------------------------+----------+--------------------------------------------------+
+| Accounts/roles             | MongoDB  | Durable identity and authorization source.       |
++----------------------------+----------+--------------------------------------------------+
+| Leaderboard statistics     | MongoDB  | Durable progression and rankings.                |
++----------------------------+----------+--------------------------------------------------+
+| Achievements/reward config | MongoDB  | Durable configurable system.                     |
++----------------------------+----------+--------------------------------------------------+
+| Profile image              | R2       | Binary object storage.                           |
++----------------------------+----------+--------------------------------------------------+
+| BGM                        | R2       | Binary object storage with quota enforcement.    |
++----------------------------+----------+--------------------------------------------------+
+| Sticker/media assets       | R2       | Avoid database binary storage.                   |
++----------------------------+----------+--------------------------------------------------+
+
+
+
+25. MongoDB Planning
+====================
+
+For planning, a base account record can be budgeted around 5 KB. At 5,000 accounts this is roughly
+25 MB before indexes and other overhead. Private messages are bounded at 100 per conversation. If
+2,500 conversations each eventually hold 100 messages and a planning message size is ~1 KB, raw
+message content is roughly 250 MB before indexes/overhead. Therefore the free 512 MB MongoDB
+allocation can be initially workable but should be monitored; private-message growth and indexes are
+the main long-term pressure.
+
+26. R2 Planning
+===============
+
+Profile images at 500 KB × 5,000 accounts give a worst-case planning volume of approximately 2.5 GB.
+BGM is capped at 3 MB per eligible account and 10 GB total at the application level. R2 is
+appropriate because binary media is separated from MongoDB and its free operation/storage allowances
+are much better suited to object storage than putting media inside database documents.
+
+27. Redis Decision
+==================
+
+Redis is deliberately excluded from the initial architecture. A managed free Redis service can have
+a small monthly command allowance; routing every public message through Redis would consume that
+allowance rapidly at realtime-chat traffic levels. The initial single Node.js backend can keep
+temporary state locally.
+
++----------------------+--------------+----------------------------------------------------------+
+| Situation            | Redis?       | Reason                                                   |
++======================+==============+==========================================================+
+| One Node.js backend  | No           | MongoDB stores the public archive; Node RAM holds the    |
+|                      |              | active 500-message buffer, presence and typing.          |
++----------------------+--------------+----------------------------------------------------------+
+| Public message       | No           | Socket.IO handles broadcast directly.                    |
+| broadcast            |              |                                                          |
++----------------------+--------------+----------------------------------------------------------+
+| Private messages     | No           | MongoDB is the durable source of truth.                  |
++----------------------+--------------+----------------------------------------------------------+
+| Multiple Node.js     | Yes,         | Shared Socket.IO pub/sub and cross-instance              |
+| servers              | potentially  | coordination.                                            |
++----------------------+--------------+----------------------------------------------------------+
+| Distributed presence | Yes,         | Shared state across backend instances.                   |
+|                      | potentially  |                                                          |
++----------------------+--------------+----------------------------------------------------------+
+| Distributed rate     | Yes,         | Shared counters across backend instances.                |
+| limiting             | potentially  |                                                          |
++----------------------+--------------+----------------------------------------------------------+
+
+
+
+28. Free-Tier / No-VPS Constraint
+=================================
+
+The initial system is intentionally designed without a VPS. Frontend static hosting and backend
+free-tier hosting are separated. This is suitable for development and an initial deployment, but
+free tiers are subject to provider limits, sleep/restart behavior, quota changes and availability
+policies. Therefore the design should not promise unlimited or permanent $0 production operation.
+The backend platform must support a Node.js application with Socket.IO/WebSocket behavior. The
+frontend can remain on a static frontend platform.
+
+29. Realtime Notification Architecture
+======================================
+
+Public message:
+Sender → Socket.IO room → all connected room members
+
+Mention:
+Sender → Socket.IO room → everyone receives normal message
+                     └→ targeted user room → mentioned user receives notification + sound
+
+Private message:
+Sender → Socket.IO → recipient
+                    └→ MongoDB persistent message/unread state
+This design avoids creating separate public message copies for each recipient while still allowing
+personalized rendering and targeted notifications.
+
+30. Example End-to-End Scenario
+===============================
+
+Users online:
+A = registered user
+B = ranked user
+C = registered user
+S = guest
+
+A taps B's username.
+Input becomes: "@B "
+
+A sends: "@B check this GIF 😂 https://example.com/a.gif"
+
+Backend:
+1. Authenticates A.
+2. Validates the message.
+3. Resolves B's user ID.
+4. Adds structured mention metadata.
+5. Archives the full-datetime message in MongoDB and stores it in the live buffer.
+6. Broadcasts the normal message to A/B/C/S.
+7. Sends B a targeted mention notification.
+8. B's UI highlights only "@B" and plays notification sound.
+9. C/S see normal text and GIF rendering.
+10. No Redis operation required.
+
+31. Abuse and Resource Protection
+=================================
+
+  - Rate-limit public messages and PM sends.
+  - Rate-limit mention notifications so a user cannot spam another user with tags.
+  - Apply upload size/type limits to profile images, BGM, stickers and media.
+  - Apply daily/periodic limits to reward-generating actions.
+  - Prevent repeated spam actions from generating unlimited Gold or leaderboard points.
+  - Moderators/admins should be able to mute/restrict abusive users according to their
+    permission level.
+  - Keep administrative actions auditable.
+
+32. Implementation Order
+========================
+
+
++-----------------+-------------------------------------------------------------------------------+
+| Phase           | Build                                                                         |
++=================+===============================================================================+
+| 1. Foundation   | React/Vite frontend, Node/Express backend, Socket.IO, MongoDB connection,     |
+|                 | authentication.                                                               |
++-----------------+-------------------------------------------------------------------------------+
+| 2. Public chat  | MongoDB message archive, daily 500-message live buffer, midnight reset,        |
+|                 | realtime broadcast, online state and typing indicator.                         |
++-----------------+-------------------------------------------------------------------------------+
+| 3. Accounts     | Profiles, avatar upload, roles and backend authorization.                     |
++-----------------+-------------------------------------------------------------------------------+
+| 4. Mentions     | Username tap, @autocomplete, structured mentions, targeted notifications and  |
+|                 | per-user highlighting.                                                        |
++-----------------+-------------------------------------------------------------------------------+
+| 5. Private      | Persistent PMs, 100-message limit, unread state and Clear Chat.               |
+| messaging       |                                                                               |
++-----------------+-------------------------------------------------------------------------------+
+| 6. Media        | R2 integration, profile images, stickers, GIF handling, BGM quota.            |
++-----------------+-------------------------------------------------------------------------------+
+| 7. Moderation   | Owner/Admin/Moderator panels, permission checks, reports, mutes/restrictions  |
+|                 | and audit events.                                                             |
++-----------------+-------------------------------------------------------------------------------+
+| 8. Rewards      | Gold, achievements, leaderboard statistics, weekly/monthly/all-time boards.   |
++-----------------+-------------------------------------------------------------------------------+
+| 9. Bounded      | Reward tiers and configurable feature allowances.                             |
+| perks           |                                                                               |
++-----------------+-------------------------------------------------------------------------------+
+| 10. Hardening   | Rate limits, URL/media safety, abuse controls, monitoring and free-tier usage |
+|                 | review.                                                                       |
++-----------------+-------------------------------------------------------------------------------+
+
+
+
+33. Final Agreed Feature Set
+============================
+
+The finished platform should contain: realtime public chat with an indefinitely retained
+full-datetime MongoDB archive and a 500-message live buffer that resets at midnight Asia/Kolkata;
+username tap-to-mention; @mention autocomplete; structured mentions; targeted mention
+notifications; notification sound; per-user mention highlighting; online status; typing indicators;
+emoji; stickers; GIFs; GIF URLs; YouTube embeds; safe media URLs; private one-to-one messaging with
+a 100-message conversation limit; unread PM state; Clear Chat; account profiles; profile images;
+ranked BGM; 3 MB per-BGM limit; 10 GB application BGM pool; R2 media storage; MongoDB durable data;
+Owner/Admin/Moderator/Ranked/Registered/Guest hierarchy; explicit backend permissions; progressively
+reduced control panels; moderation and audit capabilities; Gold; achievements; multiple
+leaderboards; weekly/monthly/all-time rankings; configurable reward tiers; bounded feature
+allowances; and a free-tier/no-VPS initial deployment.
+
+34. Core Design Rules — Keep These Fixed
+========================================
+
+  - Do not put the public realtime room into MongoDB message-by-message.
+  - Do not introduce Redis merely because Socket.IO is realtime.
+  - Do not put binary media into MongoDB.
+  - Do not make leaderboard position equal administrative authority.
+  - Do not trust frontend-hidden controls as security.
+  - Do not make reward allowances unlimited.
+  - Do not let users earn unlimited Gold/points through spam.
+  - Keep Owner/Admin/Moderator permissions explicit and auditable.
+  - Keep public temporary state, durable private state and object media storage as separate
+    responsibilities.
+  - Keep the initial deployment free-tier compatible and VPS-free.
+
+----------------------------------------------------------------------------------------------------
+Modern Realtime YazhiChat Platform — Detailed Consolidated Specification

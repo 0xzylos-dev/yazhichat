@@ -1,0 +1,262 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Radio, Save, X } from 'lucide-react';
+import { apiRequest } from '../lib/api';
+import type { FmRadioResponse, FmRadioStation, SessionState } from '../types';
+
+interface FmRadioPanelProps {
+  session: SessionState;
+  open: boolean;
+  onClose: () => void;
+  onNotify: (message: string, kind?: 'info' | 'error') => void;
+}
+
+const EMPTY_STATION: FmRadioStation = {
+  streamUrl: '',
+  title: '',
+  artist: '',
+  updatedAt: null,
+};
+
+export function FmRadioPanel({
+  session,
+  open,
+  onClose,
+  onNotify,
+}: FmRadioPanelProps) {
+  const [station, setStation] = useState(EMPTY_STATION);
+  const [canControl, setCanControl] = useState(false);
+  const [streamUrl, setStreamUrl] = useState('');
+  const [title, setTitle] = useState('');
+  const [artist, setArtist] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [playbackError, setPlaybackError] = useState('');
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    let active = true;
+    setLoading(true);
+    setError('');
+    void apiRequest<FmRadioResponse>('/api/fm', { token: session.token })
+      .then((response) => {
+        if (!active) return;
+        setStation(response.station);
+        setCanControl(response.canControl);
+        setStreamUrl(response.station.streamUrl);
+        setTitle(response.station.title);
+        setArtist(response.station.artist);
+      })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Unable to load the FM station.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    window.requestAnimationFrame(() => closeButtonRef.current?.focus());
+
+    return () => {
+      active = false;
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [open, onClose, session.token]);
+
+  async function saveStation(next: {
+    streamUrl: string;
+    title: string;
+    artist: string;
+  }) {
+    setSaving(true);
+    setError('');
+    setPlaybackError('');
+    audioRef.current?.pause();
+    try {
+      const response = await apiRequest<FmRadioResponse>('/api/fm', {
+        method: 'PUT',
+        token: session.token,
+        body: next,
+      });
+      setStation(response.station);
+      setStreamUrl(response.station.streamUrl);
+      setTitle(response.station.title);
+      setArtist(response.station.artist);
+      onNotify(
+        response.station.streamUrl
+          ? 'FM station updated. Members can open FM and listen.'
+          : 'FM station cleared.',
+      );
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Unable to save the FM station.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      className="sheet-backdrop report-modal-backdrop fm-radio-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="FM radio"
+      hidden={!open}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section className="sheet-panel report-modal-panel fm-radio-panel">
+        <header className="sheet-header">
+          <h3>
+            <Radio size={18} aria-hidden="true" />
+            FM Radio
+          </h3>
+          <button
+            ref={closeButtonRef}
+            type="button"
+            className="mini-action-btn"
+            onClick={onClose}
+            aria-label="Close FM radio"
+            title="Close"
+          >
+            <X size={18} />
+          </button>
+        </header>
+
+        <div className="sheet-body fm-radio-body">
+          <section className="fm-radio-now-playing" aria-live="polite">
+            <span className="fm-radio-eyebrow">ON AIR</span>
+            {station.streamUrl ? (
+              <>
+                <strong>{station.title || 'Live radio stream'}</strong>
+                {station.artist && <span>{station.artist}</span>}
+                <audio
+                  ref={audioRef}
+                  controls
+                  preload="none"
+                  src={station.streamUrl}
+                  aria-label={`Listen to ${station.title || 'the FM radio station'}`}
+                  onError={() =>
+                    setPlaybackError(
+                      'This stream could not be played. The station must use a direct HTTPS audio stream URL.',
+                    )
+                  }
+                  onPlay={() => setPlaybackError('')}
+                />
+                <small>Playback is local to your device.</small>
+              </>
+            ) : (
+              <strong>Radio is off air</strong>
+            )}
+          </section>
+
+          {loading && <p role="status">Loading the current station…</p>}
+          {error && (
+            <p className="fm-radio-error" role="alert">
+              {error}
+            </p>
+          )}
+          {playbackError && (
+            <p className="fm-radio-error" role="alert">
+              {playbackError}
+            </p>
+          )}
+
+          {canControl ? (
+            <form
+              className="fm-radio-controls"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveStation({ streamUrl, title, artist });
+              }}
+            >
+              <h4>Radio Jacky controls</h4>
+              <label>
+                <span>Direct HTTPS audio stream URL</span>
+                <input
+                  type="url"
+                  inputMode="url"
+                  maxLength={2048}
+                  value={streamUrl}
+                  onChange={(event) => setStreamUrl(event.target.value)}
+                  placeholder="https://radio.example.com/live.mp3"
+                  required
+                  autoComplete="url"
+                  aria-describedby="fm-radio-url-help"
+                />
+              </label>
+              <small id="fm-radio-url-help">
+                Use a direct audio stream link, not a webpage or YouTube link.
+              </small>
+              <label>
+                <span>Show title</span>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  placeholder="Yazhi FM"
+                />
+              </label>
+              <label>
+                <span>Artist or station name</span>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={artist}
+                  onChange={(event) => setArtist(event.target.value)}
+                  placeholder="Radio Jacky"
+                />
+              </label>
+              <div className="fm-radio-actions">
+                <button
+                  className="fm-radio-save"
+                  type="submit"
+                  disabled={saving}
+                >
+                  <Save size={16} aria-hidden="true" />
+                  {saving ? 'Saving…' : 'Save station'}
+                </button>
+                <button
+                  className="fm-radio-clear"
+                  type="button"
+                  disabled={saving || !station.streamUrl}
+                  onClick={() =>
+                    void saveStation({ streamUrl: '', title: '', artist: '' })
+                  }
+                >
+                  Clear station
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p className="fm-radio-listener-note">
+              Radio Jacky manages the station. Use the player controls above to
+              listen.
+            </p>
+          )}
+        </div>
+      </section>
+    </div>,
+    document.body,
+  );
+}

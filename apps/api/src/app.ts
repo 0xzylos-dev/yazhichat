@@ -1,0 +1,141 @@
+import cors from 'cors';
+import express from 'express';
+import type { Application } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import helmet from 'helmet';
+import mongoose from 'mongoose';
+import type { Server } from 'socket.io';
+import { config } from './config.js';
+import {
+  hashDeviceIdentifier,
+  UNDERAGE_BLOCK_REASON,
+} from './domain/underage.js';
+import { publicRoom } from './realtime/publicRoom.js';
+import { createAuthRouter } from './routes/auth.js';
+import { createChatRouter } from './routes/chat.js';
+import { createCommunityRouter } from './routes/community.js';
+import { createLeaderboardsRouter } from './routes/leaderboards.js';
+import { createGiftsRouter } from './routes/gifts.js';
+import { createFmRouter } from './routes/fm.js';
+import { createModerationRouter } from './routes/moderation.js';
+import { createPmRouter } from './routes/pm.js';
+import { createUsersRouter } from './routes/users.js';
+import { dataStore } from './store/dataStore.js';
+
+function createNoopIo(): Server {
+  const noopBroadcast: {
+    emit: () => boolean;
+    except: () => typeof noopBroadcast;
+    socketsLeave: () => void;
+    disconnectSockets: () => boolean;
+  } = {
+    emit: () => true,
+    except: () => noopBroadcast,
+    socketsLeave: () => undefined,
+    disconnectSockets: () => true,
+  };
+  return {
+    to: () => noopBroadcast,
+    in: () => noopBroadcast,
+    emit: () => true,
+  } as unknown as Server;
+}
+
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (origin === config.CLIENT_ORIGIN) return true;
+  if (config.NODE_ENV === 'development') {
+    try {
+      const parsed = new URL(origin);
+      if (
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname.startsWith('192.168.') ||
+        parsed.hostname.startsWith('10.') ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(parsed.hostname)
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function createApp(io?: Server): Application {
+  const app = express();
+  const socketIo = io ?? createNoopIo();
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', config.TRUST_PROXY_HOPS);
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
+  app.use(
+    cors({
+      origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    }),
+  );
+  app.use(express.json({ limit: '512kb' }));
+  app.use(
+    '/api',
+    rateLimit({
+      windowMs: 60_000,
+      limit: 240,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+    }),
+  );
+  app.use('/api', (req, res, next) => {
+    const deviceHash = hashDeviceIdentifier(req.get('x-device-id'));
+    if (deviceHash && dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
+      res.status(403).json({
+        error: UNDERAGE_BLOCK_REASON,
+        status: 'underage_banned',
+        permanent: true,
+        reason: UNDERAGE_BLOCK_REASON,
+      });
+      return;
+    }
+    next();
+  });
+
+  app.get('/api/health/live', (_request, response) => {
+    response.json({ status: 'ok' });
+  });
+
+  app.get('/api/health/ready', (_request, response) => {
+    const databaseConnected = mongoose.connection.readyState === 1;
+    response.status(databaseConnected ? 200 : 503).json({
+      status: databaseConnected ? 'ok' : 'not_ready',
+      checks: { database: databaseConnected ? 'connected' : 'disconnected' },
+    });
+  });
+
+  app.get('/api/health/status', (_request, response) => {
+    const databaseConnected = mongoose.connection.readyState === 1;
+    response.json({
+      status: 'ok',
+      database: databaseConnected ? 'connected' : 'disconnected',
+      storageMode: dataStore.getStorageMode(),
+      publicBufferCount: publicRoom.getMessages().length,
+    });
+  });
+
+  app.use('/api/auth', createAuthRouter(socketIo));
+  app.use('/api/chat', createChatRouter(socketIo));
+  app.use('/api/community', createCommunityRouter(socketIo));
+  app.use('/api/pm', createPmRouter(socketIo));
+  app.use('/api/users', createUsersRouter(socketIo));
+  app.use('/api/gifts', createGiftsRouter(socketIo));
+  app.use('/api/fm', createFmRouter());
+  app.use('/api', createLeaderboardsRouter());
+  app.use('/api/moderation', createModerationRouter(socketIo));
+
+  return app;
+}

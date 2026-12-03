@@ -1,0 +1,94 @@
+# YazhiChat
+
+YazhiChat is a TypeScript pnpm workspace based on the architecture in
+[`yazhichat_detailed_system_specification.txt`](./yazhichat_detailed_system_specification.txt).
+
+## Stack
+
+- `apps/web`: React, Vite, TypeScript, Socket.IO client
+- `apps/api`: Node.js, Express, Socket.IO, Mongoose, Zod
+- MongoDB: durable accounts and private data when configured
+- Cloudflare R2: production object storage for chat uploads; local development uses disk
+- Public chat history, presence and typing state: in-memory state in the single API process
+
+Public and private chat uploads support JPEG, PNG, GIF, WebP, or AVIF photos (up to 10 MB),
+MP3, M4A, OGG, WAV, FLAC, AAC, or WebM audio (up to 5 MB), and MP4, MOV, or WebM video
+(up to 20 MB). Public messages allow up to four uploaded media files. The API validates file
+signatures and stores binaries outside MongoDB. Global playback continues when navigating between
+the lounge, private messages, and other pages.
+The YouTube picker uses the YouTube Data API; set `YOUTUBE_KEY` in the API environment to enable
+searches. The key stays server-side. `YOUTUBE_API_KEY` remains supported as a legacy fallback.
+The GIF picker calls GIPHY directly from the browser. Set separate web keys for the public and
+private chat sections using `VITE_GIPHY_PUBLIC_CHAT_API_KEY` and
+`VITE_GIPHY_PRIVATE_CHAT_API_KEY` in `apps/web/.env`. Vite exposes these keys in browser code, as
+required for direct GIPHY API requests, so treat them as public. The integration uses GIPHY's
+attribution mark, stores selected GIF IDs rather than media URLs, and does not proxy or cache
+GIPHY responses or media.
+The sticker picker also supports GIPHY search and trending alongside the existing local sticker
+packs. Configure separate section keys using `VITE_GIPHY_PUBLIC_STICKER_API_KEY` and
+`VITE_GIPHY_PRIVATE_STICKER_API_KEY`. GIPHY beta keys are limited to 100 API calls per hour;
+production access requires GIPHY review and may involve pricing. Sticker requests are made directly
+from the browser, and selected stickers store only their GIPHY ID and creator attribution. The
+Powered by GIPHY mark is shown in the sticker search field; sent sticker messages display only
+the sticker. Sticker shortcodes are inserted at the composer cursor and replaced by stickers when
+sent. Nocturne codes are fixed per sticker, GIPHY codes are unique within the draft, and each
+message allows up to 10 stickers.
+
+The collapsed navigation contains Main Lounge, Private Chats, the minimized-chat avatar, and Staff
+controls. Its arrow opens an evenly spaced overlay with Leaderboard, Rewards, Friends Wall, News
+Broadcast, and Rooms and Games placeholders. The avatar reopens the latest minimized conversation;
+Private Chats opens the full conversation list. Active members can post to the shared wall; only
+Owner, Admin, and Moderator accounts can publish news. Unread feed posts are tracked per account
+and indicated on the navigation arrow.
+
+## Requirements
+
+- Node.js 22 or newer
+- pnpm 10 or newer
+- MongoDB 7 or newer (local or hosted)
+
+## Local development
+
+1. Install dependencies from the workspace root:
+
+   ```sh
+   pnpm install
+   ```
+
+2. Copy `apps/api/.env.example` to `apps/api/.env` and set `MONGODB_URI`.
+3. Copy `apps/web/.env.example` to `apps/web/.env` if the API is not at its default local URL.
+4. Ensure the MongoDB instance configured by `MONGODB_URI` is running, then run:
+
+   ```sh
+   pnpm dev
+   ```
+
+The web app is served at `http://localhost:5173`; the API listens on
+`http://localhost:4000`. Vite proxies `/api` and `/socket.io` to the API in development.
+The Vite server also listens on LAN interfaces so another device on the same Wi-Fi can use
+`http://<machine-ip>:5173`. Allow access on private networks only if Windows Firewall prompts.
+
+## Checks
+
+```sh
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build
+```
+
+## Deployment notes
+
+Deploy `apps/web` as a static Vite site (for example, Cloudflare Pages) and deploy `apps/api` to a
+Node.js host that supports long-lived WebSocket connections. Set `CLIENT_ORIGIN` to the exact
+deployed web origin, `MONGODB_URI` to the database connection string, and
+`VITE_API_BASE_URL` to the API origin when building the web app. Configure `TRUST_PROXY_HOPS` only
+to match the trusted proxy chain provided by the selected host. For production media uploads,
+configure `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, and
+`R2_PUBLIC_BASE_URL` to use Cloudflare R2. Local development uses `apps/api/uploads/` instead.
+Set `YOUTUBE_KEY` to enable video search in the chat composer. `YOUTUBE_API_KEY` remains supported
+as a legacy fallback.
+
+The initial architecture is single-instance: the in-memory public buffer and presence are local to
+one API process. Add a Socket.IO adapter and shared state only if horizontal scaling becomes
+necessary. Free-tier limits and WebSocket support must be checked against the selected providers.

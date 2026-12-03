@@ -1,0 +1,81 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const configSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(['development', 'test', 'production'])
+      .default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    CLIENT_ORIGIN: z.url().default('http://localhost:5173'),
+    MONGODB_URI: z.string().min(1, 'MONGODB_URI must not be empty'),
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+    SESSION_SECRET: z
+      .string()
+      .min(16)
+      .default('yazhichat-dev-session-secret-change-in-prod'),
+    STORAGE_MODE: z.enum(['auto', 'mongodb', 'memory']).default('auto'),
+    R2_PUBLIC_BASE_URL: z.string().default('https://media.yazhichat.example'),
+    R2_ACCOUNT_ID: z.string().min(1).optional(),
+    R2_ACCESS_KEY_ID: z.string().min(1).optional(),
+    R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+    R2_BUCKET_NAME: z.string().min(1).optional(),
+    YOUTUBE_KEY: z.string().min(1).optional(),
+    YOUTUBE_API_KEY: z.string().min(1).optional(),
+    BGM_POOL_LIMIT_BYTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(10 * 1024 * 1024 * 1024), // 10 GB application BGM pool
+  })
+  .superRefine((value, context) => {
+    const r2Settings = [
+      value.R2_ACCOUNT_ID,
+      value.R2_ACCESS_KEY_ID,
+      value.R2_SECRET_ACCESS_KEY,
+      value.R2_BUCKET_NAME,
+    ];
+    const configuredCount = r2Settings.filter(Boolean).length;
+    if (configuredCount > 0 && configuredCount < r2Settings.length) {
+      context.addIssue({
+        code: 'custom',
+        message:
+          'R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and R2_BUCKET_NAME must be configured together',
+        path: ['R2_ACCOUNT_ID'],
+      });
+    }
+    if (
+      configuredCount === r2Settings.length &&
+      value.R2_PUBLIC_BASE_URL.includes('.example')
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message:
+          'Set R2_PUBLIC_BASE_URL to the public domain configured for your R2 bucket',
+        path: ['R2_PUBLIC_BASE_URL'],
+      });
+    }
+  })
+  .transform((value) => ({
+    ...value,
+    YOUTUBE_KEY: value.YOUTUBE_KEY ?? value.YOUTUBE_API_KEY,
+  }));
+
+const result = configSchema.safeParse(process.env);
+
+if (!result.success) {
+  console.error(
+    'Invalid API environment configuration:',
+    result.error.flatten().fieldErrors,
+  );
+  throw new Error('API environment configuration is invalid');
+}
+
+export const config = result.data;
+
+export const isR2Configured = Boolean(
+  config.R2_ACCOUNT_ID &&
+  config.R2_ACCESS_KEY_ID &&
+  config.R2_SECRET_ACCESS_KEY &&
+  config.R2_BUCKET_NAME,
+);

@@ -1,0 +1,509 @@
+import type { Server, Socket } from 'socket.io';
+import {
+  canActOnTarget,
+  hasPermission,
+  isUserKicked,
+  isUserMuted,
+  isUserRestricted,
+} from '../domain/permissions.js';
+import {
+  parseSafeAttachmentsFromText,
+  SlidingWindowLimiter,
+  verifySessionToken,
+  type SessionTokenPayload,
+} from '../domain/security.js';
+import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
+import {
+  hashDeviceIdentifier,
+  UNDERAGE_BLOCK_REASON,
+} from '../domain/underage.js';
+import type { OnlineUserPresence } from '../domain/types.js';
+import { isLikeEligibleMessage, publicRoom } from '../realtime/publicRoom.js';
+import { staffRoom } from '../realtime/staffRoom.js';
+import { processPublicMessageSend } from '../realtime/publicSend.js';
+import {
+  dataStore,
+  MAX_PM_MESSAGES_PER_CONVERSATION,
+  toPublicUser,
+} from '../store/dataStore.js';
+
+const likeLimiter = new SlidingWindowLimiter();
+const staffRoomMessageLimiter = new SlidingWindowLimiter();
+
+interface AuthedSocket extends Socket {
+  data: {
+    session?: SessionTokenPayload;
+    deviceHash?: string;
+  };
+}
+
+export function attachSocketGateway(io: Server): void {
+  io.use((socket: AuthedSocket, next) => {
+    const deviceHash = hashDeviceIdentifier(
+      typeof socket.handshake.auth?.deviceId === 'string'
+        ? socket.handshake.auth.deviceId
+        : undefined,
+    );
+    if (deviceHash && dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
+      next(new Error(UNDERAGE_BLOCK_REASON));
+      return;
+    }
+    socket.data.deviceHash = deviceHash ?? undefined;
+
+    const token =
+      typeof socket.handshake.auth?.token === 'string'
+        ? socket.handshake.auth.token
+        : undefined;
+
+    if (token) {
+      const payload = verifySessionToken(token);
+      if (payload) {
+        if (!payload.isGuest) {
+          const user = dataStore.getUserById(payload.sub);
+          if (
+            user &&
+            user.status !== 'banned' &&
+            !isUserKicked(user) &&
+            !isUserRestricted(user)
+          ) {
+            payload.role = user.role;
+            payload.displayName = user.displayName;
+            socket.data.session = payload;
+          }
+        } else {
+          socket.data.session = payload;
+        }
+      }
+    }
+    next();
+  });
+
+  io.on('connection', (socket: AuthedSocket) => {
+    const session = socket.data.session;
+    const maintenanceMode = dataStore.getSiteSettings().maintenanceMode;
+    if (!maintenanceMode) void socket.join('public');
+    if (socket.data.deviceHash) {
+      void socket.join(`device:${socket.data.deviceHash}`);
+    }
+
+    if (session) {
+      const staffRoomAllowed = canAccessStaffRoom(session);
+      if (!maintenanceMode || staffRoomAllowed) {
+        void socket.join(`user:${session.sub}`);
+      }
+      const durableUser = session.isGuest
+        ? undefined
+        : dataStore.getUserById(session.sub);
+
+      if (!maintenanceMode) {
+        const presence: OnlineUserPresence = {
+          userId: session.sub,
+          username: session.username,
+          displayName: durableUser?.displayName ?? session.displayName,
+          role: durableUser?.role ?? session.role,
+          gender: durableUser?.gender ?? session.gender,
+          rewardTier: durableUser?.rewardTier ?? 'BRONZE',
+          avatarUrl: durableUser?.avatarUrl ?? '',
+          tagline:
+            durableUser?.tagline ?? (session.isGuest ? 'Guest visitor' : ''),
+          status: durableUser?.status ?? 'active',
+          isGuest: session.isGuest,
+          connectedAt: new Date().toISOString(),
+        };
+
+        publicRoom.registerSocket(socket.id, presence);
+        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      }
+
+      if (staffRoomAllowed) {
+        void socket.join('staffs');
+        socket.emit('staff-room:history', staffRoom.getMessages());
+      }
+    }
+
+    if (!maintenanceMode) {
+      socket.emit('public:history', publicRoom.getMessages());
+      socket.emit('presence:update', publicRoom.listOnlineUsers());
+      socket.emit('typing:update', publicRoom.listTypingUsers());
+    }
+
+    socket.on('public:join', async () => {
+      if (
+        dataStore.getSiteSettings().maintenanceMode ||
+        socket.rooms.has('public')
+      ) {
+        return;
+      }
+      await socket.join('public');
+      if (session) {
+        const durableUser = session.isGuest
+          ? undefined
+          : dataStore.getUserById(session.sub);
+        const presence: OnlineUserPresence = {
+          userId: session.sub,
+          username: session.username,
+          displayName: durableUser?.displayName ?? session.displayName,
+          role: durableUser?.role ?? session.role,
+          gender: durableUser?.gender ?? session.gender,
+          rewardTier: durableUser?.rewardTier ?? 'BRONZE',
+          avatarUrl: durableUser?.avatarUrl ?? '',
+          tagline:
+            durableUser?.tagline ?? (session.isGuest ? 'Guest visitor' : ''),
+          status: durableUser?.status ?? 'active',
+          isGuest: session.isGuest,
+          connectedAt: new Date().toISOString(),
+        };
+        publicRoom.registerSocket(socket.id, presence);
+        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      }
+      socket.emit('public:history', publicRoom.getMessages());
+      socket.emit('presence:update', publicRoom.listOnlineUsers());
+      socket.emit('typing:update', publicRoom.listTypingUsers());
+    });
+
+    socket.on(
+      'staff-room:join',
+      (ack?: (result: { ok: boolean; error?: string }) => void) => {
+        if (!canAccessStaffRoom(session)) {
+          ack?.({ ok: false, error: 'Staff-room access is not available' });
+          return;
+        }
+        void socket.join('staffs');
+        socket.emit('staff-room:history', staffRoom.getMessages());
+        ack?.({ ok: true });
+      },
+    );
+
+    socket.on(
+      'staff-room:send',
+      (
+        rawPayload: unknown,
+        ack?: (result: { ok: boolean; error?: string }) => void,
+      ) => {
+        if (!canAccessStaffRoom(session) || !session) {
+          ack?.({ ok: false, error: 'Staff-room access is not available' });
+          return;
+        }
+        if (!staffRoomMessageLimiter.consume(session.sub, 20, 60_000)) {
+          ack?.({
+            ok: false,
+            error: 'Staff-room message limit reached. Try again shortly.',
+          });
+          return;
+        }
+        const text =
+          rawPayload &&
+          typeof rawPayload === 'object' &&
+          'text' in rawPayload &&
+          typeof rawPayload.text === 'string'
+            ? rawPayload.text.trim()
+            : '';
+        if (!text || text.length > 1000) {
+          ack?.({ ok: false, error: 'Enter a message up to 1000 characters' });
+          return;
+        }
+        const user = dataStore.getUserById(session.sub);
+        if (!user) {
+          ack?.({ ok: false, error: 'Account no longer exists' });
+          return;
+        }
+        const message = staffRoom.appendMessage({
+          senderId: user.id,
+          senderUsername: user.username,
+          senderDisplayName: user.displayName,
+          senderRole: user.role,
+          text,
+        });
+        io.to('staffs').emit('staff-room:message', message);
+        ack?.({ ok: true });
+      },
+    );
+
+    socket.on('public:typing', (isTyping: unknown) => {
+      if (!session || dataStore.getSiteSettings().maintenanceMode) return;
+      publicRoom.setTyping(
+        session.sub,
+        session.username,
+        session.displayName,
+        Boolean(isTyping),
+      );
+      io.to('public').emit('typing:update', publicRoom.listTypingUsers());
+    });
+
+    socket.on(
+      'public:send',
+      async (
+        rawPayload: unknown,
+        ack?: (res: {
+          ok: boolean;
+          error?: string;
+          messageId?: string;
+        }) => void,
+      ) => {
+        if (!session) {
+          ack?.({ ok: false, error: 'Sign in or enter as guest to chat' });
+          return;
+        }
+        if (dataStore.getSiteSettings().maintenanceMode) {
+          ack?.({ ok: false, error: 'The public lounge is under maintenance' });
+          return;
+        }
+        const result = await processPublicMessageSend(
+          io,
+          {
+            userId: session.sub,
+            username: session.username,
+            displayName: session.displayName,
+            role: session.role,
+            isGuest: session.isGuest,
+          },
+          rawPayload,
+        );
+        if (!result.ok) {
+          ack?.({ ok: false, error: result.error });
+          return;
+        }
+        ack?.({ ok: true, messageId: result.message?.id });
+      },
+    );
+
+    socket.on(
+      'public:like',
+      async (
+        payload: { messageId?: string },
+        ack?: (res: { ok: boolean; error?: string }) => void,
+      ) => {
+        if (dataStore.getSiteSettings().maintenanceMode) {
+          ack?.({ ok: false, error: 'The public lounge is under maintenance' });
+          return;
+        }
+        if (!session) {
+          ack?.({ ok: false, error: 'Sign in to like messages' });
+          return;
+        }
+        if (session.isGuest) {
+          ack?.({ ok: false, error: 'Create an account to like messages' });
+          return;
+        }
+        if (!payload?.messageId) return;
+        const targetMsg = publicRoom.getMessageById(payload.messageId);
+        if (!targetMsg) {
+          ack?.({ ok: false, error: 'Message no longer in buffer' });
+          return;
+        }
+        if (targetMsg.senderId === session.sub) {
+          ack?.({ ok: false, error: 'Cannot like your own message' });
+          return;
+        }
+        if (!isLikeEligibleMessage(targetMsg)) {
+          ack?.({
+            ok: false,
+            error: 'Only messages with stickers, GIFs, or media can be liked',
+          });
+          return;
+        }
+        if (!likeLimiter.consume(`like:${session.sub}`, 15, 30_000)) {
+          ack?.({ ok: false, error: 'Like cooldown active' });
+          return;
+        }
+
+        const result = publicRoom.toggleLike(payload.messageId, session.sub);
+        if (!result) return;
+
+        if (result.liked && !targetMsg.senderId.startsWith('guest_')) {
+          const rewardConfig = dataStore.getRewardConfig();
+          await dataStore.updateUser(targetMsg.senderId, (u) => {
+            u.likesReceived += 1;
+          });
+          await dataStore.awardBoundedGold(
+            targetMsg.senderId,
+            rewardConfig.goldPerLikeReceived,
+          );
+        } else if (!result.liked && !targetMsg.senderId.startsWith('guest_')) {
+          await dataStore.updateUser(targetMsg.senderId, (u) => {
+            u.likesReceived = Math.max(0, u.likesReceived - 1);
+          });
+        }
+
+        if (!targetMsg.senderId.startsWith('guest_')) {
+          const sender = dataStore.getUserById(targetMsg.senderId);
+          if (sender) {
+            io.to('public').emit('user:likes_updated', {
+              userId: sender.id,
+              likesReceived: sender.likesReceived,
+            });
+          }
+        }
+        io.to('public').emit('public:message_updated', result.message);
+        ack?.({ ok: true });
+      },
+    );
+
+    socket.on(
+      'public:delete',
+      async (
+        payload: { messageId?: string },
+        ack?: (res: { ok: boolean; error?: string }) => void,
+      ) => {
+        if (dataStore.getSiteSettings().maintenanceMode) {
+          ack?.({ ok: false, error: 'The public lounge is under maintenance' });
+          return;
+        }
+        if (!session || !payload?.messageId) {
+          ack?.({ ok: false, error: 'Unauthorized' });
+          return;
+        }
+        const msg = publicRoom.getMessageById(payload.messageId);
+        if (!msg) {
+          ack?.({ ok: false, error: 'Message not found' });
+          return;
+        }
+
+        const matrix = dataStore.getPermissionMatrix();
+        const durableUser = session.isGuest
+          ? undefined
+          : dataStore.getUserById(session.sub);
+        const actorRole = durableUser?.role ?? session.role;
+
+        const isOwn = msg.senderId === session.sub;
+        if (isOwn) {
+          if (!hasPermission(actorRole, 'public_chat:delete_own', matrix)) {
+            ack?.({
+              ok: false,
+              error: 'Missing permission to delete own message',
+            });
+            return;
+          }
+        } else {
+          if (
+            !hasPermission(actorRole, 'public_chat:delete_any', matrix) ||
+            !canActOnTarget(actorRole, msg.senderRole)
+          ) {
+            ack?.({
+              ok: false,
+              error:
+                'Forbidden: cannot delete messages from equal or higher authority',
+            });
+            return;
+          }
+          await dataStore.recordAudit({
+            actorId: session.sub,
+            actorUsername: session.username,
+            actorRole,
+            targetId: msg.senderId,
+            targetUsername: msg.senderUsername,
+            action: 'PUBLIC_MESSAGE_DELETED',
+            details: `Deleted message from ${msg.senderUsername}: "${msg.text.slice(0, 60)}"`,
+          });
+        }
+
+        try {
+          await dataStore.deleteArchivedPublicMessage(payload.messageId);
+        } catch (error) {
+          console.error('Failed to delete archived public lounge message:', error);
+          ack?.({
+            ok: false,
+            error: 'Could not delete the message from the chat archive',
+          });
+          return;
+        }
+        publicRoom.deleteMessage(payload.messageId);
+        io.to('public').emit('public:message_deleted', {
+          messageId: payload.messageId,
+        });
+        ack?.({ ok: true });
+      },
+    );
+
+    socket.on(
+      'pm:typing',
+      (payload: { peerId?: string; isTyping?: boolean }) => {
+        if (dataStore.getSiteSettings().maintenanceMode) return;
+        if (!session || session.isGuest || !payload?.peerId) return;
+        const sender = dataStore.getUserById(session.sub);
+        if (!sender || isUserMuted(sender) || isUserRestricted(sender)) return;
+        io.to(`user:${payload.peerId}`).emit('pm:typing', {
+          fromUserId: session.sub,
+          isTyping: Boolean(payload.isTyping),
+        });
+      },
+    );
+
+    socket.on(
+      'pm:send',
+      async (
+        raw: { peerId?: string; text?: string },
+        ack?: (res: { ok: boolean; error?: string }) => void,
+      ) => {
+        if (dataStore.getSiteSettings().maintenanceMode) {
+          ack?.({
+            ok: false,
+            error: 'Private messaging is paused during maintenance',
+          });
+          return;
+        }
+        if (!session || session.isGuest) {
+          ack?.({
+            ok: false,
+            error: 'Registered account required for private messages',
+          });
+          return;
+        }
+        if (!raw?.peerId || !raw.text?.trim()) {
+          ack?.({ ok: false, error: 'Recipient and message are required' });
+          return;
+        }
+        const peer = dataStore.getUserById(raw.peerId);
+        if (!peer || peer.status === 'banned') {
+          ack?.({ ok: false, error: 'Recipient unavailable' });
+          return;
+        }
+        const sender = dataStore.getUserById(session.sub);
+        if (!sender) {
+          ack?.({ ok: false, error: 'Sender not found' });
+          return;
+        }
+        if (isUserMuted(sender)) {
+          ack?.({
+            ok: false,
+            error:
+              sender.restrictionReason || 'Your account is temporarily muted',
+          });
+          return;
+        }
+        if (isUserRestricted(sender)) {
+          ack?.({ ok: false, error: 'Your account is temporarily restricted' });
+          return;
+        }
+        const siteSettings = dataStore.getSiteSettings();
+        const attachments = parseSafeAttachmentsFromText(raw.text, {
+          allowExternalMediaUrls: siteSettings.allowExternalMediaUrls,
+          allowYouTubeEmbeds: siteSettings.allowYouTubeEmbeds,
+        });
+        const { message } = await dataStore.addPrivateMessage(
+          sender.id,
+          peer.id,
+          raw.text.trim().slice(0, 1000),
+          attachments,
+        );
+        io.to(`user:${peer.id}`).emit('pm:receive', {
+          message,
+          sender: toPublicUser(sender),
+        });
+        io.to(`user:${sender.id}`).emit('pm:sent', { message });
+        ack?.({ ok: true });
+      },
+    );
+
+    socket.on('disconnect', () => {
+      const removed = publicRoom.unregisterSocket(socket.id);
+      if (removed) {
+        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+        io.to('public').emit('typing:update', publicRoom.listTypingUsers());
+      }
+    });
+  });
+
+  // Expose helper symbol usage for clarity
+  void MAX_PM_MESSAGES_PER_CONVERSATION;
+}

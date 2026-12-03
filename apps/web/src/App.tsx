@@ -1,0 +1,2811 @@
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Award,
+  Bell,
+  Check,
+  CircleArrowLeft,
+  CircleArrowRight,
+  ChevronLeft,
+  DoorOpen,
+  Flag,
+  Gamepad2,
+  Gift,
+  Info,
+  Megaphone,
+  MessageCircle,
+  Shield,
+  Sparkles,
+  Trophy,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { io, type Socket } from 'socket.io-client';
+import { createPortal } from 'react-dom';
+import { AuthGate } from './components/AuthGate';
+import { CommunityFeedView } from './components/CommunityFeedView';
+import { MaintenanceScreen } from './components/MaintenanceScreen';
+import { LeaderboardsView } from './components/LeaderboardsView';
+import { PrivateMessagesView } from './components/PrivateMessagesView';
+import { ProfileView } from './components/ProfileView';
+import { ProfileAvatarLink } from './components/ProfileAvatarLink';
+import { ReportModal } from './components/ReportModal';
+import { ReportsInboxView } from './components/ReportsInboxView';
+import { RewardsView } from './components/RewardsView';
+import { FmRadioPanel } from './components/FmRadioPanel';
+import { RoleBadge, UserAvatar } from './components/RoleBadge';
+import yazhiChatLogo from './assets/yazhichat-logo.svg';
+import { StaffConsoleView } from './components/StaffConsoleView';
+import { PublicChatView } from './components/PublicChatView';
+import { StaffLoungeView } from './components/StaffLoungeView';
+import { TemporaryAccessScreen } from './components/TemporaryAccessScreen';
+import {
+  apiRequest,
+  getBrowserDeviceId,
+  getSocketBaseUrl,
+  getTemporaryAccessInfo,
+  persistTemporaryAccessInfo,
+  readTemporaryAccessInfo,
+} from './lib/api';
+import {
+  playCallChime,
+  playChatChime,
+  playMentionChime,
+  playNotificationChime,
+  playPmChime,
+  stopBgmPlayback,
+} from './lib/sound';
+import type {
+  AppPage,
+  BgmPreset,
+  FriendDirectoryResponse,
+  GiftRecord,
+  MentionNotification,
+  ModerationWarningNotification,
+  OnlineUserPresence,
+  PublicMessage,
+  PublicUserSummary,
+  ReportActionItem,
+  ReportItem,
+  ReportProfile,
+  Role,
+  SessionState,
+  SiteSettingsData,
+  StickerPackItem,
+  TierAllowance,
+  TemporaryAccessInfo,
+  UserPreferences,
+} from './types';
+
+const ChatMediaPlaybackControls = lazy(() =>
+  import('./components/ChatMediaPlaybackControls').then(
+    ({ ChatMediaPlaybackControls: component }) => ({ default: component }),
+  ),
+);
+const STORAGE_KEY = 'yazhichat_session_v1';
+const NOTIFICATION_STORAGE_PREFIX = 'yazhichat_notifications_v1:';
+const NOTIFICATION_RETENTION_MS = 24 * 60 * 60 * 1000;
+const WELCOME_RULES_SECONDS = 15;
+const ALLOW_EARLY_WELCOME_RULES_DISMISSAL = true;
+const COMMUNITY_RULES = [
+  {
+    title: 'Treat people with respect',
+    detail:
+      'No harassment, hate, threats, bullying, or targeted abuse. Disagree without attacking people.',
+  },
+  {
+    title: 'Protect privacy',
+    detail:
+      'Never post passwords, payment details, private contact information, or someone else’s personal content without permission.',
+  },
+  {
+    title: 'Keep the space safe and genuine',
+    detail:
+      'No spam, scams, impersonation, malicious links, or unlawful content. Do not use the service to endanger or exploit others.',
+  },
+  {
+    title: 'Respect boundaries',
+    detail:
+      'Do not send unwanted or repeated contact. Use block and report tools when needed, and respect another member’s choice to disengage.',
+  },
+  {
+    title: 'Follow moderation decisions',
+    detail:
+      'Staff may remove content or restrict accounts that break these rules. Report concerns instead of escalating conflicts.',
+  },
+];
+
+interface ToastItem {
+  id: string;
+  text: string;
+  kind: 'info' | 'error' | 'mention';
+  profiles?: ReportProfile[];
+  gift?: GiftRecord;
+}
+
+interface NotificationItem extends ToastItem {
+  createdAt: string;
+  read: boolean;
+  opened: boolean;
+  openedAt?: string;
+  category: NotificationCategory;
+  gift?: GiftRecord;
+  brandLogo?: boolean;
+  targetPage?: AppPage;
+}
+
+type NotificationCategory =
+  | 'general'
+  | 'mention'
+  | 'private_message'
+  | 'gift'
+  | 'friend'
+  | 'friends_wall'
+  | 'news'
+  | 'moderation'
+  | 'account';
+
+function getNotificationStorageKey(userId: string): string {
+  return `${NOTIFICATION_STORAGE_PREFIX}${encodeURIComponent(userId)}`;
+}
+
+function isNotificationItem(value: unknown): value is NotificationItem {
+  if (typeof value !== 'object' || value === null) return false;
+  const item = value as Record<string, unknown>;
+  const categories: NotificationCategory[] = [
+    'general',
+    'mention',
+    'private_message',
+    'gift',
+    'friend',
+    'friends_wall',
+    'news',
+    'moderation',
+    'account',
+  ];
+  return (
+    typeof item.id === 'string' &&
+    typeof item.text === 'string' &&
+    (item.kind === 'info' ||
+      item.kind === 'error' ||
+      item.kind === 'mention') &&
+    typeof item.createdAt === 'string' &&
+    Number.isFinite(Date.parse(item.createdAt)) &&
+    typeof item.read === 'boolean' &&
+    typeof item.opened === 'boolean' &&
+    (item.openedAt === undefined ||
+      (typeof item.openedAt === 'string' &&
+        Number.isFinite(Date.parse(item.openedAt)))) &&
+    typeof item.category === 'string' &&
+    categories.includes(item.category as NotificationCategory) &&
+    (item.profiles === undefined || Array.isArray(item.profiles))
+  );
+}
+
+function pruneExpiredNotifications(
+  items: NotificationItem[],
+  now = Date.now(),
+): NotificationItem[] {
+  return items.filter(
+    (item) =>
+      !item.opened ||
+      !item.openedAt ||
+      Date.parse(item.openedAt) + NOTIFICATION_RETENTION_MS > now,
+  );
+}
+
+function readNotificationHistory(userId: string): NotificationItem[] {
+  try {
+    const saved = localStorage.getItem(getNotificationStorageKey(userId));
+    if (!saved) return [];
+    const parsed: unknown = JSON.parse(saved);
+    if (!Array.isArray(parsed)) {
+      throw new Error('Saved notification history is invalid.');
+    }
+    return pruneExpiredNotifications(parsed.filter(isNotificationItem));
+  } catch (error) {
+    console.error('Unable to restore saved notification history.', error);
+    return [];
+  }
+}
+
+function persistNotificationHistory(
+  userId: string,
+  items: NotificationItem[],
+): void {
+  localStorage.setItem(
+    getNotificationStorageKey(userId),
+    JSON.stringify(pruneExpiredNotifications(items)),
+  );
+}
+
+interface NotificationOptions {
+  category?: NotificationCategory;
+  gift?: GiftRecord;
+  brandLogo?: boolean;
+  targetPage?: AppPage;
+}
+
+
+interface RewardNotificationCounts {
+  unseenCount: number;
+  unclaimedCount: number;
+}
+
+const DEFAULT_SITE_SETTINGS: SiteSettingsData = {
+  roomName: 'Yazhi Main Lounge',
+  roomTopic: 'Realtime community lounge · Latest 500 messages live in memory',
+  guestChatEnabled: true,
+  slowModeSeconds: 0,
+  maxMessageLength: 500,
+  allowExternalMediaUrls: true,
+  allowYouTubeEmbeds: true,
+  maintenanceMode: false,
+};
+
+export function App() {
+  const [session, setSession] = useState<SessionState | null>(null);
+  const [fmRadioOpen, setFmRadioOpen] = useState(false);
+  const openFmRadio = useCallback(() => setFmRadioOpen(true), []);
+  const closeFmRadio = useCallback(() => setFmRadioOpen(false), []);
+  const [temporaryAccess, setTemporaryAccess] =
+    useState<TemporaryAccessInfo | null>(() => readTemporaryAccessInfo());
+  const [apiOnline, setApiOnline] = useState(false);
+  const [socketOnline, setSocketOnline] = useState(false);
+  const [page, setPage] = useState<AppPage>('chat');
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  const [messages, setMessages] = useState<PublicMessage[]>([]);
+  const [onlineUsers, setOnlineUsers] = useState<OnlineUserPresence[]>([]);
+  const [onlineUsersOpen, setOnlineUsersOpen] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth >= 980,
+  );
+  const [allUsers, setAllUsers] = useState<PublicUserSummary[]>([]);
+  const [siteSettings, setSiteSettings] = useState<SiteSettingsData>(
+    DEFAULT_SITE_SETTINGS,
+  );
+  const [siteSettingsLoaded, setSiteSettingsLoaded] = useState(false);
+  const [stickers, setStickers] = useState<StickerPackItem[]>([]);
+  const [bgmPresets, setBgmPresets] = useState<BgmPreset[]>([]);
+
+  const [profileTargetId, setProfileTargetId] = useState<string>('');
+  const [pmInitialPeerId, setPmInitialPeerId] = useState<string | null>(null);
+  const [pmViewKey, setPmViewKey] = useState(0);
+  const [minimizedPmPeer, setMinimizedPmPeer] =
+    useState<PublicUserSummary | null>(null);
+  const [navExpanded, setNavExpanded] = useState(false);
+  const navExpandButtonRef = useRef<HTMLButtonElement | null>(null);
+  const firstNavShortcutRef = useRef<HTMLButtonElement | null>(null);
+  const navDrawerRef = useRef<HTMLElement | null>(null);
+  const backGuardInitializedRef = useRef(false);
+  const notificationsRef = useRef<HTMLDivElement | null>(null);
+  const notificationsPopoverRef = useRef<HTMLElement | null>(null);
+  const friendRequestsRef = useRef<HTMLDivElement | null>(null);
+  const friendRequestsPopoverRef = useRef<HTMLElement | null>(null);
+  const welcomeRulesCloseRef = useRef<HTMLButtonElement | null>(null);
+  const welcomeRulesPanelRef = useRef<HTMLElement | null>(null);
+  const rulesLogoButtonRef = useRef<HTMLButtonElement | null>(null);
+  const navWasExpandedRef = useRef(false);
+  const [reportTargetMsg, setReportTargetMsg] = useState<PublicMessage | null>(
+    null,
+  );
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const notificationItemsRef = useRef<NotificationItem[]>([]);
+  notificationItemsRef.current = notifications;
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [giftNotification, setGiftNotification] =
+    useState<NotificationItem | null>(null);
+  const [welcomeRulesMode, setWelcomeRulesMode] = useState<
+    'login' | 'info' | null
+  >(null);
+  const [welcomeSecondsLeft, setWelcomeSecondsLeft] = useState(
+    WELCOME_RULES_SECONDS,
+  );
+  const [friendRequests, setFriendRequests] = useState<FriendDirectoryResponse>(
+    { friends: [], incomingRequests: [], outgoingRequests: [] },
+  );
+  const [friendRequestsOpen, setFriendRequestsOpen] = useState(false);
+  const [friendRequestBusyId, setFriendRequestBusyId] = useState<string | null>(
+    null,
+  );
+  const [socket, setSocket] = useState<Socket | null>(null);
+  const [openReportsCount, setOpenReportsCount] = useState(0);
+  const [communityUnread, setCommunityUnread] = useState({
+    friends_wall: 0,
+    news: 0,
+  });
+  const [rewardNotificationCounts, setRewardNotificationCounts] =
+    useState<RewardNotificationCounts>({
+      unseenCount: 0,
+      unclaimedCount: 0,
+    });
+  const feedUnreadErrorShown = useRef(false);
+  const rewardNotificationErrorShown = useRef(false);
+  const friendRequestErrorShown = useRef(false);
+  const reportCountErrorShown = useRef(false);
+  const seenReportOutcomesRef = useRef<Set<string> | null>(null);
+  const soundPreferencesRef = useRef<UserPreferences | undefined>(
+    session?.preferences,
+  );
+  soundPreferencesRef.current = session?.preferences;
+
+  const clearTemporaryAccess = useCallback(() => {
+    persistTemporaryAccessInfo(null);
+    setTemporaryAccess(null);
+  }, []);
+
+  const notify = useCallback(
+    (
+      text: string,
+      kind: ToastItem['kind'] = 'info',
+      profiles?: ReportProfile[],
+      options: NotificationOptions = {},
+    ) => {
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const notification: NotificationItem = {
+        id,
+        text,
+        kind,
+        ...(profiles?.length ? { profiles } : {}),
+        createdAt: new Date().toISOString(),
+        read: false,
+        opened: false,
+        category: options.category ?? 'general',
+        ...(options.gift ? { gift: options.gift } : {}),
+        ...(options.brandLogo ? { brandLogo: true } : {}),
+        ...(options.targetPage ? { targetPage: options.targetPage } : {}),
+      };
+      const nextNotifications = pruneExpiredNotifications([
+        notification,
+        ...notificationItemsRef.current,
+      ]);
+      notificationItemsRef.current = nextNotifications;
+      setNotifications(nextNotifications);
+      if (session?.user.id) {
+        try {
+          persistNotificationHistory(session.user.id, nextNotifications);
+        } catch (error) {
+          console.error('Unable to save notification history.', error);
+        }
+      }
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        {
+          id,
+          text,
+          kind,
+          ...(profiles?.length ? { profiles } : {}),
+          ...(options.gift ? { gift: options.gift } : {}),
+        },
+      ]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    [session?.user.id],
+  );
+
+  const sessionToken = session?.token;
+  const openProfileFromNotification = (
+    userId: string,
+    notificationId?: string,
+  ) => {
+    if (notificationId) {
+      const openedAt = new Date().toISOString();
+      setNotifications((current) =>
+        current.map((item) =>
+          item.id === notificationId
+            ? { ...item, opened: true, openedAt, read: true }
+            : item,
+        ),
+      );
+    }
+    setGiftNotification(null);
+    setProfileTargetId(userId);
+    setPage('profile');
+    setNotificationsOpen(false);
+    setFriendRequestsOpen(false);
+  };
+
+  const openNotification = (notification: NotificationItem) => {
+    const openedAt = new Date().toISOString();
+    setNotifications((current) =>
+      current.map((item) =>
+        item.id === notification.id
+          ? { ...item, opened: true, openedAt, read: true }
+          : item,
+      ),
+    );
+    if (notification.gift) {
+      setGiftNotification(notification);
+      return;
+    }
+    if (
+      notification.category === 'private_message' &&
+      notification.profiles?.[0]
+    ) {
+      setPmInitialPeerId(notification.profiles[0].userId);
+      setPmViewKey((key) => key + 1);
+    }
+    if (notification.targetPage) {
+      setPage(notification.targetPage);
+      setNotificationsOpen(false);
+    }
+  };
+
+  const profileFromPublicUser = (
+    user: PublicUserSummary | undefined,
+  ): ReportProfile[] =>
+    user
+      ? [
+          {
+            userId: user.id,
+            username: user.username,
+            displayName: user.displayName,
+            role: user.role,
+            avatarUrl: user.avatarUrl || undefined,
+            gender: user.gender,
+            isProfileAvailable: true,
+          },
+        ]
+      : [];
+
+  const refreshOpenReportsCount = useCallback(async () => {
+    if (
+      !session?.token ||
+      !session.permissions.includes('moderation:reports')
+    ) {
+      setOpenReportsCount(0);
+      return;
+    }
+    try {
+      const response = await apiRequest<{ reports: ReportItem[] }>(
+        '/api/moderation/reports',
+        { token: session.token },
+      );
+      setOpenReportsCount(
+        response.reports.filter((report) => report.status === 'open').length,
+      );
+      reportCountErrorShown.current = false;
+    } catch (error) {
+      if (!reportCountErrorShown.current) {
+        notify(
+          error instanceof Error ? error.message : 'Could not refresh reports',
+          'error',
+        );
+        reportCountErrorShown.current = true;
+      }
+    }
+  }, [notify, session?.permissions, session?.token]);
+
+  const notifyReportOutcome = useCallback(
+    (
+      reportId: string,
+      targetUsername: string,
+      targetProfile: ReportProfile | undefined,
+      action: ReportActionItem,
+    ) => {
+      const userId = session?.user.id;
+      if (!userId || action.actorId === userId) return;
+      const storageKey = `yazhichat_report_outcomes_v1_${userId}`;
+      if (!seenReportOutcomesRef.current) {
+        let seen: string[] = [];
+        try {
+          const saved = localStorage.getItem(storageKey);
+          const parsed: unknown = saved ? JSON.parse(saved) : [];
+          if (
+            Array.isArray(parsed) &&
+            parsed.every((item) => typeof item === 'string')
+          ) {
+            seen = parsed;
+          }
+        } catch {
+          seen = [];
+        }
+        seenReportOutcomesRef.current = new Set(seen);
+      }
+      const key = `${reportId}:${action.createdAt}:${action.action}`;
+      if (seenReportOutcomesRef.current.has(key)) return;
+      seenReportOutcomesRef.current.add(key);
+      const recentSeen = [...seenReportOutcomesRef.current].slice(-200);
+      seenReportOutcomesRef.current = new Set(recentSeen);
+      const actorProfile = action.actorProfile ?? {
+        userId: action.actorId,
+        username: action.actorUsername,
+        displayName: action.actorUsername,
+        role: action.actorRole,
+        isProfileAvailable: false,
+      };
+      const profiles = [
+        actorProfile,
+        action.targetProfile ?? targetProfile,
+      ].filter((profile): profile is ReportProfile => Boolean(profile));
+      notify(
+        `${action.actorUsername} (${action.actorRole}) ${action.action} the report on ${targetUsername}: ${action.details}`,
+        'info',
+        profiles,
+        { category: 'moderation' },
+      );
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(recentSeen));
+      } catch {
+        seenReportOutcomesRef.current.delete(key);
+      }
+    },
+    [notify, session?.user.id],
+  );
+
+  const refreshMyReportOutcomes = useCallback(async () => {
+    if (!session?.token) return;
+    try {
+      const response = await apiRequest<{ reports: ReportItem[] }>(
+        '/api/moderation/my-reports',
+        { token: session.token },
+      );
+      for (const report of response.reports) {
+        for (const action of report.actionHistory ?? []) {
+          notifyReportOutcome(
+            report.id,
+            report.targetUsername,
+            report.targetProfile,
+            action,
+          );
+        }
+      }
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? error.message
+          : 'Could not refresh report updates',
+        'error',
+      );
+    }
+  }, [notify, notifyReportOutcome, session?.token]);
+
+  useEffect(() => {
+    seenReportOutcomesRef.current = null;
+  }, [session?.user.id]);
+
+  useEffect(() => {
+    if (!session?.token) {
+      setOpenReportsCount(0);
+      return;
+    }
+    void refreshOpenReportsCount();
+    void refreshMyReportOutcomes();
+  }, [refreshMyReportOutcomes, refreshOpenReportsCount, session?.token]);
+  const refreshFriendRequests = useCallback(async () => {
+    if (!sessionToken || session?.isGuest) {
+      setFriendRequests({
+        friends: [],
+        incomingRequests: [],
+        outgoingRequests: [],
+      });
+      return;
+    }
+
+    try {
+      const response = await apiRequest<FriendDirectoryResponse>(
+        '/api/users/friends',
+        { token: sessionToken },
+      );
+      setFriendRequests(response);
+      friendRequestErrorShown.current = false;
+    } catch (err) {
+      if (!friendRequestErrorShown.current) {
+        notify(
+          err instanceof Error
+            ? `Friend requests unavailable: ${err.message}`
+            : 'Friend requests are temporarily unavailable',
+          'error',
+        );
+        friendRequestErrorShown.current = true;
+      }
+    }
+  }, [notify, session?.isGuest, sessionToken]);
+
+  useEffect(() => {
+    if (!sessionToken || session?.isGuest) {
+      setFriendRequests({
+        friends: [],
+        incomingRequests: [],
+        outgoingRequests: [],
+      });
+      return;
+    }
+    void refreshFriendRequests();
+  }, [refreshFriendRequests, session?.isGuest, sessionToken]);
+
+  const refreshCommunityUnread = useCallback(async () => {
+    if (!sessionToken) return;
+    try {
+      const response = await apiRequest<{
+        counts: { friends_wall: number; news: number };
+      }>('/api/community/unread', { token: sessionToken });
+      setCommunityUnread(response.counts);
+      feedUnreadErrorShown.current = false;
+    } catch (err) {
+      if (!feedUnreadErrorShown.current) {
+        notify(
+          err instanceof Error
+            ? `Feed notifications unavailable: ${err.message}`
+            : 'Feed notifications are temporarily unavailable',
+          'error',
+        );
+        feedUnreadErrorShown.current = true;
+      }
+    }
+  }, [notify, sessionToken]);
+
+  const handleCommunityFeedRead = useCallback(() => {
+    void refreshCommunityUnread();
+  }, [refreshCommunityUnread]);
+
+  useEffect(() => {
+    if (!sessionToken) return;
+    void refreshCommunityUnread();
+    const intervalId = window.setInterval(
+      () => void refreshCommunityUnread(),
+      30_000,
+    );
+    return () => window.clearInterval(intervalId);
+  }, [refreshCommunityUnread, sessionToken]);
+
+  const refreshRewardNotifications = useCallback(async () => {
+    if (!sessionToken) return;
+    try {
+      const counts = await apiRequest<RewardNotificationCounts>(
+        '/api/rewards/notifications',
+        { token: sessionToken },
+      );
+      setRewardNotificationCounts(counts);
+      rewardNotificationErrorShown.current = false;
+    } catch (err) {
+      if (!rewardNotificationErrorShown.current) {
+        notify(
+          err instanceof Error
+            ? `Reward notifications unavailable: ${err.message}`
+            : 'Reward notifications are temporarily unavailable',
+          'error',
+        );
+        rewardNotificationErrorShown.current = true;
+      }
+    }
+  }, [notify, sessionToken]);
+
+  const markRewardNotificationsViewed = useCallback(async () => {
+    if (!sessionToken) return;
+    try {
+      const counts = await apiRequest<RewardNotificationCounts>(
+        '/api/rewards/notifications/viewed',
+        { method: 'POST', token: sessionToken },
+      );
+      setRewardNotificationCounts(counts);
+      rewardNotificationErrorShown.current = false;
+    } catch (err) {
+      if (!rewardNotificationErrorShown.current) {
+        notify(
+          err instanceof Error
+            ? `Reward notifications unavailable: ${err.message}`
+            : 'Reward notifications are temporarily unavailable',
+          'error',
+        );
+        rewardNotificationErrorShown.current = true;
+      }
+    }
+  }, [notify, sessionToken]);
+
+  useEffect(() => {
+    if (!sessionToken) {
+      setRewardNotificationCounts({ unseenCount: 0, unclaimedCount: 0 });
+      return;
+    }
+
+    void refreshRewardNotifications();
+    const intervalId = window.setInterval(
+      () => void refreshRewardNotifications(),
+      30_000,
+    );
+    return () => window.clearInterval(intervalId);
+  }, [refreshRewardNotifications, sessionToken]);
+
+  useEffect(() => {
+    if (!giftNotification) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setGiftNotification(null);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [giftNotification]);
+
+  useEffect(() => {
+    if (navExpanded) {
+      firstNavShortcutRef.current?.focus();
+      navWasExpandedRef.current = true;
+    } else if (navWasExpandedRef.current) {
+      navExpandButtonRef.current?.focus();
+      navWasExpandedRef.current = false;
+    }
+  }, [navExpanded]);
+
+  useEffect(() => {
+    if (!navExpanded) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (
+        navDrawerRef.current?.contains(event.target) ||
+        navExpandButtonRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      setNavExpanded(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNavExpanded(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [navExpanded]);
+
+  useEffect(() => {
+    if (!backGuardInitializedRef.current) {
+      window.history.pushState(
+        { ...window.history.state, yazhiChatBackGuard: true },
+        '',
+        window.location.href,
+      );
+      backGuardInitializedRef.current = true;
+    }
+
+    const handleBackNavigation = () => {
+      setNavExpanded(false);
+      setOnlineUsersOpen(false);
+      setNotificationsOpen(false);
+      setFriendRequestsOpen(false);
+      if (pageRef.current !== 'chat') {
+        pageRef.current = 'chat';
+        setPage('chat');
+      }
+      window.history.pushState(
+        { ...window.history.state, yazhiChatBackGuard: true },
+        '',
+        window.location.href,
+      );
+    };
+
+    window.addEventListener('popstate', handleBackNavigation);
+    return () => window.removeEventListener('popstate', handleBackNavigation);
+  }, []);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !notificationsRef.current?.contains(event.target) &&
+        !notificationsPopoverRef.current?.contains(event.target)
+      ) {
+        setNotificationsOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNotificationsOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [notificationsOpen]);
+
+  useEffect(() => {
+    if (!welcomeRulesMode) return;
+
+    if (welcomeRulesMode === 'login' && !ALLOW_EARLY_WELCOME_RULES_DISMISSAL) {
+      welcomeRulesPanelRef.current?.focus();
+    } else {
+      welcomeRulesCloseRef.current?.focus();
+    }
+    const handleDialogKeys = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        (welcomeRulesMode === 'info' || ALLOW_EARLY_WELCOME_RULES_DISMISSAL)
+      ) {
+        setWelcomeRulesMode(null);
+        window.requestAnimationFrame(() => rulesLogoButtonRef.current?.focus());
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusable = Array.from(
+        welcomeRulesPanelRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+        return;
+      }
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleDialogKeys);
+
+    let remaining = WELCOME_RULES_SECONDS;
+    let timerId: number | undefined;
+    if (welcomeRulesMode === 'login') {
+      setWelcomeSecondsLeft(remaining);
+      timerId = window.setInterval(() => {
+        remaining -= 1;
+        setWelcomeSecondsLeft(remaining);
+        if (remaining <= 0) {
+          setWelcomeRulesMode(null);
+          window.requestAnimationFrame(() =>
+            rulesLogoButtonRef.current?.focus(),
+          );
+        }
+      }, 1000);
+    }
+
+    return () => {
+      if (timerId !== undefined) window.clearInterval(timerId);
+      document.removeEventListener('keydown', handleDialogKeys);
+    };
+  }, [welcomeRulesMode]);
+
+  useEffect(() => {
+    if (!friendRequestsOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !friendRequestsRef.current?.contains(event.target) &&
+        !friendRequestsPopoverRef.current?.contains(event.target)
+      ) {
+        setFriendRequestsOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setFriendRequestsOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [friendRequestsOpen]);
+
+  useEffect(() => {
+    setFriendRequestsOpen(false);
+    setNotificationsOpen(false);
+  }, [page]);
+
+  useEffect(() => {
+    const userId = session?.user.id;
+    if (!userId) return;
+    const retained = pruneExpiredNotifications(notifications);
+    if (retained.length !== notifications.length) {
+      setNotifications(retained);
+      return;
+    }
+    try {
+      persistNotificationHistory(userId, retained);
+    } catch (error) {
+      console.error('Unable to save notification history.', error);
+    }
+  }, [notifications, session?.user.id]);
+
+  useEffect(() => {
+    const nextExpiry = notifications
+      .filter(
+        (item): item is NotificationItem & { openedAt: string } =>
+          item.opened && typeof item.openedAt === 'string',
+      )
+      .reduce(
+        (earliest, item) =>
+          Math.min(
+            earliest,
+            Date.parse(item.openedAt) + NOTIFICATION_RETENTION_MS,
+          ),
+        Number.POSITIVE_INFINITY,
+      );
+    if (!Number.isFinite(nextExpiry)) return;
+
+    const timer = window.setTimeout(
+      () => setNotifications((current) => pruneExpiredNotifications(current)),
+      Math.max(0, nextExpiry - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [notifications]);
+
+  // Restore saved session if still valid
+  useEffect(() => {
+    apiRequest<{ status: string }>('/api/health/live')
+      .then(() => setApiOnline(true))
+      .catch(() => setApiOnline(false));
+
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (!saved) return;
+    try {
+      const parsed = JSON.parse(saved) as SessionState;
+      if (!parsed.token) return;
+      apiRequest<Omit<SessionState, 'token'>>('/api/auth/me', {
+        token: parsed.token,
+      })
+        .then((me) => {
+          const hydrated: SessionState = { ...me, token: parsed.token };
+          const history = readNotificationHistory(hydrated.user.id);
+          notificationItemsRef.current = history;
+          setNotifications(history);
+          setSession(hydrated);
+          setProfileTargetId(hydrated.user.id);
+        })
+        .catch((error: unknown) => {
+          localStorage.removeItem(STORAGE_KEY);
+          const access = getTemporaryAccessInfo(error);
+          if (access) {
+            persistTemporaryAccessInfo(access);
+            setTemporaryAccess(access);
+          }
+        });
+    } catch {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  }, []);
+
+  const mutedUserId = session?.user.id;
+  const mutedStatus = session?.user.status;
+  const mutedUntil = session?.user.mutedUntil;
+
+  useEffect(() => {
+    if (mutedStatus !== 'muted' || !mutedUntil) return;
+    const delay = Date.parse(mutedUntil) - Date.now();
+    const restoreComposer = () => {
+      setSession((current) =>
+        current !== null &&
+        current.user.id === mutedUserId &&
+        current.user.status === 'muted' &&
+        current.user.mutedUntil === mutedUntil
+          ? {
+              ...current,
+              user: {
+                ...current.user,
+                status: 'active',
+                mutedUntil: undefined,
+                restrictionReason: undefined,
+              },
+            }
+          : current,
+      );
+    };
+    if (delay <= 0) {
+      restoreComposer();
+      return;
+    }
+    const timer = window.setTimeout(restoreComposer, delay);
+    return () => window.clearTimeout(timer);
+  }, [mutedStatus, mutedUntil, mutedUserId]);
+
+  // Load public bootstrap data + user directory
+  useEffect(() => {
+    apiRequest<{
+      messages: PublicMessage[];
+      onlineUsers: OnlineUserPresence[];
+      siteSettings: SiteSettingsData;
+      stickers: StickerPackItem[];
+      bgmPresets: BgmPreset[];
+    }>('/api/chat/bootstrap')
+      .then((boot) => {
+        setMessages(boot.messages);
+        setOnlineUsers(boot.onlineUsers);
+        setSiteSettings(boot.siteSettings);
+        setSiteSettingsLoaded(true);
+        setStickers(boot.stickers);
+        setBgmPresets(boot.bgmPresets);
+        setApiOnline(true);
+        if (boot.siteSettings.maintenanceMode) {
+          setAllUsers([]);
+        } else {
+          void apiRequest<{ users: PublicUserSummary[] }>('/api/users')
+            .then((response) => setAllUsers(response.users))
+            .catch(() => undefined);
+        }
+      })
+      .catch(() => setSiteSettingsLoaded(true));
+  }, [session?.user.id]);
+
+  // Socket.IO realtime connection tied to current session token
+  useEffect(() => {
+    if (!session) return;
+
+    const nextSocket = io(getSocketBaseUrl(), {
+      auth: { token: session.token, deviceId: getBrowserDeviceId() },
+    });
+    let kickNoticeShown = false;
+    setSocket(nextSocket);
+
+    nextSocket.on('connect', () => {
+      setSocketOnline(true);
+      void refreshFriendRequests();
+      void refreshOpenReportsCount();
+      void refreshMyReportOutcomes();
+    });
+    nextSocket.on('disconnect', (reason) => {
+      setSocketOnline(false);
+      if (reason === 'io server disconnect' && !kickNoticeShown) {
+        notify('Your current chat session was disconnected by staff.', 'error');
+      }
+    });
+    nextSocket.on('connect_error', () => setSocketOnline(false));
+    nextSocket.on('friends:updated', () => {
+      void refreshFriendRequests();
+    });
+    nextSocket.on('moderation:reports_updated', () => {
+      void refreshOpenReportsCount();
+    });
+    nextSocket.on(
+      'moderation:report_received',
+      (payload: { report: ReportItem }) => {
+        if (payload.report.reporterId !== session.user.id) {
+          const profiles = [
+            payload.report.reporterProfile,
+            payload.report.targetProfile,
+          ].filter((profile): profile is ReportProfile => Boolean(profile));
+          notify(
+            `New report submitted by ${payload.report.reporterUsername}`,
+            'info',
+            profiles,
+            { category: 'moderation' },
+          );
+        }
+      },
+    );
+    nextSocket.on(
+      'moderation:report_outcome',
+      (
+        payload: ReportActionItem & {
+          reportId: string;
+          targetUsername: string;
+          targetProfile?: ReportProfile;
+        },
+      ) => {
+        notifyReportOutcome(
+          payload.reportId,
+          payload.targetUsername,
+          payload.targetProfile,
+          payload,
+        );
+      },
+    );
+    nextSocket.on(
+      'moderation:user_warning',
+      (warning: ModerationWarningNotification) => {
+        if (warning.targetUserId !== session.user.id) return;
+        if (soundPreferencesRef.current?.notificationSounds !== false) {
+          playNotificationChime();
+        }
+        notify(
+          `You received a staff warning for ${warning.categoryLabel}${warning.note ? `: ${warning.note}` : ''}.`,
+          'error',
+          [warning.actorProfile],
+          { category: 'moderation' },
+        );
+      },
+    );
+    nextSocket.on(
+      'moderation:higher_staff_action',
+      (action: {
+        actorUsername: string;
+        actorRole: Role;
+        targetUsername: string;
+        details: string;
+        action: string;
+        actorProfile?: ReportProfile;
+        targetProfile?: ReportProfile;
+      }) => {
+        const profiles = [action.actorProfile, action.targetProfile].filter(
+          (profile): profile is ReportProfile => Boolean(profile),
+        );
+        notify(
+          `${action.actorUsername} (${action.actorRole}) ${action.action} ${action.targetUsername}: ${action.details}`,
+          'info',
+          profiles,
+          { category: 'moderation' },
+        );
+      },
+    );
+    nextSocket.on(
+      'friend:accepted',
+      (payload: {
+        displayName: string;
+        username?: string;
+        profile?: PublicUserSummary;
+      }) => {
+        if (soundPreferencesRef.current?.notificationSounds !== false) {
+          playNotificationChime();
+        }
+        const username = payload.username ?? payload.displayName;
+        notify(
+          `${username} accepted your friend request.`,
+          'info',
+          profileFromPublicUser(payload.profile),
+          { category: 'friend' },
+        );
+        void refreshFriendRequests();
+      },
+    );
+    nextSocket.on(
+      'friend:rejected',
+      (payload: {
+        displayName: string;
+        username?: string;
+        profile?: PublicUserSummary;
+      }) => {
+        const username = payload.username ?? payload.displayName;
+        notify(
+          `${username} declined your friend request.`,
+          'info',
+          profileFromPublicUser(payload.profile),
+          { category: 'friend' },
+        );
+        void refreshFriendRequests();
+      },
+    );
+    nextSocket.on(
+      'community:wall_published',
+      (publication: {
+        authorId?: string;
+        authorUsername?: string;
+        authorProfile?: ReportProfile;
+        contentPreview?: string;
+      }) => {
+        void refreshCommunityUnread();
+        if (publication.authorId === session.user.id) return;
+        const authorName =
+          publication.authorUsername ??
+          publication.authorProfile?.username ??
+          'A friend';
+        const excerpt = publication.contentPreview?.trim();
+        notify(
+          excerpt
+            ? `${authorName} shared a Friends Wall post: “${excerpt}”`
+            : `${authorName} shared a post on Friends Wall.`,
+          'info',
+          publication.authorProfile ? [publication.authorProfile] : [],
+          { category: 'friends_wall', targetPage: 'friends_wall' },
+        );
+      },
+    );
+    nextSocket.on(
+      'community:news_published',
+      (publication: {
+        authorId?: string;
+        authorUsername?: string;
+        authorDisplayName?: string;
+        authorProfile?: ReportProfile;
+        title?: string;
+        contentPreview?: string;
+        isOfficial?: boolean;
+        brandLogo?: boolean;
+      }) => {
+        void refreshCommunityUnread();
+        if (publication.authorId === session.user.id) return;
+        const title = publication.title?.trim() || publication.contentPreview;
+        const authorName = publication.authorUsername ?? 'YazhiChat Team';
+        notify(
+          title
+            ? `${authorName} posted News: “${title}”`
+            : `${authorName} published a News Broadcast.`,
+          'info',
+          publication.authorProfile ? [publication.authorProfile] : [],
+          {
+            category: 'news',
+            targetPage: 'news',
+            brandLogo: publication.brandLogo,
+          },
+        );
+      },
+    );
+
+    nextSocket.on('public:history', (history: PublicMessage[]) =>
+      setMessages(history),
+    );
+    nextSocket.on('public:message', (msg: PublicMessage) => {
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === msg.id)) return prev;
+        return [...prev.slice(-499), msg];
+      });
+      if (
+        msg.senderId !== session?.user.id &&
+        soundPreferencesRef.current?.chatSounds !== false
+      ) {
+        playChatChime();
+      }
+    });
+    nextSocket.on('public:message_updated', (updated: PublicMessage) => {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === updated.id ? updated : m)),
+      );
+    });
+    nextSocket.on(
+      'user:likes_updated',
+      (update: { userId: string; likesReceived: number }) => {
+        setAllUsers((current) =>
+          current.map((user) =>
+            user.id === update.userId
+              ? { ...user, likesReceived: update.likesReceived }
+              : user,
+          ),
+        );
+        setSession((current) => {
+          if (!current || current.user.id !== update.userId) return current;
+          const next = {
+            ...current,
+            user: { ...current.user, likesReceived: update.likesReceived },
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          return next;
+        });
+      },
+    );
+    nextSocket.on(
+      'user:profile_likes_updated',
+      (update: { userId: string; profileLikesReceived: number }) => {
+        setAllUsers((current) =>
+          current.map((user) =>
+            user.id === update.userId
+              ? { ...user, profileLikesReceived: update.profileLikesReceived }
+              : user,
+          ),
+        );
+        setSession((current) => {
+          if (!current || current.user.id !== update.userId) return current;
+          const next = {
+            ...current,
+            user: {
+              ...current.user,
+              profileLikesReceived: update.profileLikesReceived,
+            },
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          return next;
+        });
+      },
+    );
+    nextSocket.on(
+      'public:message_deleted',
+      ({ messageId }: { messageId: string }) => {
+        setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      },
+    );
+    nextSocket.on('presence:update', (list: OnlineUserPresence[]) => {
+      setOnlineUsers(list);
+      const usersById = new Map(list.map((user) => [user.userId, user]));
+      setMessages((current) => {
+        let changed = false;
+        const next = current.map((message) => {
+          const user = usersById.get(message.senderId);
+          if (
+            !user ||
+            (user.avatarUrl === message.senderAvatarUrl &&
+              user.role === message.senderRole &&
+              user.gender === message.senderGender)
+          ) {
+            return message;
+          }
+          changed = true;
+          return {
+            ...message,
+            senderAvatarUrl: user.avatarUrl,
+            senderRole: user.role,
+            senderGender: user.gender,
+          };
+        });
+        return changed ? next : current;
+      });
+    });
+    nextSocket.on('room:settings', (next: SiteSettingsData) => {
+      setSiteSettings(next);
+      if (next.maintenanceMode) {
+        setMessages([]);
+        setOnlineUsers([]);
+        setAllUsers([]);
+        const token = session.token;
+        void apiRequest<Omit<SessionState, 'token'>>('/api/auth/me', {
+          token,
+        })
+          .then((me) => {
+            setSession((current) => {
+              if (current?.token !== token) return current;
+              const hydrated = { ...me, token };
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(hydrated));
+              return hydrated;
+            });
+            if (
+              me.staffRoomAccess &&
+              me.permissions.includes('moderation:reports')
+            ) {
+              nextSocket.emit('staff-room:join');
+            }
+          })
+          .catch(() => {
+            setSession((current) => {
+              if (current?.token !== token) return current;
+              const revoked = { ...current, staffRoomAccess: false };
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(revoked));
+              return revoked;
+            });
+          });
+      } else {
+        nextSocket.emit('public:join');
+        if (session.permissions.includes('moderation:reports')) {
+          nextSocket.emit('staff-room:join');
+        }
+        void apiRequest<{ users: PublicUserSummary[] }>('/api/users')
+          .then((response) => setAllUsers(response.users))
+          .catch(() => undefined);
+      }
+    });
+    nextSocket.on('staff-room:access-revoked', () => {
+      setSession((current) => {
+        if (!current?.staffRoomAccess) return current;
+        const revoked = { ...current, staffRoomAccess: false };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(revoked));
+        return revoked;
+      });
+    });
+
+    nextSocket.on('mention:notify', (mention: MentionNotification) => {
+      const soundPreferences = soundPreferencesRef.current;
+      if (soundPreferences?.usernameSounds !== false) playMentionChime();
+      if (soundPreferences?.mentionAlerts !== false) {
+        notify(
+          `${mention.fromUsername} mentioned you: "${mention.text.slice(0, 60)}"`,
+          'mention',
+          mention.fromProfile ? [mention.fromProfile] : [],
+          { category: 'mention' },
+        );
+      }
+    });
+
+    nextSocket.on('pm:receive', (payload: { sender?: PublicUserSummary }) => {
+      if (soundPreferencesRef.current?.privateSounds !== false) playPmChime();
+      setSession((prev) =>
+        prev ? { ...prev, unreadPmCount: prev.unreadPmCount + 1 } : prev,
+      );
+      const senderName = payload.sender?.username;
+      notify(
+        senderName
+          ? `${senderName} sent you a private message`
+          : 'New private message received',
+        'info',
+        profileFromPublicUser(payload.sender),
+        { category: 'private_message', targetPage: 'pm' },
+      );
+    });
+    nextSocket.on(
+      'gift:received',
+      ({ gift, sender }: { gift: GiftRecord; sender?: PublicUserSummary }) => {
+        if (soundPreferencesRef.current?.notificationSounds !== false) {
+          playNotificationChime();
+        }
+        notify(
+          `${gift.senderUsername} sent you ${gift.giftEmoji} ${gift.giftName}`,
+          'info',
+          profileFromPublicUser(sender),
+          { category: 'gift', gift },
+        );
+      },
+    );
+
+    nextSocket.on(
+      'account:status',
+      (payload: {
+        status: PublicUserSummary['status'];
+        reason?: string;
+        mutedUntil?: string;
+        restrictedUntil?: string;
+        kickedUntil?: string;
+      }) => {
+        if (soundPreferencesRef.current?.notificationSounds !== false) {
+          playNotificationChime();
+        }
+        if (payload.status === 'banned') {
+          notify(
+            payload.reason || 'Your account has been suspended',
+            'error',
+            undefined,
+            { category: 'account' },
+          );
+          handleLogout();
+        } else if (payload.status === 'restricted' && payload.restrictedUntil) {
+          const access: TemporaryAccessInfo = {
+            kind: 'restriction',
+            until: payload.restrictedUntil,
+            reason: payload.reason || 'Your account is temporarily restricted',
+          };
+          persistTemporaryAccessInfo(access);
+          setTemporaryAccess(access);
+          handleLogout();
+        } else if (payload.status === 'muted') {
+          setSession((current) =>
+            current
+              ? {
+                  ...current,
+                  user: {
+                    ...current.user,
+                    status: 'muted',
+                    mutedUntil: payload.mutedUntil,
+                    restrictionReason: payload.reason,
+                  },
+                }
+              : current,
+          );
+          notify(
+            payload.reason || 'Your account is temporarily muted',
+            'error',
+            undefined,
+            { category: 'account' },
+          );
+        } else {
+          persistTemporaryAccessInfo(null);
+          setTemporaryAccess(null);
+          setSession((current) =>
+            current
+              ? {
+                  ...current,
+                  user: {
+                    ...current.user,
+                    status: payload.status,
+                    mutedUntil: undefined,
+                    restrictedUntil: undefined,
+                    restrictionReason: undefined,
+                  },
+                }
+              : current,
+          );
+          notify(
+            `Account status updated: ${payload.status}`,
+            'error',
+            undefined,
+            { category: 'account' },
+          );
+        }
+      },
+    );
+    nextSocket.on(
+      'account:kicked',
+      (payload: {
+        actorUsername: string;
+        reason: string;
+        kickedUntil?: string;
+      }) => {
+        kickNoticeShown = true;
+        if (payload.kickedUntil) {
+          const access: TemporaryAccessInfo = {
+            kind: 'kick',
+            until: payload.kickedUntil,
+            reason: payload.reason || `Kicked by ${payload.actorUsername}`,
+          };
+          persistTemporaryAccessInfo(access);
+          setTemporaryAccess(access);
+          handleLogout();
+        } else {
+          notify(
+            `Kicked by ${payload.actorUsername}. ${payload.reason}`,
+            'error',
+            undefined,
+            { category: 'account' },
+          );
+        }
+      },
+    );
+
+    nextSocket.on('call:incoming', () => {
+      if (soundPreferencesRef.current?.callSounds !== false) playCallChime();
+    });
+
+    return () => {
+      nextSocket.disconnect();
+      setSocket(null);
+      setSocketOnline(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.token]);
+
+  function closeWelcomeRules() {
+    if (
+      welcomeRulesMode === 'login' &&
+      !ALLOW_EARLY_WELCOME_RULES_DISMISSAL &&
+      welcomeSecondsLeft > 0
+    ) {
+      return;
+    }
+    setWelcomeRulesMode(null);
+    setWelcomeSecondsLeft(WELCOME_RULES_SECONDS);
+    window.requestAnimationFrame(() => rulesLogoButtonRef.current?.focus());
+  }
+
+  function handleAuthenticated(nextSession: SessionState) {
+    persistTemporaryAccessInfo(null);
+    setTemporaryAccess(null);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession));
+    const history = readNotificationHistory(nextSession.user.id);
+    notificationItemsRef.current = history;
+    setNotifications(history);
+    setSession(nextSession);
+    setWelcomeSecondsLeft(WELCOME_RULES_SECONDS);
+    setWelcomeRulesMode('login');
+    setNotificationsOpen(false);
+    setProfileTargetId(nextSession.user.id);
+    setPage('chat');
+  }
+
+  function handleStaffRoomAuthenticated(nextSession: SessionState) {
+    persistTemporaryAccessInfo(null);
+    setTemporaryAccess(null);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession));
+    setSession(nextSession);
+    setProfileTargetId(nextSession.user.id);
+    setPage('staff-room');
+  }
+
+  async function disableMaintenanceMode() {
+    if (!session) return;
+    try {
+      const response = await apiRequest<{ siteSettings: SiteSettingsData }>(
+        '/api/moderation/config/site',
+        {
+          method: 'PUT',
+          token: session.token,
+          body: { ...siteSettings, maintenanceMode: false },
+        },
+      );
+      setSiteSettings(response.siteSettings);
+      setPage('chat');
+      notify('Maintenance mode ended');
+    } catch (error) {
+      notify(
+        error instanceof Error ? error.message : 'Could not end maintenance',
+        'error',
+      );
+    }
+  }
+
+  function handleLogout() {
+    stopBgmPlayback();
+    localStorage.removeItem(STORAGE_KEY);
+    setSession(null);
+    setWelcomeRulesMode(null);
+    setMinimizedPmPeer(null);
+    setPmInitialPeerId(null);
+    notificationItemsRef.current = [];
+    setNotifications([]);
+    setNotificationsOpen(false);
+    setPage('chat');
+  }
+
+  function collapseNavShortcuts() {
+    setNavExpanded(false);
+  }
+
+  function openInbox() {
+    setPmInitialPeerId(null);
+    setPmViewKey((key) => key + 1);
+    setPage('pm');
+  }
+
+  async function handleFriendRequestAction(
+    userId: string,
+    action: 'accept' | 'remove',
+  ) {
+    setFriendRequestBusyId(userId);
+    try {
+      await apiRequest(
+        `/api/users/friends/requests/${encodeURIComponent(userId)}${action === 'accept' ? '/accept' : ''}`,
+        {
+          method: action === 'accept' ? 'POST' : 'DELETE',
+          token: session?.token,
+        },
+      );
+      await refreshFriendRequests();
+      if (action === 'accept') notify('Friend request accepted.');
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? `Could not ${action === 'accept' ? 'accept' : 'remove'} friend request: ${err.message}`
+          : 'Could not update friend request',
+        'error',
+      );
+    } finally {
+      setFriendRequestBusyId(null);
+    }
+  }
+
+  function resumeMinimizedPmChat() {
+    if (!minimizedPmPeer) return;
+    setPmInitialPeerId(minimizedPmPeer.id);
+    setPage('pm');
+  }
+
+  function handleUserUpdated(
+    updatedUser: PublicUserSummary,
+    tierOrPrefs?: TierAllowance | UserPreferences,
+  ) {
+    setMessages((current) =>
+      current.map((message) =>
+        message.senderId === updatedUser.id
+          ? {
+              ...message,
+              senderAvatarUrl: updatedUser.avatarUrl,
+              senderRole: updatedUser.role,
+              senderGender: updatedUser.gender,
+            }
+          : message,
+      ),
+    );
+    setAllUsers((current) =>
+      current.map((user) => (user.id === updatedUser.id ? updatedUser : user)),
+    );
+    setOnlineUsers((current) =>
+      current.map((user) =>
+        user.userId === updatedUser.id
+          ? {
+              ...user,
+              avatarUrl: updatedUser.avatarUrl,
+              role: updatedUser.role,
+              gender: updatedUser.gender,
+            }
+          : user,
+      ),
+    );
+    setMinimizedPmPeer((current) =>
+      current?.id === updatedUser.id ? updatedUser : current,
+    );
+    setSession((prev) => {
+      if (!prev) return prev;
+      const isTier = tierOrPrefs && 'gifsPerDay' in tierOrPrefs;
+      const next: SessionState = {
+        ...prev,
+        user: updatedUser,
+        tierAllowance: isTier
+          ? (tierOrPrefs as TierAllowance)
+          : prev.tierAllowance,
+        preferences:
+          tierOrPrefs && !isTier
+            ? (tierOrPrefs as UserPreferences)
+            : prev.preferences,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      return next;
+    });
+  }
+
+  if (temporaryAccess) {
+    return (
+      <TemporaryAccessScreen
+        access={temporaryAccess}
+        onReturnToSignIn={clearTemporaryAccess}
+      />
+    );
+  }
+
+  if (!siteSettingsLoaded) {
+    return (
+      <main className="site-status-loading" aria-live="polite">
+        Checking YazhiChat status…
+      </main>
+    );
+  }
+
+  const isStaff = Boolean(session?.permissions.includes('moderation:reports'));
+  if (siteSettings.maintenanceMode && !(isStaff && session?.staffRoomAccess)) {
+    return <MaintenanceScreen onAuthenticated={handleStaffRoomAuthenticated} />;
+  }
+
+  if (siteSettings.maintenanceMode && session && isStaff) {
+    return (
+      <main className="staff-room-maintenance-shell">
+        <StaffLoungeView
+          session={session}
+          socket={socket}
+          onLeave={handleLogout}
+          leaveLabel="Sign out"
+          onDisableMaintenance={
+            session.user.role === 'OWNER'
+              ? () => void disableMaintenanceMode()
+              : undefined
+          }
+        />
+      </main>
+    );
+  }
+
+  if (!session) {
+    return (
+      <AuthGate onAuthenticated={handleAuthenticated} apiOnline={apiOnline} />
+    );
+  }
+
+  const pendingFriendRequests =
+    friendRequests.incomingRequests.length +
+    friendRequests.outgoingRequests.length;
+
+  return (
+    <div className="app-shell" inert={Boolean(welcomeRulesMode)}>
+      <nav
+        id="primary-navigation"
+        ref={navDrawerRef}
+        className={`nav-rail ${navExpanded ? 'open' : ''}`}
+        aria-label="Primary navigation"
+        aria-hidden={!navExpanded}
+        inert={!navExpanded}
+      >
+        <div className="nav-rail-top">
+          {isStaff && (
+            <button
+              ref={firstNavShortcutRef}
+              type="button"
+              className={`rail-btn ${page === 'staff-room' ? 'active' : ''}`}
+              onClick={() => setPage('staff-room')}
+              title="Staff Lounge"
+              aria-label="Staff Lounge"
+            >
+              <DoorOpen size={19} />
+              <span className="nav-rail-label">Staff Lounge</span>
+            </button>
+          )}
+
+          {isStaff && (
+            <button
+              type="button"
+              className={`rail-btn ${page === 'staff' ? 'active' : ''}`}
+              onClick={() => setPage('staff')}
+              title="Staff"
+              aria-label="Staff"
+            >
+              <Shield size={19} />
+              <span className="nav-rail-label">Staff</span>
+            </button>
+          )}
+        </div>
+
+        <div
+          className="nav-shortcuts-panel"
+          aria-hidden={!navExpanded}
+        >
+          <button
+            ref={!isStaff ? firstNavShortcutRef : undefined}
+            type="button"
+            className={`nav-shortcut-btn ${page === 'leaderboards' ? 'active' : ''}`}
+            onClick={() => setPage('leaderboards')}
+            title="Leaderboard"
+            aria-label="Leaderboard"
+            tabIndex={navExpanded ? 0 : -1}
+          >
+            <Trophy size={19} />
+            <span className="nav-rail-label">Leaderboard</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-shortcut-btn ${page === 'rewards' ? 'active' : ''}`}
+            onClick={() => setPage('rewards')}
+            title={
+              rewardNotificationCounts.unclaimedCount > 0
+                ? `Rewards, ${rewardNotificationCounts.unclaimedCount} unclaimed`
+                : 'Rewards'
+            }
+            aria-label={
+              rewardNotificationCounts.unclaimedCount > 0
+                ? `Rewards, ${rewardNotificationCounts.unclaimedCount} unclaimed`
+                : 'Rewards'
+            }
+            tabIndex={navExpanded ? 0 : -1}
+          >
+            <Award size={19} />
+            <span className="nav-rail-label">Rewards</span>
+            {rewardNotificationCounts.unclaimedCount > 0 && (
+              <span className="nav-shortcut-unread" aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            className={`nav-shortcut-btn ${page === 'friends_wall' ? 'active' : ''}`}
+            onClick={() => setPage('friends_wall')}
+            title={
+              communityUnread.friends_wall > 0
+                ? `Friends Wall, ${communityUnread.friends_wall} unread`
+                : 'Friends Wall'
+            }
+            aria-label="Friends Wall"
+            tabIndex={navExpanded ? 0 : -1}
+          >
+            <Users size={19} />
+            <span className="nav-rail-label">Friends Wall</span>
+            {communityUnread.friends_wall > 0 && (
+              <span className="nav-shortcut-unread" aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            className={`nav-shortcut-btn ${page === 'news' ? 'active' : ''}`}
+            onClick={() => setPage('news')}
+            title={
+              communityUnread.news > 0
+                ? `News Broadcast, ${communityUnread.news} unread`
+                : 'News Broadcast'
+            }
+            aria-label="News Broadcast"
+            tabIndex={navExpanded ? 0 : -1}
+          >
+            <Megaphone size={19} />
+            <span className="nav-rail-label">News Broadcast</span>
+            {communityUnread.news > 0 && (
+              <span className="nav-shortcut-unread" aria-hidden="true" />
+            )}
+          </button>
+          {!isStaff && (
+            <button
+              type="button"
+              className="nav-shortcut-btn nav-placeholder-btn"
+              title="Rooms — coming soon"
+              aria-label="Rooms — coming soon"
+              disabled
+              tabIndex={navExpanded ? 0 : -1}
+            >
+              <DoorOpen size={19} />
+              <span className="nav-rail-label">Rooms (coming soon)</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="nav-shortcut-btn nav-placeholder-btn"
+            title="Games — coming soon"
+            aria-label="Games — coming soon"
+            disabled
+            tabIndex={navExpanded ? 0 : -1}
+          >
+            <Gamepad2 size={19} />
+            <span className="nav-rail-label">Games (coming soon)</span>
+          </button>
+          <button
+            type="button"
+            className="nav-shortcut-btn nav-collapse-btn"
+            onClick={collapseNavShortcuts}
+            title="Close navigation"
+            aria-label="Close navigation"
+            tabIndex={navExpanded ? 0 : -1}
+          >
+            <ChevronLeft size={19} />
+            <span className="nav-rail-label">Close navigation</span>
+          </button>
+        </div>
+
+        <div className="nav-rail-bottom">
+          <div
+            className="rail-health"
+            title={`Socket: ${socketOnline ? 'Live' : 'Offline'}`}
+            aria-label={`Socket: ${socketOnline ? 'Live' : 'Offline'}`}
+          >
+            <span
+              className={`status-dot ${socketOnline ? 'online' : 'offline'}`}
+              aria-hidden="true"
+            />
+          </div>
+        </div>
+      </nav>
+
+      <main className="workspace-main">
+        <header className="workspace-topbar">
+          <div className="topbar-left">
+            <button
+              ref={navExpandButtonRef}
+              type="button"
+              className="topbar-nav-toggle"
+              onClick={() => setNavExpanded((expanded) => !expanded)}
+              title={navExpanded ? 'Close navigation' : 'Open navigation'}
+              aria-label={navExpanded ? 'Close navigation' : 'Open navigation'}
+              aria-expanded={navExpanded}
+              aria-controls="primary-navigation"
+            >
+              {navExpanded ? (
+                <CircleArrowLeft size={22} />
+              ) : (
+                <CircleArrowRight size={22} />
+              )}
+            </button>
+            <button
+              ref={rulesLogoButtonRef}
+              type="button"
+              className="topbar-brand-mark topbar-brand-button"
+              onClick={() => setWelcomeRulesMode('info')}
+              title="Community rules"
+              aria-label="Open YazhiChat community rules"
+              aria-haspopup="dialog"
+              aria-expanded={Boolean(welcomeRulesMode)}
+            >
+              <svg
+                viewBox="0 0 64 64"
+                width="30"
+                height="30"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient
+                    id="yazhiTopbarOrb"
+                    x1="0"
+                    y1="0"
+                    x2="1"
+                    y2="1"
+                  >
+                    <stop offset="0%" stopColor="#7b5cff" />
+                    <stop offset="100%" stopColor="#14c8a8" />
+                  </linearGradient>
+                </defs>
+                <ellipse
+                  cx="32"
+                  cy="34"
+                  rx="26"
+                  ry="10"
+                  fill="none"
+                  stroke="url(#yazhiTopbarOrb)"
+                  strokeWidth="2.5"
+                  strokeOpacity="0.45"
+                  className="topbar-brand-orbit"
+                  transform="rotate(-18 32 34)"
+                />
+                <path
+                  d="M32 10 C45 10, 52 20, 50 33 C48 46, 38 52, 29 51 C18 50, 12 41, 14 29 C16 17, 23 10, 32 10 Z"
+                  fill="url(#yazhiTopbarOrb)"
+                />
+                <circle cx="26" cy="29" r="3.2" fill="#ffffff" />
+                <circle cx="38" cy="29" r="3.2" fill="#ffffff" />
+                <path
+                  d="M27 37 Q32 41 37 37"
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span className="topbar-brand-satellite" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="topbar-right">
+            {isStaff && (
+              <button
+                type="button"
+                className={`icon-btn topbar-action-btn ${page === 'reports' ? 'active' : ''}`}
+                onClick={() => {
+                  setNotificationsOpen(false);
+                  setFriendRequestsOpen(false);
+                  setOnlineUsersOpen(false);
+                  setPage('reports');
+                }}
+                title={`Reports${openReportsCount ? ` (${openReportsCount} open)` : ''}`}
+                aria-label={`Open reports${openReportsCount ? `, ${openReportsCount} open` : ''}`}
+              >
+                <Flag size={23} />
+                {openReportsCount > 0 && (
+                  <span className="reports-count-dot" aria-hidden="true">
+                    {openReportsCount > 99 ? '99+' : openReportsCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {!session.isGuest && (
+              <div
+                className="topbar-friend-requests-anchor"
+                ref={friendRequestsRef}
+              >
+                <button
+                  type="button"
+                  className={`icon-btn topbar-action-btn ${friendRequestsOpen ? 'active' : ''}`}
+                  onClick={() => {
+                    const opening = !friendRequestsOpen;
+                    setFriendRequestsOpen(opening);
+                    setNotificationsOpen(false);
+                    if (opening) void refreshFriendRequests();
+                  }}
+                  title={
+                    pendingFriendRequests > 0
+                      ? `${pendingFriendRequests} friend request${pendingFriendRequests === 1 ? '' : 's'}`
+                      : 'Friend requests'
+                  }
+                  aria-label={`Friend requests${pendingFriendRequests > 0 ? ` (${pendingFriendRequests} pending)` : ''}`}
+                  aria-expanded={friendRequestsOpen}
+                  aria-haspopup="dialog"
+                >
+                  <UserPlus size={21} />
+                  {pendingFriendRequests > 0 && (
+                    <span className="topbar-notification-badge">
+                      {Math.min(9, pendingFriendRequests)}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
+            <div className="topbar-notifications-anchor" ref={notificationsRef}>
+              <button
+                type="button"
+                className={`icon-btn topbar-action-btn ${notificationsOpen ? 'active' : ''}`}
+                onClick={() => {
+                  const opening = !notificationsOpen;
+                  setNotificationsOpen(opening);
+                  setFriendRequestsOpen(false);
+                  if (opening) {
+                    setToasts([]);
+                    setNotifications((current) =>
+                      current.map((notification) => ({
+                        ...notification,
+                        read: true,
+                      })),
+                    );
+                  }
+                }}
+                title="Notifications"
+                aria-label={`Notifications${notifications.some((item) => !item.read) ? ` (${notifications.filter((item) => !item.read).length} unread)` : ''}`}
+                aria-expanded={notificationsOpen}
+                aria-haspopup="dialog"
+              >
+                <Bell size={22} />
+                {notifications.some((item) => !item.read) && (
+                  <span className="topbar-notification-badge">
+                    {Math.min(
+                      9,
+                      notifications.filter((item) => !item.read).length,
+                    )}
+                  </span>
+                )}
+              </button>
+            </div>
+            <button
+              type="button"
+              className={`icon-btn topbar-action-btn topbar-pm-btn ${page === 'pm' ? 'active' : ''}`}
+              onClick={openInbox}
+              title="Private Chats"
+              aria-label={`Private Chats${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`}
+              aria-current={page === 'pm' ? 'page' : undefined}
+            >
+              <MessageCircle size={21} />
+              {session.unreadPmCount > 0 && (
+                <span className="topbar-notification-badge">
+                  {Math.min(9, session.unreadPmCount)}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              className={`profile-open-btn ${page === 'profile' ? 'active' : ''}`}
+              onClick={() => {
+                setProfileTargetId(session.user.id);
+                setPage('profile');
+              }}
+              title="Profile"
+              aria-label="Open profile"
+              aria-current={page === 'profile' ? 'page' : undefined}
+            >
+              <UserAvatar
+                src={session.user.avatarUrl}
+                name={session.user.displayName}
+                size={32}
+                accentColor={session.user.accentColor}
+              />
+            </button>
+          </div>
+        </header>
+
+        {page === 'chat' && (
+          <PublicChatView
+            session={session}
+            onOpenFm={openFmRadio}
+            socket={socket}
+            messages={messages}
+            onlineUsers={onlineUsers}
+            allUsers={allUsers}
+            siteSettings={siteSettings}
+            stickers={stickers}
+            showOnlineUsers={onlineUsersOpen}
+            onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
+            minimizedPmPeer={minimizedPmPeer}
+            onResumeMinimizedPmChat={resumeMinimizedPmChat}
+            onToggleOnlineUsers={() => {
+              setOnlineUsersOpen((open) => !open);
+              setFriendRequestsOpen(false);
+              setNotificationsOpen(false);
+            }}
+            onOpenProfile={(uid) => {
+              setProfileTargetId(uid);
+              setPage('profile');
+            }}
+            onOpenPm={(uid) => {
+              setPmInitialPeerId(uid);
+              setPage('pm');
+            }}
+            onMessageDelivered={(msg) =>
+              setMessages((prev) =>
+                prev.some((m) => m.id === msg.id)
+                  ? prev
+                  : [...prev.slice(-499), msg],
+              )
+            }
+            onReportMessage={(msg) => setReportTargetMsg(msg)}
+            onNotify={notify}
+          />
+        )}
+
+        {page === 'staff-room' && (
+          <StaffLoungeView
+            session={session}
+            socket={socket}
+            onLeave={() => setPage('chat')}
+            leaveLabel="Main Lounge"
+            onDisableMaintenance={
+              session.user.role === 'OWNER' && siteSettings.maintenanceMode
+                ? () => void disableMaintenanceMode()
+                : undefined
+            }
+          />
+        )}
+
+        {page === 'pm' && (
+          <PrivateMessagesView
+            key={pmViewKey}
+            session={session}
+            onOpenFm={openFmRadio}
+            socket={socket}
+            onlineUsers={onlineUsers}
+            stickers={stickers}
+            showOnlineUsers={onlineUsersOpen}
+            onToggleOnlineUsers={() => {
+              setOnlineUsersOpen((open) => !open);
+              setFriendRequestsOpen(false);
+              setNotificationsOpen(false);
+            }}
+            onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
+            onOpenProfile={(userId) => {
+              setProfileTargetId(userId);
+              setPage('profile');
+            }}
+            initialPeerId={pmInitialPeerId}
+            onUnreadCountChange={(count) =>
+              setSession((prev) =>
+                prev ? { ...prev, unreadPmCount: count } : prev,
+              )
+            }
+            onSwitchAccount={handleLogout}
+            onMinimizeChat={(peer) => {
+              setMinimizedPmPeer(peer);
+              setPmInitialPeerId(peer.id);
+              setPage('chat');
+            }}
+            onNotify={notify}
+          />
+        )}
+
+        {page === 'leaderboards' && (
+          <LeaderboardsView
+            session={session}
+            onOpenProfile={(uid) => {
+              setProfileTargetId(uid);
+              setPage('profile');
+            }}
+          />
+        )}
+
+        {page === 'rewards' && (
+          <RewardsView
+            session={session}
+            onUserUpdated={(user, tier) => handleUserUpdated(user, tier)}
+            onRewardsViewed={() => void markRewardNotificationsViewed()}
+            onNotify={notify}
+          />
+        )}
+
+        {page === 'friends_wall' && (
+          <CommunityFeedView
+            feed="friends_wall"
+            session={session}
+            onNotify={notify}
+            onFeedRead={handleCommunityFeedRead}
+            onOpenProfile={(uid) => {
+              setProfileTargetId(uid);
+              setPage('profile');
+            }}
+            socket={socket}
+          />
+        )}
+
+        {page === 'news' && (
+          <CommunityFeedView
+            feed="news"
+            session={session}
+            onNotify={notify}
+            onFeedRead={handleCommunityFeedRead}
+            onOpenProfile={(uid) => {
+              setProfileTargetId(uid);
+              setPage('profile');
+            }}
+            socket={socket}
+          />
+        )}
+
+        {page === 'profile' && (
+          <ProfileView
+            session={session}
+            targetUserId={profileTargetId || session.user.id}
+            bgmPresets={bgmPresets}
+            onlineUsers={onlineUsers}
+            onCloseProfile={() => {
+              setProfileTargetId(session.user.id);
+              setPage('chat');
+            }}
+            onOpenProfile={(uid) => {
+              setProfileTargetId(uid);
+              setPage('profile');
+            }}
+            onOpenPm={(uid) => {
+              setPmInitialPeerId(uid);
+              setPage('pm');
+            }}
+            onUserUpdated={(user, prefs) => handleUserUpdated(user, prefs)}
+            onSwitchAccount={handleLogout}
+            onNotify={notify}
+          />
+        )}
+
+        {page === 'reports' && (
+          <ReportsInboxView
+            session={session}
+            socket={socket}
+            onNotify={notify}
+            onOpenProfile={(userId) => {
+              setProfileTargetId(userId);
+              setPage('profile');
+            }}
+          />
+        )}
+
+        {page === 'staff' && (
+          <StaffConsoleView
+            session={session}
+            socket={socket}
+            onNotify={notify}
+            onOpenReports={() => setPage('reports')}
+            onOpenProfile={(userId) => {
+              setProfileTargetId(userId);
+              setPage('profile');
+            }}
+          />
+        )}
+      </main>
+
+      {welcomeRulesMode &&
+        createPortal(
+          <div className="welcome-rules-backdrop">
+            <section
+              ref={welcomeRulesPanelRef}
+              className="welcome-rules-panel"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="welcome-rules-title"
+              aria-describedby="welcome-rules-description"
+              tabIndex={-1}
+            >
+              <header className="welcome-rules-header">
+                <span className="welcome-rules-icon" aria-hidden="true">
+                  <Info size={20} />
+                </span>
+                <div>
+                  <h2 id="welcome-rules-title">
+                    {welcomeRulesMode === 'login'
+                      ? 'Welcome to YazhiChat'
+                      : 'YazhiChat Community Rules'}
+                  </h2>
+                  <p id="welcome-rules-description">
+                    {welcomeRulesMode === 'login'
+                      ? 'A quick guide to keeping our community warm and safe.'
+                      : 'Please follow these rules throughout the community.'}
+                  </p>
+                </div>
+                <button
+                  ref={welcomeRulesCloseRef}
+                  type="button"
+                  className="mini-action-btn welcome-rules-close"
+                  onClick={closeWelcomeRules}
+                  disabled={
+                    welcomeRulesMode === 'login' &&
+                    !ALLOW_EARLY_WELCOME_RULES_DISMISSAL
+                  }
+                  aria-label="Close welcome and rules panel"
+                  title="Close for now"
+                >
+                  <X size={17} />
+                </button>
+              </header>
+              {welcomeRulesMode === 'login' && (
+                <p className="welcome-rules-greeting">
+                  Glad you’re here, <strong>{session.user.displayName}</strong>.
+                  Let’s make this a kind, safe, and fun space for everyone.
+                </p>
+              )}
+              <ol className="welcome-rules-list">
+                {COMMUNITY_RULES.map((rule) => (
+                  <li key={rule.title}>
+                    <strong>{rule.title}</strong>
+                    <span>{rule.detail}</span>
+                  </li>
+                ))}
+              </ol>
+              {welcomeRulesMode === 'login' && (
+                <div className="welcome-rules-countdown">
+                  <div>
+                    <span>This panel closes in</span>
+                    <strong role="timer">
+                      {welcomeSecondsLeft}{' '}
+                      {welcomeSecondsLeft === 1 ? 'second' : 'seconds'}
+                    </strong>
+                  </div>
+                  <div
+                    className="welcome-rules-progress"
+                    role="progressbar"
+                    aria-label="Seconds remaining before the welcome panel closes"
+                    aria-valuemin={0}
+                    aria-valuemax={WELCOME_RULES_SECONDS}
+                    aria-valuenow={welcomeSecondsLeft}
+                  >
+                    <span
+                      style={{
+                        width: `${(welcomeSecondsLeft / WELCOME_RULES_SECONDS) * 100}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+              <footer className="welcome-rules-footer">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={closeWelcomeRules}
+                  disabled={
+                    welcomeRulesMode === 'login' &&
+                    !ALLOW_EARLY_WELCOME_RULES_DISMISSAL
+                  }
+                >
+                  {welcomeRulesMode === 'login'
+                    ? 'Close for now'
+                    : 'Close rules'}
+                </button>
+              </footer>
+            </section>
+          </div>,
+          document.body,
+        )}
+
+      {notificationsOpen &&
+        createPortal(
+          <section
+            ref={notificationsPopoverRef}
+            className="topbar-notification-popover"
+            role="dialog"
+            aria-label="Notifications"
+            aria-live="polite"
+          >
+            <header className="topbar-notification-header">
+              <strong>Notifications</strong>
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={() => setNotificationsOpen(false)}
+                aria-label="Close notifications"
+                title="Close notifications"
+              >
+                <X size={14} />
+              </button>
+            </header>
+            {notifications.length === 0 && (
+              <p className="topbar-notification-empty">You’re all caught up.</p>
+            )}
+            {notifications.length > 0 && (
+              <div className="topbar-notification-list">
+                {notifications.map((notification) => (
+                  <article
+                    key={notification.id}
+                    className={`topbar-notification-item ${notification.kind} notification-${notification.category} ${notification.read ? '' : 'unread'}`}
+                  >
+                    {notification.profiles &&
+                      notification.profiles.length > 0 && (
+                        <div className="notification-profiles">
+                          {notification.profiles.map((profile, index) => (
+                            <ProfileAvatarLink
+                              key={`${profile.userId}-${index}`}
+                              profile={profile}
+                              onOpenProfile={(userId) =>
+                                openProfileFromNotification(
+                                  userId,
+                                  notification.id,
+                                )
+                              }
+                              size={30}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    {notification.brandLogo && (
+                      <span
+                        className="notification-brand-avatar"
+                        aria-hidden="true"
+                      >
+                        <img src={yazhiChatLogo} alt="" />
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="notification-content-button"
+                      onClick={() => openNotification(notification)}
+                    >
+                      {notification.text}
+                    </button>
+                    <time
+                      dateTime={notification.createdAt}
+                      title={new Date(notification.createdAt).toLocaleString()}
+                    >
+                      {new Date(notification.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </time>
+                    {!notification.opened && (
+                      <span
+                        className={`notification-unopened-dot ${notification.category}`}
+                        aria-label="Not opened"
+                        title="Not opened"
+                      />
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>,
+          document.body,
+        )}
+
+      {giftNotification?.gift &&
+        createPortal(
+          <div
+            className="gift-notification-backdrop"
+            role="presentation"
+            onClick={() => setGiftNotification(null)}
+          >
+            <section
+              className="gift-notification-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="gift-notification-title"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <header className="gift-notification-dialog-header">
+                <span id="gift-notification-title">
+                  <Gift size={17} aria-hidden="true" />A gift for you
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setGiftNotification(null)}
+                  aria-label="Close gift"
+                >
+                  <X size={16} />
+                </button>
+              </header>
+              <div className="gift-reveal-stage" aria-live="polite">
+                <Sparkles
+                  className="gift-reveal-sparkle sparkle-one"
+                  aria-hidden="true"
+                />
+                <Sparkles
+                  className="gift-reveal-sparkle sparkle-two"
+                  aria-hidden="true"
+                />
+                <Sparkles
+                  className="gift-reveal-sparkle sparkle-three"
+                  aria-hidden="true"
+                />
+                <div className="gift-popper-burst" aria-hidden="true">
+                  {Array.from({ length: 10 }, (_, index) => (
+                    <span
+                      key={index}
+                      className={`gift-popper-particle particle-${index + 1}`}
+                    />
+                  ))}
+                </div>
+                <div className="gift-reveal-orbit" aria-hidden="true" />
+                <div
+                  className="gift-reveal-emoji"
+                  aria-label={giftNotification.gift.giftName}
+                >
+                  {giftNotification.gift.giftEmoji}
+                </div>
+              </div>
+              <strong className="gift-reveal-name">
+                {giftNotification.gift.giftName}
+              </strong>
+              <p className="gift-reveal-from">
+                From {giftNotification.gift.senderUsername}
+              </p>
+              {giftNotification.profiles?.[0] && (
+                <ProfileAvatarLink
+                  profile={giftNotification.profiles[0]}
+                  onOpenProfile={(userId) =>
+                    openProfileFromNotification(userId, giftNotification.id)
+                  }
+                  size={42}
+                />
+              )}
+            </section>
+          </div>,
+          document.body,
+        )}
+
+      {friendRequestsOpen &&
+        !session.isGuest &&
+        createPortal(
+          <section
+            ref={friendRequestsPopoverRef}
+            className="topbar-notification-popover topbar-friend-requests-popover"
+            role="dialog"
+            aria-label="Friend requests"
+          >
+            <header className="topbar-notification-header">
+              <strong>Friend requests</strong>
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={() => setFriendRequestsOpen(false)}
+                aria-label="Close friend requests"
+                title="Close"
+              >
+                <X size={14} />
+              </button>
+            </header>
+            <div className="topbar-friend-request-list">
+              {friendRequests.incomingRequests.length > 0 && (
+                <section>
+                  <h3>Received</h3>
+                  {friendRequests.incomingRequests.map((user) => (
+                    <article
+                      key={user.id}
+                      className="topbar-friend-request-item"
+                    >
+                      <button
+                        type="button"
+                        className="topbar-friend-request-profile"
+                        onClick={() => {
+                          setProfileTargetId(user.id);
+                          setFriendRequestsOpen(false);
+                          setPage('profile');
+                        }}
+                      >
+                        <UserAvatar
+                          src={user.avatarUrl}
+                          name={user.displayName}
+                          size={34}
+                          role={user.role}
+                          gender={user.gender}
+                        />
+                        <span className="topbar-friend-request-identity">
+                          <strong>{user.displayName}</strong>
+                          <small>{user.username}</small>
+                        </span>
+                        <RoleBadge role={user.role} />
+                      </button>
+                      <div className="topbar-friend-request-actions">
+                        <button
+                          type="button"
+                          className="mini-action-btn accept"
+                          onClick={() =>
+                            void handleFriendRequestAction(user.id, 'accept')
+                          }
+                          disabled={friendRequestBusyId === user.id}
+                          aria-label={`Accept friend request from ${user.displayName}`}
+                          title="Accept"
+                        >
+                          <Check size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="mini-action-btn"
+                          onClick={() =>
+                            void handleFriendRequestAction(user.id, 'remove')
+                          }
+                          disabled={friendRequestBusyId === user.id}
+                          aria-label={`Decline friend request from ${user.displayName}`}
+                          title="Decline"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
+              {friendRequests.outgoingRequests.length > 0 && (
+                <section>
+                  <h3>Sent</h3>
+                  {friendRequests.outgoingRequests.map((user) => (
+                    <article
+                      key={user.id}
+                      className="topbar-friend-request-item"
+                    >
+                      <button
+                        type="button"
+                        className="topbar-friend-request-profile"
+                        onClick={() => {
+                          setProfileTargetId(user.id);
+                          setFriendRequestsOpen(false);
+                          setPage('profile');
+                        }}
+                      >
+                        <UserAvatar
+                          src={user.avatarUrl}
+                          name={user.displayName}
+                          size={34}
+                          role={user.role}
+                          gender={user.gender}
+                        />
+                        <span className="topbar-friend-request-identity">
+                          <strong>{user.displayName}</strong>
+                          <small>{user.username}</small>
+                        </span>
+                        <RoleBadge role={user.role} />
+                      </button>
+                      <div className="topbar-friend-request-actions">
+                        <button
+                          type="button"
+                          className="mini-action-btn"
+                          onClick={() =>
+                            void handleFriendRequestAction(user.id, 'remove')
+                          }
+                          disabled={friendRequestBusyId === user.id}
+                          aria-label={`Cancel friend request to ${user.displayName}`}
+                          title="Cancel request"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
+              {pendingFriendRequests === 0 && (
+                <p className="topbar-notification-empty">
+                  No pending friend requests.
+                </p>
+              )}
+            </div>
+          </section>,
+          document.body,
+        )}
+
+      <Suspense fallback={null}>
+        <ChatMediaPlaybackControls />
+      </Suspense>
+
+      <FmRadioPanel
+        session={session}
+        open={fmRadioOpen}
+        onClose={closeFmRadio}
+        onNotify={notify}
+      />
+
+      {reportTargetMsg && (
+        <ReportModal
+          session={session}
+          message={reportTargetMsg}
+          onClose={() => setReportTargetMsg(null)}
+          onSubmitted={(msg) => notify(msg)}
+        />
+      )}
+
+      {toasts.length > 0 && !notificationsOpen && (
+        <div className="toast-stack" aria-live="polite">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`toast-item${t.gift ? ' toast-gift-action' : ''}`}
+              role={t.gift ? 'button' : undefined}
+              tabIndex={t.gift ? 0 : undefined}
+              aria-label={t.gift ? `${t.text}. Open gift` : undefined}
+              onClick={(event) => {
+                if (!t.gift) return;
+                if (
+                  event.target instanceof Element &&
+                  event.target.closest('.profile-avatar-link')
+                ) {
+                  return;
+                }
+                const notification = notifications.find(
+                  (item) => item.id === t.id,
+                );
+                if (notification) openNotification(notification);
+              }}
+              onKeyDown={(event) => {
+                if (t.gift && (event.key === 'Enter' || event.key === ' ')) {
+                  if (
+                    event.target instanceof Element &&
+                    event.target.closest('.profile-avatar-link')
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  const notification = notifications.find(
+                    (item) => item.id === t.id,
+                  );
+                  if (notification) openNotification(notification);
+                }
+              }}
+              style={{
+                borderColor:
+                  t.kind === 'error'
+                    ? 'rgb(248 113 133 / 45%)'
+                    : t.kind === 'mention'
+                      ? 'rgb(169 145 255 / 60%)'
+                      : undefined,
+              }}
+            >
+              <Bell
+                size={15}
+                color={t.kind === 'error' ? '#f87185' : '#a991ff'}
+                style={{ flexShrink: 0, marginTop: 2 }}
+              />
+              <div className="toast-item-content">
+                <span style={{ lineHeight: 1.4 }}>{t.text}</span>
+                {t.profiles && t.profiles.length > 0 && (
+                  <div className="notification-profiles">
+                    {t.profiles.map((profile, index) => (
+                      <ProfileAvatarLink
+                        key={`${profile.userId}-${index}`}
+                        profile={profile}
+                        onOpenProfile={(userId) =>
+                          openProfileFromNotification(userId, t.id)
+                        }
+                        size={28}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

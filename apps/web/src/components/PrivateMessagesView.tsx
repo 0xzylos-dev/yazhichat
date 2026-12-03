@@ -1,0 +1,1814 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Camera,
+  Check,
+  CheckCheck,
+  Image as ImageIcon,
+  Lock,
+  MessageSquare,
+  Minus,
+  Music2,
+  Play,
+  Plus,
+  Radio,
+  Search,
+  Send,
+  Smile,
+  Sticker,
+  Trash2,
+  UserPlus,
+  Users,
+  Video,
+  X,
+} from 'lucide-react';
+import type { Socket } from 'socket.io-client';
+import { apiRequest, apiUpload } from '../lib/api';
+import {
+  getInputCaretOverlayPosition,
+  scrollInputCaretIntoView,
+} from '../lib/scrollInputCaretIntoView';
+import {
+  getStickerCode,
+  GIPHY_STICKER_PACK,
+  MAX_STICKERS_PER_MESSAGE,
+  serializeStickerTokens,
+  splitTextWithInlineStickers,
+  updateStickerTokenPositions,
+  type SelectedStickerToken,
+  type StickerDraft,
+} from '../lib/stickerDraft';
+import {
+  getChatMediaUploadCategory,
+  getChatMediaUploadError,
+  type UploadedChatMedia,
+} from '../lib/chatMediaUpload';
+import { removeEmbeddedYouTubeUrls } from '../lib/chatMessageText';
+import { GiphyPicker, type GiphySelection } from './GiphyPicker';
+import type {
+  ConversationSummary,
+  MessageAttachment,
+  OnlineUserPresence,
+  PrivateMessageItem,
+  PublicUserSummary,
+  SessionState,
+  StickerPackItem,
+} from '../types';
+import { AttachmentCard } from './AttachmentCard';
+import { StickerPackTabs } from './StickerPackTabs';
+import { VoiceMessageRecorder } from './VoiceMessageRecorder';
+import {
+  MemberDirectoryPanel,
+  type MemberDirectoryUser,
+} from './MemberDirectoryPanel';
+import { RoleBadge, UserAvatar } from './RoleBadge';
+import { UserRankBadge } from './UserRankBadge';
+
+const EmojiPicker = lazy(() => import('emoji-picker-react'));
+
+interface YouTubeSearchResult {
+  videoId: string;
+  title: string;
+  channelTitle: string;
+  thumbnailUrl?: string;
+}
+
+interface PrivateMessagesViewProps {
+  session: SessionState;
+  socket: Socket | null;
+  onlineUsers: OnlineUserPresence[];
+  stickers: StickerPackItem[];
+  showOnlineUsers: boolean;
+  onToggleOnlineUsers: () => void;
+  onCloseOnlineUsers: () => void;
+  onOpenFm: () => void;
+  onOpenProfile: (userId: string) => void;
+  initialPeerId?: string | null;
+  onUnreadCountChange: (count: number) => void;
+  onSwitchAccount: () => void;
+  onMinimizeChat: (peer: PublicUserSummary) => void;
+  onNotify: (msg: string, kind?: 'info' | 'error') => void;
+}
+
+export function PrivateMessagesView({
+  session,
+  socket,
+  onlineUsers,
+  stickers,
+  showOnlineUsers,
+  onToggleOnlineUsers,
+  onCloseOnlineUsers,
+  onOpenFm,
+  onOpenProfile,
+  initialPeerId,
+  onUnreadCountChange,
+  onSwitchAccount,
+  onMinimizeChat,
+  onNotify,
+}: PrivateMessagesViewProps) {
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [directory, setDirectory] = useState<PublicUserSummary[]>([]);
+  const [selectedPeer, setSelectedPeer] = useState<PublicUserSummary | null>(
+    null,
+  );
+  const [messages, setMessages] = useState<PrivateMessageItem[]>([]);
+  const [search, setSearch] = useState('');
+  const [draft, setDraft] = useState('');
+  const [composerFocused, setComposerFocused] = useState(false);
+  const [visualCaretX, setVisualCaretX] = useState<number | null>(null);
+  const [sending, setSending] = useState(false);
+  const [pendingMedia, setPendingMedia] = useState<File | null>(null);
+  const [uploadedMedia, setUploadedMedia] = useState<UploadedChatMedia | null>(
+    null,
+  );
+  const [activePopover, setActivePopover] = useState<
+    'media' | 'emoji' | 'sticker' | 'gif' | 'youtube' | null
+  >(null);
+  const [selectedStickerPack, setSelectedStickerPack] = useState('');
+  const [selectedStickerTokens, setSelectedStickerTokens] = useState<
+    SelectedStickerToken[]
+  >([]);
+  const [youtubeQuery, setYoutubeQuery] = useState('');
+  const [youtubeResults, setYoutubeResults] = useState<YouTubeSearchResult[]>(
+    [],
+  );
+  const [youtubeSearchError, setYoutubeSearchError] = useState('');
+  const [youtubeSearchLoading, setYoutubeSearchLoading] = useState(false);
+  const [peerTyping, setPeerTyping] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [showDirectory, setShowDirectory] = useState(false);
+  const [mobileThreadOpen, setMobileThreadOpen] = useState(
+    Boolean(initialPeerId),
+  );
+  const isMuted = session.user.status === 'muted';
+
+  const threadRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const onlineUsersPopoverRef = useRef<HTMLDivElement | null>(null);
+  const messageInputRef = useRef<HTMLInputElement | null>(null);
+  const composerSelectionRef = useRef<{ start: number; end: number } | null>(
+    null,
+  );
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const youtubeInputRef = useRef<HTMLInputElement | null>(null);
+  const typingTimeoutRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (typingTimeoutRef.current !== null) {
+        window.clearTimeout(typingTimeoutRef.current);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (activePopover === 'youtube') youtubeInputRef.current?.focus();
+  }, [activePopover]);
+
+  useEffect(() => {
+    if (isMuted) setActivePopover(null);
+  }, [isMuted]);
+
+  useEffect(() => {
+    if (!activePopover) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (['emoji', 'sticker', 'gif'].includes(activePopover)) return;
+      if (
+        event.target instanceof Node &&
+        !composerRef.current?.contains(event.target)
+      ) {
+        setActivePopover(null);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (['emoji', 'sticker', 'gif'].includes(activePopover)) {
+        closeComposerPopover();
+      } else {
+        setActivePopover(null);
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [activePopover]);
+
+  function toggleComposerPopover(popover: NonNullable<typeof activePopover>) {
+    const nextPopover = activePopover === popover ? null : popover;
+    if (
+      nextPopover &&
+      ['emoji', 'sticker', 'gif'].includes(nextPopover)
+    ) {
+      const focusedElement = document.activeElement;
+      rememberComposerSelection();
+      if (
+        (focusedElement instanceof HTMLInputElement ||
+          focusedElement instanceof HTMLTextAreaElement) &&
+        composerRef.current?.contains(focusedElement)
+      ) {
+        focusedElement.blur();
+      }
+    }
+    if (!nextPopover && ['emoji', 'sticker', 'gif'].includes(popover)) {
+      closeComposerPopover();
+    } else {
+      setActivePopover(nextPopover);
+    }
+  }
+
+  function rememberComposerSelection() {
+    const input = messageInputRef.current;
+    if (input) {
+      composerSelectionRef.current = {
+        start: input.selectionStart ?? input.value.length,
+        end: input.selectionEnd ?? input.value.length,
+      };
+    }
+  }
+
+  function closeComposerPopover() {
+    setActivePopover(null);
+    setVisualCaretX(null);
+    window.requestAnimationFrame(() => {
+      const input = messageInputRef.current;
+      if (!input || input.disabled) return;
+      const end = input.value.length;
+      input.focus();
+      input.setSelectionRange(end, end);
+      scrollInputCaretIntoView(input, end);
+    });
+  }
+
+  function showComposerCaretAt(cursor: number) {
+    composerSelectionRef.current = { start: cursor, end: cursor };
+    window.requestAnimationFrame(() => {
+      const input = messageInputRef.current;
+      if (!input || input.disabled) return;
+      const position = Math.min(cursor, input.value.length);
+      input.setSelectionRange(position, position);
+      setVisualCaretX(scrollInputCaretIntoView(input, position));
+    });
+  }
+
+  function handleComposerFocus() {
+    setComposerFocused(true);
+    setVisualCaretX(null);
+    setActivePopover(null);
+  }
+
+  function handleComposerBlur() {
+    setComposerFocused(false);
+    rememberComposerSelection();
+  }
+
+  useEffect(() => {
+    if (!showOnlineUsers) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !onlineUsersPopoverRef.current?.contains(event.target)
+      ) {
+        onCloseOnlineUsers();
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCloseOnlineUsers();
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [showOnlineUsers, onCloseOnlineUsers]);
+
+  async function loadConversations() {
+    if (session.isGuest) return;
+    try {
+      const data = await apiRequest<{
+        conversations: ConversationSummary[];
+        directory: PublicUserSummary[];
+        totalUnread: number;
+      }>('/api/pm/conversations', { token: session.token });
+      setConversations(data.conversations);
+      setDirectory(data.directory);
+      onUnreadCountChange(data.totalUnread);
+
+      if (initialPeerId) {
+        const peer =
+          data.directory.find((user) => user.id === initialPeerId) ??
+          data.conversations.find(
+            (conversation) => conversation.peer.id === initialPeerId,
+          )?.peer;
+        if (peer) {
+          setSelectedPeer(peer);
+          setMobileThreadOpen(true);
+        }
+      } else if (
+        !selectedPeer &&
+        data.conversations[0] &&
+        window.innerWidth >= 768
+      ) {
+        setSelectedPeer(data.conversations[0].peer);
+      }
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Failed to load inbox',
+        'error',
+      );
+    }
+  }
+
+  async function loadThread(peerId: string) {
+    if (session.isGuest) return;
+    try {
+      const data = await apiRequest<{
+        peer: PublicUserSummary;
+        messages: PrivateMessageItem[];
+        totalUnread: number;
+      }>(`/api/pm/conversations/${peerId}/messages`, { token: session.token });
+      setMessages(data.messages);
+      onUnreadCountChange(data.totalUnread);
+      setConversations((prev) =>
+        prev.map((c) => (c.peer.id === peerId ? { ...c, unreadCount: 0 } : c)),
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Failed to load messages',
+        'error',
+      );
+    }
+  }
+
+  useEffect(() => {
+    void loadConversations();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.token, initialPeerId]);
+
+  useEffect(() => {
+    if (selectedPeer) {
+      void loadThread(selectedPeer.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPeer?.id]);
+
+  useEffect(() => {
+    if (threadRef.current) {
+      threadRef.current.scrollTop = threadRef.current.scrollHeight;
+    }
+  }, [messages.length]);
+
+  useEffect(() => {
+    if (!socket || session.isGuest) return;
+
+    const handleReceive = (payload: { message: PrivateMessageItem }) => {
+      const msg = payload.message;
+      const peerId =
+        msg.senderId === session.user.id ? msg.recipientId : msg.senderId;
+      if (selectedPeer?.id === peerId) {
+        setMessages((prev) =>
+          prev.some((existing) => existing.id === msg.id)
+            ? prev
+            : [...prev.slice(-99), msg],
+        );
+        if (msg.recipientId === session.user.id) {
+          void apiRequest<{ totalUnread: number }>(
+            `/api/pm/conversations/${peerId}/read`,
+            {
+              method: 'POST',
+              token: session.token,
+            },
+          ).then((res) => onUnreadCountChange(res.totalUnread));
+        }
+      }
+      void loadConversations();
+    };
+
+    const handleTyping = (payload: {
+      fromUserId: string;
+      isTyping: boolean;
+    }) => {
+      if (selectedPeer?.id === payload.fromUserId) {
+        setPeerTyping(payload.isTyping);
+      }
+    };
+
+    const handleRead = (payload: { readerId: string; readAt: string }) => {
+      if (selectedPeer?.id !== payload.readerId) return;
+      setMessages((prev) =>
+        prev.map((message) =>
+          message.senderId === session.user.id &&
+          message.recipientId === payload.readerId &&
+          message.createdAt <= payload.readAt
+            ? { ...message, readAt: message.readAt ?? payload.readAt }
+            : message,
+        ),
+      );
+    };
+
+    socket.on('pm:receive', handleReceive);
+    socket.on('pm:sent', handleReceive);
+    socket.on('pm:read', handleRead);
+    socket.on('pm:typing', handleTyping);
+    return () => {
+      socket.off('pm:receive', handleReceive);
+      socket.off('pm:sent', handleReceive);
+      socket.off('pm:read', handleRead);
+      socket.off('pm:typing', handleTyping);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [socket, selectedPeer?.id, session.token]);
+
+  function handleDraftChange(
+    value: string,
+    nextStickerTokens?: SelectedStickerToken[],
+  ) {
+    if (nextStickerTokens) {
+      setSelectedStickerTokens(nextStickerTokens);
+    } else {
+      setSelectedStickerTokens((current) =>
+        updateStickerTokenPositions(current, draft, value),
+      );
+    }
+    setDraft(value);
+    if (!selectedPeer) return;
+    socket?.emit('pm:typing', {
+      peerId: selectedPeer.id,
+      isTyping: value.trim().length > 0,
+    });
+    if (typingTimeoutRef.current !== null) {
+      window.clearTimeout(typingTimeoutRef.current);
+    }
+    typingTimeoutRef.current = window.setTimeout(() => {
+      if (selectedPeer) {
+        socket?.emit('pm:typing', {
+          peerId: selectedPeer.id,
+          isTyping: false,
+        });
+      }
+    }, 3200);
+  }
+
+  function insertEmoji(emoji: string) {
+    const start = composerSelectionRef.current?.start ?? draft.length;
+    const end = composerSelectionRef.current?.end ?? start;
+    const nextDraft = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`;
+    if (nextDraft.length > 1000) {
+      onNotify('There is not enough room for this emoji.', 'error');
+      return;
+    }
+
+    const nextCursor = start + emoji.length;
+    handleDraftChange(nextDraft);
+    showComposerCaretAt(nextCursor);
+  }
+
+  function handleMediaFilesSelected(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    const error = getChatMediaUploadError(file);
+    if (error) {
+      onNotify(error, 'error');
+      return;
+    }
+    if (uploadedMedia) {
+      onNotify(
+        'Remove the current attachment before choosing another.',
+        'error',
+      );
+      return;
+    }
+    setPendingMedia(file);
+    setActivePopover(null);
+  }
+
+  function handleVoiceMessageRecorded(file: File) {
+    const error = getChatMediaUploadError(file);
+    if (error) {
+      onNotify(error, 'error');
+      return;
+    }
+    if (pendingMedia || uploadedMedia) {
+      onNotify(
+        'Remove the current attachment before choosing another.',
+        'error',
+      );
+      return;
+    }
+    setPendingMedia(file);
+  }
+
+  async function removeUploadedMedia() {
+    if (!uploadedMedia) return;
+    try {
+      await apiRequest(`/api/chat/media/${uploadedMedia.id}`, {
+        method: 'DELETE',
+        token: session.token,
+      });
+      setUploadedMedia(null);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not remove media',
+        'error',
+      );
+    }
+  }
+
+  async function searchYouTubeVideos(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isMuted) return;
+    const query = youtubeQuery.trim();
+    if (query.length < 2) {
+      setYoutubeSearchError('Enter at least two characters to search.');
+      setYoutubeResults([]);
+      return;
+    }
+
+    setYoutubeSearchLoading(true);
+    setYoutubeSearchError('');
+    try {
+      const result = await apiRequest<{ items: YouTubeSearchResult[] }>(
+        `/api/chat/youtube-search?q=${encodeURIComponent(query)}`,
+        { token: session.token },
+      );
+      setYoutubeResults(result.items);
+      if (result.items.length === 0) setYoutubeSearchError('No videos found.');
+    } catch (err) {
+      setYoutubeResults([]);
+      setYoutubeSearchError(
+        err instanceof Error ? err.message : 'YouTube search failed.',
+      );
+    } finally {
+      setYoutubeSearchLoading(false);
+    }
+  }
+
+  function selectYouTubeVideo(video: YouTubeSearchResult) {
+    const videoUrl = `https://www.youtube.com/watch?v=${video.videoId}`;
+    const nextDraft = draft.trim()
+      ? `${draft.trimEnd()} ${videoUrl}`
+      : videoUrl;
+    if (nextDraft.length > 1000) {
+      onNotify(
+        'There is not enough room for the selected video link.',
+        'error',
+      );
+      return;
+    }
+    handleDraftChange(nextDraft);
+    setActivePopover(null);
+    messageInputRef.current?.focus();
+  }
+
+  function selectSticker(sticker: StickerDraft) {
+    const catalog = stickers.map((item) => ({
+      source: 'catalog' as const,
+      id: item.id,
+      title: item.label,
+      code: item.code,
+      previewUrl: item.url,
+    }));
+    const composition = serializeStickerTokens(
+      draft,
+      selectedStickerTokens,
+      catalog,
+    );
+    if (composition.stickers.length >= MAX_STICKERS_PER_MESSAGE) {
+      onNotify(
+        `You can add up to ${MAX_STICKERS_PER_MESSAGE} stickers per message.`,
+        'error',
+      );
+      return;
+    }
+
+    const start = Math.max(
+      0,
+      Math.min(composerSelectionRef.current?.start ?? draft.length, draft.length),
+    );
+    const end = Math.max(
+      start,
+      Math.min(composerSelectionRef.current?.end ?? start, draft.length),
+    );
+    const code = getStickerCode(sticker, selectedStickerTokens, draft);
+    const before = draft.slice(0, start);
+    const after = draft.slice(end);
+    const leadingSpace = before && !/\s$/.test(before) ? ' ' : '';
+    const trailingSpace = !after || !/^\s/.test(after) ? ' ' : '';
+    const nextDraft = `${before}${leadingSpace}${code}${trailingSpace}${after}`;
+    if (nextDraft.length > 1000) {
+      onNotify('There is not enough room for this sticker code.', 'error');
+      return;
+    }
+
+    const nextTokens = [
+      ...updateStickerTokenPositions(selectedStickerTokens, draft, nextDraft),
+      { code, position: start + leadingSpace.length, sticker },
+    ];
+    handleDraftChange(nextDraft, nextTokens);
+    showComposerCaretAt(
+      start + leadingSpace.length + code.length + trailingSpace.length,
+    );
+  }
+
+  function reinsertSticker(attachment: MessageAttachment) {
+    if (attachment.provider === 'giphy' && attachment.providerId) {
+      selectSticker({
+        source: 'giphy',
+        id: attachment.providerId,
+        title: attachment.title ?? 'Sticker',
+        previewUrl:
+          attachment.previewUrl ??
+          `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`,
+        attribution: attachment.attribution,
+        attributionUrl: attachment.attributionUrl,
+      });
+      return;
+    }
+
+    if (!attachment.stickerId) return;
+    const sticker = stickers.find((item) => item.id === attachment.stickerId);
+    if (!sticker) return;
+    selectSticker({
+      source: 'catalog',
+      id: sticker.id,
+      title: sticker.label,
+      code: sticker.code,
+      previewUrl: sticker.url,
+    });
+  }
+
+  async function sendMessage(attachment?: MessageAttachment) {
+    if (!selectedPeer || sending || isMuted) return;
+    const catalog = stickers.map((item) => ({
+      source: 'catalog' as const,
+      id: item.id,
+      title: item.label,
+      code: item.code,
+      previewUrl: item.url,
+    }));
+    const composition = serializeStickerTokens(
+      draft,
+      selectedStickerTokens,
+      catalog,
+    );
+    if (composition.stickers.length > MAX_STICKERS_PER_MESSAGE) {
+      onNotify(
+        `You can add up to ${MAX_STICKERS_PER_MESSAGE} stickers per message.`,
+        'error',
+      );
+      return;
+    }
+    const text = composition.text.trim();
+    const leadingTrim =
+      composition.text.length - composition.text.trimStart().length;
+    const stickerAttachments: MessageAttachment[] = composition.stickers.map(
+      ({ sticker, position }) => ({
+        kind: 'sticker',
+        url: sticker.source === 'catalog' ? (sticker.previewUrl ?? '') : '',
+        ...(sticker.source === 'giphy'
+          ? {
+              provider: 'giphy',
+              providerId: sticker.id,
+              previewUrl: sticker.previewUrl,
+              attribution: sticker.attribution,
+              attributionUrl: sticker.attributionUrl,
+            }
+          : { stickerId: sticker.id }),
+        title: sticker.title,
+        position: Math.max(0, Math.min(position - leadingTrim, text.length)),
+      }),
+    );
+    if (
+      !text &&
+      !attachment &&
+      stickerAttachments.length === 0 &&
+      !pendingMedia &&
+      !uploadedMedia
+    ) {
+      return;
+    }
+
+    setSending(true);
+    try {
+      let nextAttachment = attachment;
+      if (!nextAttachment && uploadedMedia) {
+        const category = getChatMediaUploadCategory(uploadedMedia.mimeType);
+        if (!category) throw new Error('Unsupported media attachment type');
+        nextAttachment = {
+          kind: category,
+          url: uploadedMedia.url,
+          title: uploadedMedia.title,
+          mimeType: uploadedMedia.mimeType,
+        };
+      } else if (!nextAttachment && pendingMedia) {
+        const result = await apiUpload<{ attachment: UploadedChatMedia }>(
+          '/api/chat/media',
+          pendingMedia,
+          session.token,
+        );
+        setUploadedMedia(result.attachment);
+        setPendingMedia(null);
+        const category = getChatMediaUploadCategory(result.attachment.mimeType);
+        if (!category) throw new Error('Unsupported media attachment type');
+        nextAttachment = {
+          kind: category,
+          url: result.attachment.url,
+          title: result.attachment.title,
+          mimeType: result.attachment.mimeType,
+        };
+      }
+
+      const result = await apiRequest<{ message: PrivateMessageItem }>(
+        `/api/pm/conversations/${selectedPeer.id}/messages`,
+        {
+          method: 'POST',
+          token: session.token,
+          body: {
+            text,
+            ...(nextAttachment ? { attachment: nextAttachment } : {}),
+            stickers: stickerAttachments,
+          },
+        },
+      );
+      setMessages((prev) =>
+        prev.some((message) => message.id === result.message.id)
+          ? prev
+          : [...prev.slice(-99), result.message],
+      );
+      setDraft('');
+      setSelectedStickerTokens([]);
+      composerSelectionRef.current = null;
+      if (!attachment) {
+        setPendingMedia(null);
+        setUploadedMedia(null);
+      }
+      if (attachment?.kind !== 'gif') setActivePopover(null);
+      socket?.emit('pm:typing', { peerId: selectedPeer.id, isTyping: false });
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Failed to send private message',
+        'error',
+      );
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function handleComposerKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void sendMessage();
+    }
+  }
+
+  async function handleClearChat() {
+    if (!selectedPeer) return;
+    try {
+      await apiRequest(`/api/pm/conversations/${selectedPeer.id}/clear`, {
+        method: 'POST',
+        token: session.token,
+      });
+      setMessages([]);
+      setConfirmClear(false);
+      void loadConversations();
+      onNotify('Conversation cleared for your account');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not clear chat',
+        'error',
+      );
+    }
+  }
+
+  const filteredConversations = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter(
+      (c) =>
+        c.peer.displayName.toLowerCase().includes(q) ||
+        c.peer.username.toLowerCase().includes(q),
+    );
+  }, [conversations, search]);
+  const stickerPacks = useMemo(
+    () => Array.from(new Set(stickers.map((sticker) => sticker.pack))),
+    [stickers],
+  );
+  const availableStickerPacks = [...stickerPacks, GIPHY_STICKER_PACK];
+  const activeStickerPack = availableStickerPacks.includes(selectedStickerPack)
+    ? selectedStickerPack
+    : (stickerPacks[0] ?? GIPHY_STICKER_PACK);
+  const packStickers = stickers.filter(
+    (sticker) => sticker.pack === activeStickerPack,
+  );
+
+  if (session.isGuest) {
+    return (
+      <div
+        className="page-scroll"
+        style={{ display: 'grid', placeItems: 'center' }}
+      >
+        <div
+          className="card-elevated"
+          style={{ maxWidth: 460, textAlign: 'center', padding: 32 }}
+        >
+          <div
+            style={{
+              width: 54,
+              height: 54,
+              borderRadius: 16,
+              background: 'var(--accent-soft)',
+              border: '1px solid var(--border-accent)',
+              display: 'grid',
+              placeItems: 'center',
+              margin: '0 auto 16px',
+            }}
+          >
+            <Lock size={24} color="#a991ff" />
+          </div>
+          <h2 style={{ fontFamily: 'var(--font-display)', margin: '0 0 8px' }}>
+            Private Messages Require an Account
+          </h2>
+          <p
+            style={{
+              fontSize: 13,
+              color: 'var(--text-secondary)',
+              lineHeight: 1.6,
+              margin: '0 0 20px',
+            }}
+          >
+            Guest sessions have temporary public lounge access only. Register or
+            sign in to unlock persistent 1-to-1 private conversations (up to 100
+            messages per thread) and unread alerts.
+          </p>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={onSwitchAccount}
+          >
+            Sign In or Create Account
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`pm-shell ${mobileThreadOpen && selectedPeer ? 'mobile-thread-active' : ''}`}
+    >
+      <aside className="pm-sidebar">
+        <div className="sidebar-header">
+          <h3>Direct Inbox</h3>
+          <button
+            type="button"
+            className={`icon-btn ${showDirectory ? 'active' : ''}`}
+            style={{ height: 28 }}
+            onClick={() => setShowDirectory((v) => !v)}
+            title="Start new conversation"
+          >
+            <UserPlus size={13} /> New
+          </button>
+        </div>
+
+        <div
+          style={{
+            padding: '10px 12px',
+            borderBottom: '1px solid var(--border-subtle)',
+          }}
+        >
+          <div style={{ position: 'relative' }}>
+            <Search
+              size={14}
+              style={{
+                position: 'absolute',
+                left: 10,
+                top: 11,
+                color: 'var(--text-muted)',
+              }}
+            />
+            <input
+              className="input"
+              style={{
+                width: '100%',
+                paddingLeft: 32,
+                height: 34,
+                fontSize: 12,
+              }}
+              placeholder="Search conversations..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="sidebar-scroll">
+          {showDirectory && (
+            <div
+              style={{
+                padding: 8,
+                borderRadius: 12,
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-accent)',
+              }}
+            >
+              <div className="presence-group-title" style={{ marginBottom: 8 }}>
+                Start Conversation
+              </div>
+              {directory.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  className="pm-conv-item"
+                  onClick={() => {
+                    setSelectedPeer(u);
+                    setMobileThreadOpen(true);
+                    setShowDirectory(false);
+                  }}
+                >
+                  <UserAvatar
+                    src={u.avatarUrl}
+                    name={u.displayName}
+                    size={30}
+                    role={u.role}
+                    gender={u.gender}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600 }}>
+                      {u.displayName}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {u.username}
+                    </div>
+                  </div>
+                  <RoleBadge role={u.role} />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {filteredConversations.map((conv) => (
+            <div
+              key={conv.conversationId}
+              className={`pm-conv-item ${selectedPeer?.id === conv.peer.id ? 'active' : ''}`}
+            >
+              <button
+                type="button"
+                className="pm-conv-avatar-trigger"
+                aria-label={`View ${conv.peer.displayName}'s profile`}
+                title={`View ${conv.peer.displayName}'s profile`}
+                onClick={() => onOpenProfile(conv.peer.id)}
+              >
+                <UserAvatar
+                  src={conv.peer.avatarUrl}
+                  name={conv.peer.displayName}
+                  size={38}
+                  role={conv.peer.role}
+                  gender={conv.peer.gender}
+                />
+              </button>
+              <button
+                type="button"
+                className="pm-conv-open"
+                aria-label={`Open conversation with ${conv.peer.displayName}`}
+                onClick={() => {
+                  setSelectedPeer(conv.peer);
+                  setMobileThreadOpen(true);
+                }}
+              >
+                <span className="pm-conv-name-row">
+                  <span className="pm-conv-name">{conv.peer.displayName}</span>
+                  {conv.unreadCount > 0 && (
+                    <span className="pm-conv-unread">
+                      {conv.unreadCount}
+                    </span>
+                  )}
+                </span>
+                <span className="pm-conv-last-message">
+                  {conv.lastMessageText}
+                </span>
+              </button>
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      <section className="pm-thread">
+        {selectedPeer ? (
+          <>
+            <div className="room-banner pm-thread-header">
+              <div className="pm-thread-identity">
+                <button
+                  type="button"
+                  className="icon-btn mobile-only-btn"
+                  style={{ width: 32, minWidth: 32, minHeight: 32, padding: 0 }}
+                  onClick={() => setMobileThreadOpen(false)}
+                  aria-label="Back to conversations"
+                >
+                  <ArrowLeft size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="pm-thread-profile-trigger"
+                  onClick={() => onOpenProfile(selectedPeer.id)}
+                  aria-label={`View ${selectedPeer.displayName}'s profile`}
+                  title={`View ${selectedPeer.displayName}'s profile`}
+                >
+                  <UserAvatar
+                    src={selectedPeer.avatarUrl}
+                    name={selectedPeer.displayName}
+                    size={34}
+                    role={selectedPeer.role}
+                    gender={selectedPeer.gender}
+                  />
+                  <span className="pm-thread-user">
+                    <span className="pm-thread-name-row">
+                      <UserRankBadge
+                        role={selectedPeer.role}
+                        size={18}
+                        className="pm-thread-rank-badge"
+                      />
+                      <strong className="pm-thread-display-name">
+                        {selectedPeer.displayName}
+                      </strong>
+                    </span>
+                    <RoleBadge role={selectedPeer.role} />
+                  </span>
+                </button>
+              </div>
+
+              <div className="pm-thread-actions">
+                <button
+                  type="button"
+                  className="icon-btn pm-minimize-btn"
+                  onClick={() => onMinimizeChat(selectedPeer)}
+                  title="Minimize chat"
+                  aria-label={`Minimize chat with ${selectedPeer.username}`}
+                >
+                  <Minus size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger pm-clear-btn"
+                  onClick={() => setConfirmClear(true)}
+                  disabled={messages.length === 0}
+                  title="Clear chat"
+                  aria-label={`Clear chat with ${selectedPeer.username}`}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            </div>
+
+            <div className="message-feed" ref={threadRef} style={{ gap: 10 }}>
+              {messages.length === 0 && (
+                <div
+                  style={{
+                    margin: 'auto',
+                    textAlign: 'center',
+                    color: 'var(--text-muted)',
+                    fontSize: 13,
+                  }}
+                >
+                  <MessageSquare
+                    size={28}
+                    style={{ opacity: 0.4, marginBottom: 8 }}
+                  />
+                  <div>
+                    No messages yet with {selectedPeer.username}. Say hello!
+                  </div>
+                </div>
+              )}
+
+              {messages.map((m) => {
+                const isMe = m.senderId === session.user.id;
+                const inlineStickers = m.attachments.filter(
+                  (attachment) =>
+                    attachment.kind === 'sticker' &&
+                    Number.isInteger(attachment.position),
+                );
+                const otherAttachments = m.attachments.filter(
+                  (attachment) => !inlineStickers.includes(attachment),
+                );
+                const youtubeAttachments = otherAttachments.filter(
+                  (attachment) => attachment.kind === 'youtube',
+                );
+                const remainingAttachments = otherAttachments.filter(
+                  (attachment) => attachment.kind !== 'youtube',
+                );
+                return (
+                  <div
+                    key={m.id}
+                    className={`pm-bubble-row ${isMe ? 'me' : 'peer'}`}
+                  >
+                    <div className="pm-bubble">
+                      {youtubeAttachments.length > 0 && (
+                        <div className="msg-attachments youtube-message-attachments">
+                          {youtubeAttachments.map((attachment, index) => (
+                            <AttachmentCard
+                              key={`${m.id}-youtube-${index}`}
+                              attachment={attachment}
+                              stickers={stickers}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      {inlineStickers.length > 0
+                        ? splitTextWithInlineStickers(
+                            m.text,
+                            inlineStickers,
+                          ).map((part, index) =>
+                            part.kind === 'text' ? (
+                              <span
+                                className="inline-sticker-text"
+                                key={`text-${index}`}
+                              >
+                                {removeEmbeddedYouTubeUrls(
+                                  part.text,
+                                  m.attachments,
+                                )}
+                              </span>
+                            ) : (
+                              <AttachmentCard
+                                key={`sticker-${index}`}
+                                attachment={part.attachment}
+                                stickers={stickers}
+                                inline
+                                onStickerClick={() =>
+                                  reinsertSticker(part.attachment)
+                                }
+                              />
+                            ),
+                          )
+                        : removeEmbeddedYouTubeUrls(m.text, m.attachments)}
+                      {remainingAttachments.length > 0 && (
+                        <div className="msg-attachments">
+                          {remainingAttachments.map((att, idx) => (
+                            <AttachmentCard
+                              key={`${m.id}-${idx}`}
+                              attachment={att}
+                              stickers={stickers}
+                              onStickerClick={() => reinsertSticker(att)}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: 10,
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      <span>
+                        {new Date(m.createdAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                      {isMe && (
+                        <span
+                          title={m.readAt ? 'Seen' : 'Sent'}
+                          aria-label={m.readAt ? 'Seen' : 'Sent'}
+                        >
+                          {m.readAt ? (
+                            <CheckCheck size={12} color="#60d4a0" />
+                          ) : (
+                            <Check size={12} color="var(--text-muted)" />
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="composer-wrap" ref={composerRef}>
+              {activePopover === 'media' && !isMuted && (
+                <div
+                  className="floating-popover composer-media-popover"
+                  aria-label="Add media"
+                >
+                  <div className="composer-popover-heading">
+                    <span>Add media</span>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={() => setActivePopover(null)}
+                      aria-label="Close media options"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="media-option-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isMuted}
+                  >
+                    <Plus size={16} />
+                    <span>Choose photo, audio, or video</span>
+                  </button>
+                  <p className="media-upload-hint">
+                    Photo up to 10 MB · audio 5 MB · video 20 MB.
+                  </p>
+                  <button
+                    type="button"
+                    className="media-option-btn"
+                    onClick={() => cameraInputRef.current?.click()}
+                    disabled={isMuted}
+                  >
+                    <Camera size={16} />
+                    <span>Capture with camera</span>
+                  </button>
+                </div>
+              )}
+
+              {activePopover === 'emoji' && !isMuted && (
+                <div
+                  className="floating-popover emoji-picker-popover"
+                  role="dialog"
+                  aria-label="Emoji picker"
+                >
+                  <div className="composer-popover-heading">
+                    <span>Emoji</span>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={closeComposerPopover}
+                      aria-label="Close emoji picker"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <Suspense
+                    fallback={
+                      <div className="emoji-picker-loading" role="status">
+                        Loading emoji…
+                      </div>
+                    }
+                  >
+                    <EmojiPicker
+                      className="app-emoji-picker"
+                      autoFocusSearch={false}
+                      height={320}
+                      onEmojiClick={({ emoji }) => insertEmoji(emoji)}
+                      previewConfig={{ showPreview: false }}
+                      searchPlaceHolder="Search emoji"
+                      theme="light"
+                      width="100%"
+                    />
+                  </Suspense>
+                </div>
+              )}
+
+              {activePopover === 'sticker' && !isMuted && (
+                <div className="floating-popover giphy-stickers-popover">
+                  <div className="composer-popover-heading">
+                    <span>Stickers</span>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={closeComposerPopover}
+                      aria-label="Close sticker picker"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <>
+                    <StickerPackTabs
+                      packs={availableStickerPacks}
+                      selectedPack={activeStickerPack}
+                      onSelect={setSelectedStickerPack}
+                    />
+                    {activeStickerPack === GIPHY_STICKER_PACK ? (
+                      <GiphyPicker
+                        className="giphy-sticker-picker"
+                        disabled={sending || isMuted}
+                        apiKey={
+                          import.meta.env.VITE_GIPHY_PRIVATE_STICKER_API_KEY?.trim() ??
+                          ''
+                        }
+                        envVarName="VITE_GIPHY_PRIVATE_STICKER_API_KEY"
+                        mediaType="stickers"
+                        onSelect={(sticker: GiphySelection) =>
+                          selectSticker({
+                            source: 'giphy',
+                            id: sticker.id,
+                            title: sticker.title,
+                            previewUrl: sticker.previewUrl,
+                            attribution: sticker.attribution,
+                            attributionUrl: sticker.attributionUrl,
+                          })
+                        }
+                      />
+                    ) : packStickers.length > 0 ? (
+                      <div className="sticker-grid">
+                        {packStickers.map((sticker) => (
+                          <button
+                            key={sticker.id}
+                            type="button"
+                            className={`sticker-choice${activeStickerPack === 'Nocturne' ? ' sticker-choice-nocturne' : ''}`}
+                            onClick={() =>
+                              selectSticker({
+                                source: 'catalog',
+                                id: sticker.id,
+                                title: sticker.label,
+                                code: sticker.code,
+                                previewUrl: sticker.url,
+                              })
+                            }
+                          >
+                            <img src={sticker.url} alt={sticker.label} />
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="pm-composer-empty">
+                        No stickers available.
+                      </p>
+                    )}
+                  </>
+                </div>
+              )}
+
+              {activePopover === 'youtube' && !isMuted && (
+                <div
+                  className="floating-popover youtube-search-popover"
+                  role="dialog"
+                  aria-label="YouTube video search"
+                >
+                  <div className="composer-popover-heading">
+                    <span>Search YouTube</span>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={() => setActivePopover(null)}
+                      aria-label="Close YouTube search"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <form
+                    className="youtube-search-form"
+                    onSubmit={(event) => void searchYouTubeVideos(event)}
+                  >
+                    <input
+                      ref={youtubeInputRef}
+                      className="input"
+                      type="search"
+                      value={youtubeQuery}
+                      disabled={isMuted}
+                      onChange={(event) => {
+                        setYoutubeQuery(event.target.value);
+                        setYoutubeSearchError('');
+                      }}
+                      placeholder="Search videos..."
+                      maxLength={100}
+                      aria-label="Search YouTube videos"
+                    />
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={
+                        isMuted ||
+                        youtubeSearchLoading ||
+                        youtubeQuery.trim().length < 2
+                      }
+                      aria-label="Search YouTube"
+                    >
+                      <Search size={15} />
+                    </button>
+                  </form>
+                  <div
+                    className="youtube-search-status"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    {youtubeSearchLoading
+                      ? 'Searching YouTube…'
+                      : youtubeSearchError}
+                  </div>
+                  <div className="youtube-search-results">
+                    {youtubeResults.map((video) => (
+                      <button
+                        key={video.videoId}
+                        type="button"
+                        className="youtube-search-result"
+                        onClick={() => selectYouTubeVideo(video)}
+                        aria-label={`Add ${video.title} by ${video.channelTitle}`}
+                      >
+                        {video.thumbnailUrl ? (
+                          <img src={video.thumbnailUrl} alt="" loading="lazy" />
+                        ) : (
+                          <span className="youtube-result-placeholder">
+                            <Play size={18} />
+                          </span>
+                        )}
+                        <span className="youtube-result-copy">
+                          <strong>{video.title}</strong>
+                          <small>{video.channelTitle}</small>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {showOnlineUsers && (
+                <div
+                  className="floating-popover pm-online-users-popover"
+                  ref={onlineUsersPopoverRef}
+                >
+                  <MemberDirectoryPanel
+                    session={session}
+                    users={directory}
+                    onlineUsers={onlineUsers}
+                    onClose={onCloseOnlineUsers}
+                    onSelectUser={(user: MemberDirectoryUser) => {
+                      const peer = directory.find(
+                        (candidate) => candidate.id === user.id,
+                      );
+                      if (peer) {
+                        setSelectedPeer(peer);
+                        setMobileThreadOpen(true);
+                        onCloseOnlineUsers();
+                      }
+                    }}
+                    onOpenPm={(userId) => {
+                      const peer = directory.find(
+                        (candidate) => candidate.id === userId,
+                      );
+                      if (peer) {
+                        setSelectedPeer(peer);
+                        setMobileThreadOpen(true);
+                        onCloseOnlineUsers();
+                      }
+                    }}
+                    onNotify={onNotify}
+                    title="Choose a member"
+                    hideGuests
+                  />
+                </div>
+              )}
+
+              {peerTyping && (
+                <div className="typing-bar">
+                  <span>{selectedPeer.username} is typing...</span>
+                </div>
+              )}
+
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void sendMessage();
+                }}
+                className="composer-box"
+              >
+                <input
+                  ref={fileInputRef}
+                  className="composer-file-input"
+                  type="file"
+                  accept="image/*,audio/*,video/*"
+                  onChange={handleMediaFilesSelected}
+                  disabled={sending || isMuted}
+                  aria-label="Choose a photo, audio, or video from device"
+                />
+                <input
+                  ref={cameraInputRef}
+                  className="composer-file-input"
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleMediaFilesSelected}
+                  disabled={sending || isMuted}
+                  aria-label="Capture an image with camera"
+                />
+
+                {activePopover === 'gif' && !isMuted && (
+                  <div className="floating-popover giphy-popover">
+                    <div className="composer-popover-heading">
+                      <span>
+                        GIFs
+                      </span>
+                      <button
+                        type="button"
+                        className="mini-action-btn"
+                        onClick={closeComposerPopover}
+                        aria-label="Close GIF picker"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                    <GiphyPicker
+                      disabled={sending || isMuted}
+                      apiKey={
+                        import.meta.env.VITE_GIPHY_PRIVATE_CHAT_API_KEY?.trim() ??
+                        ''
+                      }
+                      envVarName="VITE_GIPHY_PRIVATE_CHAT_API_KEY"
+                      mediaType="gifs"
+                      onSelect={(gif: GiphySelection) =>
+                        void sendMessage({
+                          kind: 'gif',
+                          url: '',
+                          provider: 'giphy',
+                          providerId: gif.id,
+                          previewUrl: gif.previewUrl,
+                          title: gif.title,
+                          attribution: gif.attribution,
+                          attributionUrl: gif.attributionUrl,
+                        })
+                      }
+                    />
+                  </div>
+                )}
+
+                {(selectedStickerTokens.length > 0 ||
+                  pendingMedia ||
+                  uploadedMedia) && (
+                  <div
+                    className="composer-media-drafts"
+                    aria-label="Attachments to send"
+                  >
+                    <div className="composer-media-draft">
+                      {uploadedMedia &&
+                      getChatMediaUploadCategory(uploadedMedia.mimeType) ===
+                        'image' ? (
+                        <ImageIcon
+                          className="composer-media-image-mask"
+                          size={17}
+                          aria-label="Photo attachment"
+                        />
+                      ) : (
+                        (() => {
+                          const mimeType =
+                            uploadedMedia?.mimeType ?? pendingMedia?.type ?? '';
+                          const category = getChatMediaUploadCategory(mimeType);
+                          const Icon =
+                            category === 'audio'
+                              ? Music2
+                              : category === 'video'
+                                ? Video
+                                : ImageIcon;
+                          return <Icon size={17} aria-hidden="true" />;
+                        })()
+                      )}
+                      <span title={uploadedMedia?.title ?? pendingMedia?.name}>
+                        {uploadedMedia?.title ?? pendingMedia?.name}
+                      </span>
+                      <button
+                        type="button"
+                        className="mini-action-btn"
+                        onClick={() => {
+                          if (uploadedMedia) void removeUploadedMedia();
+                          else setPendingMedia(null);
+                        }}
+                        disabled={sending || isMuted}
+                        aria-label="Remove attached media"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="composer-input-row">
+                  <input
+                    ref={messageInputRef}
+                    className="composer-message-input"
+                    type="text"
+                    value={draft}
+                    disabled={sending || isMuted}
+                    maxLength={1000}
+                    onChange={(event) => handleDraftChange(event.target.value)}
+                    onSelect={rememberComposerSelection}
+                    onBlur={handleComposerBlur}
+                    onPointerDown={() => setActivePopover(null)}
+                    onFocus={handleComposerFocus}
+                    onKeyDown={handleComposerKeyDown}
+                    placeholder={`Message ${selectedPeer.username}...`}
+                  />
+                  {!composerFocused &&
+                    visualCaretX !== null &&
+                    ['emoji', 'sticker', 'gif'].includes(activePopover ?? '') &&
+                    messageInputRef.current && (
+                      <span
+                        className="composer-visual-caret"
+                        aria-hidden="true"
+                        style={getInputCaretOverlayPosition(
+                          messageInputRef.current,
+                          visualCaretX,
+                        )}
+                      />
+                    )}
+                  <VoiceMessageRecorder
+                    disabled={
+                      sending ||
+                      isMuted ||
+                      Boolean(pendingMedia || uploadedMedia)
+                    }
+                    onRecordingComplete={handleVoiceMessageRecorded}
+                    onError={(message) => onNotify(message, 'error')}
+                  />
+                  <button
+                    type="submit"
+                    className="btn-primary composer-send-btn"
+                    disabled={
+                      (!draft.trim() &&
+                        selectedStickerTokens.length === 0 &&
+                        !pendingMedia &&
+                        !uploadedMedia) ||
+                      sending ||
+                      isMuted
+                    }
+                    title="Send message"
+                    aria-label="Send message"
+                  >
+                    <Send size={15} />
+                  </button>
+                </div>
+
+                <div className="composer-toolbar">
+                  <div className="composer-tools-left">
+                    <button
+                      type="button"
+                      className={`tool-pill composer-icon-btn ${activePopover === 'media' ? 'active' : ''}`}
+                      onClick={() =>
+                        setActivePopover((prev) =>
+                          prev === 'media' ? null : 'media',
+                        )
+                      }
+                      disabled={sending || isMuted || Boolean(uploadedMedia)}
+                      title="Add media"
+                      aria-label="Add media"
+                      aria-expanded={activePopover === 'media'}
+                    >
+                      <Plus size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`tool-pill composer-icon-btn ${activePopover === 'emoji' ? 'active' : ''}`}
+                      onClick={() => toggleComposerPopover('emoji')}
+                      disabled={isMuted}
+                      title="Emoji"
+                      aria-label="Emoji"
+                      aria-expanded={activePopover === 'emoji'}
+                    >
+                      <Smile size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`tool-pill composer-icon-btn ${activePopover === 'sticker' ? 'active' : ''}`}
+                      onClick={() => toggleComposerPopover('sticker')}
+                      disabled={isMuted}
+                      title="Stickers"
+                      aria-label="Stickers"
+                      aria-expanded={activePopover === 'sticker'}
+                    >
+                      <Sticker size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`tool-pill composer-icon-btn ${activePopover === 'gif' ? 'active' : ''}`}
+                      onClick={() => toggleComposerPopover('gif')}
+                      disabled={isMuted}
+                      title="GIFs"
+                      aria-label="GIFs"
+                      aria-expanded={activePopover === 'gif'}
+                    >
+                      <ImageIcon size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`tool-pill composer-icon-btn ${activePopover === 'youtube' ? 'active' : ''}`}
+                      onClick={() =>
+                        setActivePopover((prev) =>
+                          prev === 'youtube' ? null : 'youtube',
+                        )
+                      }
+                      disabled={isMuted}
+                      title="Search YouTube"
+                      aria-label="Search YouTube"
+                      aria-expanded={activePopover === 'youtube'}
+                    >
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <rect
+                          x="3"
+                          y="5"
+                          width="18"
+                          height="14"
+                          rx="4"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        />
+                        <path d="m10 9 5 3-5 3z" fill="currentColor" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  <div className="composer-tools-right">
+                    <button
+                      type="button"
+                      className="tool-pill composer-icon-btn composer-fm-btn"
+                      onClick={onOpenFm}
+                      title="Open FM radio"
+                      aria-label="Open FM radio"
+                    >
+                      <Radio size={15} />
+                      <span>FM</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`tool-pill composer-icon-btn composer-online-users-btn ${showOnlineUsers ? 'active' : ''}`}
+                      onClick={onToggleOnlineUsers}
+                      title="Online users"
+                      aria-label={`Online users: ${onlineUsers.length}`}
+                      aria-expanded={showOnlineUsers}
+                    >
+                      <Users size={15} />
+                      <span>{onlineUsers.length}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </>
+        ) : (
+          <div
+            style={{ margin: 'auto', color: 'var(--text-muted)', fontSize: 13 }}
+          >
+            Select a conversation or click New to message a member.
+          </div>
+        )}
+      </section>
+
+      {confirmClear && selectedPeer && (
+        <div
+          className="sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Clear private chat"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setConfirmClear(false);
+            }
+          }}
+        >
+          <div className="sheet-panel">
+            <div className="sheet-header">
+              <h3>Clear Private Chat?</h3>
+            </div>
+            <div className="sheet-body">
+              <p
+                style={{
+                  fontSize: 14,
+                  color: 'var(--text-secondary)',
+                  margin: 0,
+                  lineHeight: 1.55,
+                }}
+              >
+                This clears your conversation view with{' '}
+                <strong>{selectedPeer.username}</strong>. Private message
+                history remains capped at 100 messages per conversation.
+              </p>
+            </div>
+            <div className="sheet-footer">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setConfirmClear(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-danger"
+                onClick={() => void handleClearChat()}
+              >
+                Clear Chat
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

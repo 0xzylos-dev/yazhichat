@@ -1,0 +1,1647 @@
+import { randomUUID } from 'node:crypto';
+import express, { Router } from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import type { Server } from 'socket.io';
+import { z } from 'zod';
+import { isR2Configured } from '../config.js';
+import { PROFILE_BACKGROUND_THEMES } from '../domain/types.js';
+import { isUserRestricted } from '../domain/permissions.js';
+import {
+  isSafeHttpsUrl,
+  SlidingWindowLimiter,
+  verifyPassword,
+} from '../domain/security.js';
+import {
+  optionalAuth,
+  requireAuth,
+  requirePermission,
+  type AuthenticatedRequest,
+} from '../middleware/auth.js';
+import { publicRoom } from '../realtime/publicRoom.js';
+import { dataStore, toPublicUser } from '../store/dataStore.js';
+import { BGM_PRESETS } from '../store/seedData.js';
+import {
+  deleteStoredProfileAvatar,
+  deleteStoredProfileBgm,
+  deleteStoredProfileBackground,
+  detectProfileBgmMimeType,
+  detectProfileBackgroundMimeType,
+  detectPublicImageMimeType,
+  isPublicImageMimeType,
+  isProfileBgmMimeType,
+  isProfileBackgroundMimeType,
+  MAX_PROFILE_BGM_BYTES,
+  MAX_PROFILE_AVATAR_BYTES,
+  MAX_PROFILE_BACKGROUND_IMAGE_BYTES,
+  MAX_PROFILE_BACKGROUND_VIDEO_BYTES,
+  normalizeProfileBgmMimeType,
+  readLocalProfileBgm,
+  readLocalProfileAvatar,
+  readLocalProfileBackground,
+  storeProfileBgm,
+  storeProfileAvatar,
+  storeProfileBackground,
+} from '../storage/mediaStorage.js';
+
+const updateProfileSchema = z.object({
+  displayName: z.string().trim().min(2).max(32).optional(),
+  bio: z.string().trim().max(1000).optional(),
+  tagline: z.string().trim().max(60).optional(),
+  ageRange: z
+    .enum(['18-24', '25-34', '35-44', '45-49', '50+'])
+    .nullable()
+    .optional(),
+  gender: z
+    .enum(['WOMAN', 'MAN', 'NON_BINARY', 'SELF_DESCRIBED', 'PREFER_NOT_TO_SAY'])
+    .nullable()
+    .optional(),
+  relationship: z
+    .enum([
+      'SINGLE',
+      'IN_A_RELATIONSHIP',
+      'ENGAGED',
+      'MARRIED',
+      'ITS_COMPLICATED',
+      'PREFER_NOT_TO_SAY',
+    ])
+    .nullable()
+    .optional(),
+  country: z.string().trim().max(60).nullable().optional(),
+  language: z.string().trim().max(60).nullable().optional(),
+  profilePrivacy: z
+    .object({
+      showAge: z.boolean().optional(),
+      showGender: z.boolean().optional(),
+      showLocation: z.boolean().optional(),
+      showFriends: z.boolean().optional(),
+      showGifts: z.boolean().optional(),
+    })
+    .optional(),
+  childSafety: z
+    .object({ privateMessagesFromFriendsOnly: z.boolean().optional() })
+    .optional(),
+  accentColor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional(),
+  preferences: z
+    .object({
+      soundEnabled: z.boolean().optional(),
+      mentionAlerts: z.boolean().optional(),
+      chatSounds: z.boolean().optional(),
+      privateSounds: z.boolean().optional(),
+      notificationSounds: z.boolean().optional(),
+      usernameSounds: z.boolean().optional(),
+      callSounds: z.boolean().optional(),
+      autoPlayProfileBgm: z.boolean().optional(),
+      compactChat: z.boolean().optional(),
+      showGiftsOnProfile: z.boolean().optional(),
+      privateChatEnabled: z.boolean().optional(),
+      memberTextColors: z.boolean().optional(),
+      friendRequestsEnabled: z.boolean().optional(),
+      loginMethod: z
+        .enum(['USERNAME_OR_EMAIL', 'USERNAME', 'EMAIL'])
+        .optional(),
+    })
+    .optional(),
+});
+
+const avatarSchema = z.object({
+  avatarUrl: z.string().trim().min(1).max(300_000),
+  sizeBytes: z.number().int().min(1),
+});
+
+const bgmSchema = z
+  .object({
+    presetId: z.string().optional(),
+    title: z.string().trim().min(1).max(80),
+    artist: z.string().trim().min(1).max(80),
+    url: z.string().trim().url().max(2048).optional(),
+    sizeBytes: z.number().int().min(1),
+    durationSec: z.number().int().min(5).max(600).default(150),
+  })
+  .superRefine((data, context) => {
+    if (!data.presetId && !data.url) {
+      context.addIssue({
+        code: 'custom',
+        path: ['url'],
+        message: 'A direct HTTPS audio URL is required for custom tracks',
+      });
+    }
+    if (data.url && !isSafeHttpsUrl(data.url)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['url'],
+        message: 'Audio URL must be a public HTTPS URL',
+      });
+    }
+  });
+
+function parseProfileBackgroundBody(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  express.raw({
+    type: 'application/octet-stream',
+    limit: MAX_PROFILE_BACKGROUND_VIDEO_BYTES,
+  })(req, res, (error: unknown) => {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'type' in error &&
+      error.type === 'entity.too.large'
+    ) {
+      res.status(413).json({
+        error: 'Profile background video exceeds the 20 MB limit',
+      });
+      return;
+    }
+    if (error) {
+      next(error);
+      return;
+    }
+    next();
+  });
+}
+
+function parseProfileBgmBody(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  express.raw({
+    type: 'application/octet-stream',
+    limit: MAX_PROFILE_BGM_BYTES,
+  })(req, res, (error: unknown) => {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'type' in error &&
+      error.type === 'entity.too.large'
+    ) {
+      res.status(413).json({ error: 'Profile music exceeds the 3 MB limit' });
+      return;
+    }
+    if (error) {
+      next(error);
+      return;
+    }
+    next();
+  });
+}
+
+function parseProfileAvatarBody(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  express.raw({
+    type: 'application/octet-stream',
+    limit: MAX_PROFILE_AVATAR_BYTES,
+  })(req, res, (error: unknown) => {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'type' in error &&
+      error.type === 'entity.too.large'
+    ) {
+      res
+        .status(413)
+        .json({ error: 'Profile avatar exceeds the 500 KB limit' });
+      return;
+    }
+    if (error) {
+      next(error);
+      return;
+    }
+    next();
+  });
+}
+
+const profileBackgroundUrlSchema = z.object({
+  url: z.string().trim().url().max(2048).nullable(),
+  type: z.enum(['image', 'video']).optional(),
+});
+const profileBackgroundSchema = z.union([
+  z.object({ theme: z.enum(PROFILE_BACKGROUND_THEMES).nullable() }),
+  profileBackgroundUrlSchema,
+]);
+
+const deleteAccountSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  confirmation: z.literal('DELETE'),
+});
+
+const goldTransferLimiter = new SlidingWindowLimiter();
+const goldTransferSchema = z.object({
+  recipientId: z.string().min(1).max(100),
+  amount: z.number().int().min(1000).max(Number.MAX_SAFE_INTEGER),
+});
+
+function emitFriendRequestsUpdated(io: Server, ...userIds: string[]) {
+  for (const userId of new Set(userIds)) {
+    io.to(`user:${userId}`).emit('friends:updated');
+  }
+}
+
+export function createUsersRouter(io: Server): Router {
+  const router = Router();
+
+  router.get('/friends', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    if (auth.isGuest) {
+      res
+        .status(403)
+        .json({ error: 'Friend lists require a registered account' });
+      return;
+    }
+
+    const requests = dataStore.listFriendRequests(auth.sub);
+    const toSummaries = (ids: string[]) =>
+      ids
+        .map((id) => dataStore.getUserById(id))
+        .filter((user): user is NonNullable<typeof user> =>
+          Boolean(user && user.status !== 'banned'),
+        )
+        .map((user) => toPublicUser(user));
+
+    res.json({
+      friends: dataStore
+        .listFriends(auth.sub)
+        .filter((user) => user.status !== 'banned')
+        .map((user) => toPublicUser(user)),
+      incomingRequests: toSummaries(
+        requests.incoming.map((request) => request.requesterId),
+      ),
+      outgoingRequests: toSummaries(
+        requests.outgoing.map((request) => request.recipientId),
+      ),
+    });
+  });
+
+  router.post(
+    '/friends/requests/:id',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      if (auth.isGuest) {
+        res
+          .status(403)
+          .json({ error: 'Friend requests require a registered account' });
+        return;
+      }
+
+      const targetId = String(req.params.id);
+      const target = dataStore.getUserById(targetId);
+      if (!target || target.status === 'banned') {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      if (targetId === auth.sub) {
+        res.status(400).json({ error: 'You cannot add yourself as a friend' });
+        return;
+      }
+      if (dataStore.areUsersIgnoring(auth.sub, targetId)) {
+        res.status(403).json({ error: 'Friend requests are unavailable' });
+        return;
+      }
+      if (target.preferences.friendRequestsEnabled === false) {
+        res
+          .status(403)
+          .json({ error: 'This user is not accepting friend requests' });
+        return;
+      }
+
+      const result = await dataStore.sendFriendRequest(auth.sub, targetId);
+      if (result === 'already_friends') {
+        res.status(409).json({ error: 'You are already friends' });
+        return;
+      }
+      if (result === 'already_pending') {
+        res.status(409).json({ error: 'A friend request is already pending' });
+        return;
+      }
+      emitFriendRequestsUpdated(io, auth.sub, targetId);
+      if (result === 'accepted') {
+        const accepter = dataStore.getUserById(auth.sub);
+        io.to(`user:${targetId}`).emit('friend:accepted', {
+          displayName: accepter?.displayName ?? auth.username,
+          username: accepter?.username ?? auth.username,
+          ...(accepter ? { profile: toPublicUser(accepter) } : {}),
+        });
+      }
+      res.status(result === 'accepted' ? 200 : 201).json({ status: result });
+    },
+  );
+
+  router.get('/me/ignores', requireAuth, (req: AuthenticatedRequest, res) => {
+    const user = dataStore.getUserById(req.auth!.sub);
+    if (!user || req.auth!.isGuest) {
+      res
+        .status(403)
+        .json({ error: 'Ignore lists require a registered account' });
+      return;
+    }
+    const ignoredUsers = (user.ignoredUserIds ?? [])
+      .map((id) => dataStore.getUserById(id))
+      .filter((ignored): ignored is NonNullable<typeof ignored> =>
+        Boolean(ignored && ignored.status !== 'banned'),
+      )
+      .map((ignored) => toPublicUser(ignored));
+    res.json({ ignoredUsers });
+  });
+
+  router.post(
+    '/me/ignores/:id',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const userId = req.auth!.sub;
+      const targetId = String(req.params.id);
+      if (req.auth!.isGuest) {
+        res
+          .status(403)
+          .json({ error: 'Ignore lists require a registered account' });
+        return;
+      }
+      const target = dataStore.getUserById(targetId);
+      if (!target || target.status === 'banned') {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      if (targetId === userId) {
+        res.status(400).json({ error: 'You cannot ignore your own account' });
+        return;
+      }
+      if (
+        target.role === 'OWNER' ||
+        target.role === 'ADMIN' ||
+        target.role === 'MODERATOR'
+      ) {
+        res.status(403).json({ error: 'Staff accounts cannot be ignored' });
+        return;
+      }
+      const added = await dataStore.addIgnoredUser(userId, targetId);
+      if (!added) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      res.json({ status: 'ignored' });
+    },
+  );
+
+  router.delete(
+    '/me/ignores/:id',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      if (req.auth!.isGuest) {
+        res
+          .status(403)
+          .json({ error: 'Ignore lists require a registered account' });
+        return;
+      }
+      const removed = await dataStore.removeIgnoredUser(
+        req.auth!.sub,
+        String(req.params.id),
+      );
+      if (!removed) {
+        res.status(404).json({ error: 'Ignored user not found' });
+        return;
+      }
+      res.json({ status: 'removed' });
+    },
+  );
+
+  router.delete(
+    '/me/account',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      if (req.auth!.isGuest) {
+        res
+          .status(403)
+          .json({ error: 'Guest accounts cannot be deleted here' });
+        return;
+      }
+      const parsed = deleteAccountSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'Enter your current password and type DELETE to confirm',
+        });
+        return;
+      }
+      const user = dataStore.getUserById(req.auth!.sub);
+      if (
+        !user ||
+        !verifyPassword(parsed.data.currentPassword, user.passwordHash)
+      ) {
+        res.status(401).json({ error: 'Current password is incorrect' });
+        return;
+      }
+      if (user.deletionScheduledAt) {
+        res
+          .status(409)
+          .json({ error: 'Account deletion is already scheduled' });
+        return;
+      }
+      const requestedAt = new Date();
+      const scheduledAt = new Date(
+        requestedAt.getTime() + 7 * 24 * 60 * 60 * 1000,
+      );
+      const updated = await dataStore.updateUser(user.id, (account) => {
+        account.deletionRequestedAt = requestedAt.toISOString();
+        account.deletionScheduledAt = scheduledAt.toISOString();
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      res.json({
+        status: 'scheduled',
+        user: toPublicUser(updated, updated.id),
+      });
+    },
+  );
+
+  router.post(
+    '/me/account/cancel-deletion',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      if (req.auth!.isGuest) {
+        res
+          .status(403)
+          .json({ error: 'Guest accounts cannot be deleted here' });
+        return;
+      }
+      const user = dataStore.getUserById(req.auth!.sub);
+      if (!user?.deletionScheduledAt) {
+        res.status(409).json({ error: 'No account deletion is scheduled' });
+        return;
+      }
+      if (Date.parse(user.deletionScheduledAt) <= Date.now()) {
+        res
+          .status(409)
+          .json({ error: 'The account deletion deadline has passed' });
+        return;
+      }
+      const updated = await dataStore.updateUser(user.id, (account) => {
+        delete account.deletionRequestedAt;
+        delete account.deletionScheduledAt;
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      res.json({
+        status: 'cancelled',
+        user: toPublicUser(updated, updated.id),
+      });
+    },
+  );
+
+  router.post(
+    '/friends/requests/:id/accept',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      if (auth.isGuest) {
+        res
+          .status(403)
+          .json({ error: 'Friend requests require a registered account' });
+        return;
+      }
+      const accepted = await dataStore.acceptFriendRequest(
+        auth.sub,
+        String(req.params.id),
+      );
+      if (!accepted) {
+        res.status(404).json({ error: 'Friend request not found' });
+        return;
+      }
+      const requesterId = String(req.params.id);
+      const accepter = dataStore.getUserById(auth.sub);
+      emitFriendRequestsUpdated(io, auth.sub, requesterId);
+      io.to(`user:${requesterId}`).emit('friend:accepted', {
+        displayName: accepter?.displayName ?? auth.username,
+        username: accepter?.username ?? auth.username,
+        ...(accepter ? { profile: toPublicUser(accepter) } : {}),
+      });
+      res.json({ status: 'accepted' });
+    },
+  );
+
+  router.delete(
+    '/friends/requests/:id',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      if (auth.isGuest) {
+        res
+          .status(403)
+          .json({ error: 'Friend requests require a registered account' });
+        return;
+      }
+      const otherUserId = String(req.params.id);
+      const requests = dataStore.listFriendRequests(auth.sub);
+      const incomingRequest = requests.incoming.find(
+        (request) => request.requesterId === otherUserId,
+      );
+      const deleted = await dataStore.deleteFriendRequest(
+        auth.sub,
+        otherUserId,
+      );
+      if (!deleted) {
+        res.status(404).json({ error: 'Friend request not found' });
+        return;
+      }
+      emitFriendRequestsUpdated(io, auth.sub, otherUserId);
+      if (incomingRequest) {
+        const remover = dataStore.getUserById(auth.sub);
+        io.to(`user:${incomingRequest.requesterId}`).emit('friend:rejected', {
+          displayName: remover?.displayName ?? auth.username,
+          username: remover?.username ?? auth.username,
+          ...(remover ? { profile: toPublicUser(remover) } : {}),
+        });
+      }
+      res.json({ status: 'removed' });
+    },
+  );
+
+  router.delete(
+    '/friends/:id',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      if (auth.isGuest) {
+        res
+          .status(403)
+          .json({ error: 'Friend lists require a registered account' });
+        return;
+      }
+      const removed = await dataStore.removeFriend(
+        auth.sub,
+        String(req.params.id),
+      );
+      if (!removed) {
+        res.status(404).json({ error: 'Friend not found' });
+        return;
+      }
+      res.json({ status: 'removed' });
+    },
+  );
+
+  router.get('/', (_req, res) => {
+    const users = dataStore
+      .listUsers()
+      .filter((u) => u.status !== 'banned')
+      .map((u) => toPublicUser(u));
+    res.json({ users });
+  });
+
+  router.post(
+    '/me/gold/transfer',
+    requireAuth,
+    requirePermission('profile:edit'),
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const parsed = goldTransferSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'Choose a recipient and an amount of at least 1,000 Gold',
+        });
+        return;
+      }
+      if (auth.isGuest) {
+        res.status(403).json({ error: 'Guest accounts cannot share Gold' });
+        return;
+      }
+      if (!goldTransferLimiter.consume(auth.sub, 8, 60_000)) {
+        res
+          .status(429)
+          .json({ error: 'Gold transfer limit reached; try again soon' });
+        return;
+      }
+
+      const sender = dataStore.getUserById(auth.sub);
+      const recipient = dataStore.getUserById(parsed.data.recipientId);
+      if (
+        !sender ||
+        !recipient ||
+        recipient.status === 'banned' ||
+        recipient.role === 'GUEST' ||
+        dataStore.areUsersIgnoring(auth.sub, recipient.id)
+      ) {
+        res.status(404).json({ error: 'Recipient is unavailable' });
+        return;
+      }
+      if (sender.id === recipient.id) {
+        res.status(400).json({ error: 'You cannot share Gold with yourself' });
+        return;
+      }
+      if (isUserRestricted(sender)) {
+        res.status(403).json({
+          error:
+            sender.restrictionReason || 'Restricted accounts cannot share Gold',
+        });
+        return;
+      }
+      if (sender.gold < parsed.data.amount) {
+        res.status(402).json({ error: 'Not enough Gold for this transfer' });
+        return;
+      }
+
+      const result = await dataStore.transferGold(
+        sender.id,
+        recipient.id,
+        parsed.data.amount,
+      );
+      if (!result) {
+        res.status(409).json({
+          error:
+            'Gold balances changed or the recipient is unavailable; try again',
+        });
+        return;
+      }
+
+      res.status(201).json({
+        sender: toPublicUser(result.sender),
+        recipient: toPublicUser(result.recipient),
+      });
+    },
+  );
+
+  router.get('/background/:mediaId', async (req, res, next) => {
+    const mediaId = z.uuid().safeParse(req.params.mediaId);
+    if (!mediaId.success) {
+      res.status(404).json({ error: 'Profile background not found' });
+      return;
+    }
+
+    const media = dataStore.getMediaMetadataById(mediaId.data);
+    if (
+      !media ||
+      media.mediaType !== 'profile_background' ||
+      !media.mimeType ||
+      !isProfileBackgroundMimeType(media.mimeType)
+    ) {
+      res.status(404).json({ error: 'Profile background not found' });
+      return;
+    }
+    if (isR2Configured) {
+      res.redirect(302, media.url);
+      return;
+    }
+
+    try {
+      const buffer = await readLocalProfileBackground(media.id, media.mimeType);
+      res
+        .set('Cache-Control', 'public, max-age=86400')
+        .set('X-Content-Type-Options', 'nosniff')
+        .type(media.mimeType)
+        .send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/avatar/:mediaId', async (req, res, next) => {
+    const mediaId = z.uuid().safeParse(req.params.mediaId);
+    if (!mediaId.success) {
+      res.status(404).json({ error: 'Profile avatar not found' });
+      return;
+    }
+
+    const media = dataStore.getMediaMetadataById(mediaId.data);
+    if (
+      !media ||
+      media.mediaType !== 'avatar' ||
+      !media.mimeType ||
+      !isPublicImageMimeType(media.mimeType)
+    ) {
+      res.status(404).json({ error: 'Profile avatar not found' });
+      return;
+    }
+    if (isR2Configured) {
+      res.redirect(302, media.url);
+      return;
+    }
+
+    try {
+      const buffer = await readLocalProfileAvatar(media.id, media.mimeType);
+      res
+        .set('Cache-Control', 'public, max-age=86400')
+        .set('X-Content-Type-Options', 'nosniff')
+        .type(media.mimeType)
+        .send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/bgm/:mediaId', async (req, res, next) => {
+    const mediaId = z.uuid().safeParse(req.params.mediaId);
+    if (!mediaId.success) {
+      res.status(404).json({ error: 'Profile music not found' });
+      return;
+    }
+
+    const media = dataStore.getMediaMetadataById(mediaId.data);
+    if (
+      !media ||
+      media.mediaType !== 'bgm' ||
+      !media.mimeType ||
+      !isProfileBgmMimeType(media.mimeType)
+    ) {
+      res.status(404).json({ error: 'Profile music not found' });
+      return;
+    }
+    if (isR2Configured) {
+      res.redirect(302, media.url);
+      return;
+    }
+
+    try {
+      const buffer = await readLocalProfileBgm(media.id, media.mimeType);
+      res
+        .set('Cache-Control', 'public, max-age=86400')
+        .set('X-Content-Type-Options', 'nosniff')
+        .type(media.mimeType)
+        .send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/:id/friends', requireAuth, (req: AuthenticatedRequest, res) => {
+    const userId = String(req.params.id);
+    const target = dataStore.getUserById(userId);
+    if (!target || target.status === 'banned') {
+      res.status(404).json({ error: 'Profile not found' });
+      return;
+    }
+    if (
+      req.auth!.sub !== userId &&
+      !(target.profilePrivacy?.showFriends ?? true)
+    ) {
+      res.json({ friends: [], hidden: true });
+      return;
+    }
+    res.json({
+      hidden: false,
+      friends: dataStore
+        .listFriends(userId)
+        .filter((friend) => friend.status !== 'banned')
+        .map((friend) => toPublicUser(friend)),
+    });
+  });
+
+  router.get('/:id', optionalAuth, async (req: AuthenticatedRequest, res) => {
+    const user = dataStore.getUserById(String(req.params.id));
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const board = await dataStore.getLeaderboard('overall', 'all_time');
+    const rankIndex = board.findIndex((r) => r.user.id === user.id);
+    const isOnline = publicRoom
+      .listOnlineUsers()
+      .some((onlineUser) => onlineUser.userId === user.id);
+    const summary = toPublicUser(
+      user,
+      req.auth?.sub === user.id ? user.id : undefined,
+    );
+    summary.currentRoom = isOnline ? 'Main room' : undefined;
+    res.json({
+      user: summary,
+      viewerHasLiked: req.auth
+        ? dataStore.hasProfileLiked(user.id, req.auth.sub)
+        : false,
+      overallRank: rankIndex === -1 ? null : rankIndex + 1,
+      tierAllowance: dataStore.getTierAllowance(user.rewardTier),
+      achievements: dataStore.getAchievements(),
+    });
+  });
+
+  router.post(
+    '/:id/like',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const targetId = String(req.params.id);
+      if (auth.isGuest) {
+        res.status(403).json({ error: 'Sign in to like profiles' });
+        return;
+      }
+      if (targetId === auth.sub) {
+        res.status(400).json({ error: 'You cannot like your own profile' });
+        return;
+      }
+
+      const target = dataStore.getUserById(targetId);
+      if (!target || target.status === 'banned' || target.role === 'GUEST') {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+
+      const result = await dataStore.addProfileLike(auth.sub, targetId);
+      if (!result) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      io.to('public').emit('user:profile_likes_updated', {
+        userId: targetId,
+        profileLikesReceived: result.profileLikesReceived,
+      });
+      res.json({
+        liked: true,
+        added: result.added,
+        profileLikesReceived: result.profileLikesReceived,
+      });
+    },
+  );
+
+  router.delete(
+    '/:id/like',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const targetId = String(req.params.id);
+      if (auth.isGuest) {
+        res.status(403).json({ error: 'Sign in to manage profile likes' });
+        return;
+      }
+      if (targetId === auth.sub) {
+        res.status(400).json({ error: 'You cannot like your own profile' });
+        return;
+      }
+
+      const target = dataStore.getUserById(targetId);
+      if (!target || target.status === 'banned' || target.role === 'GUEST') {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+
+      const result = await dataStore.removeProfileLike(auth.sub, targetId);
+      if (!result) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      io.to('public').emit('user:profile_likes_updated', {
+        userId: targetId,
+        profileLikesReceived: result.profileLikesReceived,
+      });
+      res.json({
+        liked: false,
+        removed: result.removed,
+        profileLikesReceived: result.profileLikesReceived,
+      });
+    },
+  );
+
+  router.patch(
+    '/me/profile',
+    requireAuth,
+    requirePermission('profile:edit'),
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const parsed = updateProfileSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid profile data',
+        });
+        return;
+      }
+
+      const updated = await dataStore.updateUser(auth.sub, (u) => {
+        if (parsed.data.displayName !== undefined)
+          u.displayName = parsed.data.displayName;
+        if (parsed.data.bio !== undefined) u.bio = parsed.data.bio;
+        if (parsed.data.tagline !== undefined) u.tagline = parsed.data.tagline;
+        if (parsed.data.ageRange !== undefined) {
+          if (parsed.data.ageRange === null) delete u.ageRange;
+          else u.ageRange = parsed.data.ageRange;
+        }
+        if (parsed.data.gender !== undefined) {
+          if (parsed.data.gender === null) delete u.gender;
+          else u.gender = parsed.data.gender;
+        }
+        if (parsed.data.relationship !== undefined) {
+          if (parsed.data.relationship === null) delete u.relationship;
+          else u.relationship = parsed.data.relationship;
+        }
+        if (parsed.data.country !== undefined) {
+          if (!parsed.data.country) delete u.country;
+          else u.country = parsed.data.country;
+        }
+        if (parsed.data.language !== undefined) {
+          if (!parsed.data.language) delete u.language;
+          else u.language = parsed.data.language;
+        }
+        if (parsed.data.accentColor !== undefined)
+          u.accentColor = parsed.data.accentColor;
+        if (parsed.data.profilePrivacy) {
+          u.profilePrivacy = {
+            showAge: true,
+            showGender: true,
+            showLocation: true,
+            showFriends: true,
+            showGifts: u.preferences.showGiftsOnProfile,
+            ...u.profilePrivacy,
+            ...parsed.data.profilePrivacy,
+          };
+          u.preferences.showGiftsOnProfile = u.profilePrivacy.showGifts;
+        }
+        if (parsed.data.childSafety) {
+          u.childSafety = {
+            privateMessagesFromFriendsOnly: false,
+            ...u.childSafety,
+            ...parsed.data.childSafety,
+          };
+        }
+        if (parsed.data.preferences) {
+          u.preferences = { ...u.preferences, ...parsed.data.preferences };
+          if (parsed.data.preferences.showGiftsOnProfile !== undefined) {
+            const profilePrivacy = {
+              showAge: true,
+              showGender: true,
+              showLocation: true,
+              showFriends: true,
+              showGifts: u.preferences.showGiftsOnProfile,
+              ...u.profilePrivacy,
+            };
+            profilePrivacy.showGifts =
+              parsed.data.preferences.showGiftsOnProfile;
+            u.profilePrivacy = profilePrivacy;
+          }
+        }
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      publicRoom.updatePresenceUser(updated);
+      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+
+      res.json({
+        user: toPublicUser(updated, updated.id),
+        preferences: updated.preferences,
+      });
+    },
+  );
+
+  router.patch(
+    '/me/background',
+    requireAuth,
+    requirePermission('profile:edit'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = profileBackgroundSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid profile background selection' });
+        return;
+      }
+
+      if ('url' in parsed.data && parsed.data.url) {
+        let url: URL;
+        try {
+          url = new URL(parsed.data.url);
+        } catch {
+          res.status(400).json({ error: 'Enter a valid public HTTPS URL' });
+          return;
+        }
+        if (
+          url.protocol !== 'https:' ||
+          !isSafeHttpsUrl(parsed.data.url) ||
+          !parsed.data.type
+        ) {
+          res.status(400).json({
+            error: 'Background URLs must use HTTPS and include a media type',
+          });
+          return;
+        }
+      }
+
+      const previousMedia = dataStore.listOwnerMediaMetadata(
+        req.auth!.sub,
+        'profile_background',
+      );
+      const updated = await dataStore.updateUser(req.auth!.sub, (user) => {
+        if ('theme' in parsed.data) {
+          if (parsed.data.theme) {
+            user.profileBackgroundTheme = parsed.data.theme;
+          } else {
+            delete user.profileBackgroundTheme;
+          }
+          delete user.profileBackgroundUrl;
+          delete user.profileBackgroundType;
+        } else if (parsed.data.url) {
+          user.profileBackgroundUrl = parsed.data.url;
+          user.profileBackgroundType = parsed.data.type;
+          delete user.profileBackgroundTheme;
+        } else {
+          delete user.profileBackgroundUrl;
+          delete user.profileBackgroundType;
+          delete user.profileBackgroundTheme;
+        }
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      for (const media of previousMedia) {
+        await dataStore.removeMediaMetadata(media.id, req.auth!.sub);
+        if (media.mimeType && isProfileBackgroundMimeType(media.mimeType)) {
+          await deleteStoredProfileBackground(
+            media.id,
+            media.objectKey,
+            media.mimeType,
+          );
+        }
+      }
+      res.json({ user: toPublicUser(updated) });
+    },
+  );
+
+  router.post(
+    '/me/background/upload',
+    requireAuth,
+    requirePermission('profile:edit'),
+    parseProfileBackgroundBody,
+    async (req: AuthenticatedRequest, res) => {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Choose a background image or video' });
+        return;
+      }
+
+      const declaredType = req.get('x-file-type') ?? '';
+      const mimeType = detectProfileBackgroundMimeType(req.body);
+      if (!mimeType || declaredType !== mimeType) {
+        res.status(415).json({
+          error: 'Choose a valid JPEG, PNG, GIF, WebP, AVIF, MP4, or WebM file',
+        });
+        return;
+      }
+      const isVideo = mimeType.startsWith('video/');
+      const maxBytes = isVideo
+        ? MAX_PROFILE_BACKGROUND_VIDEO_BYTES
+        : MAX_PROFILE_BACKGROUND_IMAGE_BYTES;
+      if (req.body.length > maxBytes) {
+        res.status(413).json({
+          error: isVideo
+            ? 'Profile background video exceeds the 20 MB limit'
+            : 'Profile background image exceeds the 10 MB limit',
+        });
+        return;
+      }
+
+      const current = dataStore.getUserById(req.auth!.sub);
+      if (!current) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      const previousMedia = dataStore.listOwnerMediaMetadata(
+        req.auth!.sub,
+        'profile_background',
+      );
+      const stored = await storeProfileBackground(req.body, mimeType);
+      const updated = await dataStore.updateUser(req.auth!.sub, (user) => {
+        user.profileBackgroundUrl = stored.url;
+        user.profileBackgroundType = isVideo ? 'video' : 'image';
+      });
+      if (!updated) {
+        await deleteStoredProfileBackground(
+          stored.id,
+          stored.objectKey,
+          mimeType,
+        );
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      try {
+        await dataStore.registerMediaMetadata({
+          id: stored.id,
+          ownerId: updated.id,
+          ownerUsername: updated.username,
+          objectKey: stored.objectKey,
+          url: stored.url,
+          mediaType: 'profile_background',
+          sizeBytes: req.body.length,
+          mimeType,
+          status: 'active',
+          createdAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        await dataStore.updateUser(req.auth!.sub, (user) => {
+          user.profileBackgroundUrl = current.profileBackgroundUrl;
+          user.profileBackgroundType = current.profileBackgroundType;
+        });
+        await deleteStoredProfileBackground(
+          stored.id,
+          stored.objectKey,
+          mimeType,
+        );
+        throw error;
+      }
+
+      for (const media of previousMedia) {
+        if (media.mimeType && isProfileBackgroundMimeType(media.mimeType)) {
+          await deleteStoredProfileBackground(
+            media.id,
+            media.objectKey,
+            media.mimeType,
+          );
+        }
+      }
+      res.json({ user: toPublicUser(updated) });
+    },
+  );
+
+  router.post(
+    '/me/avatar',
+    requireAuth,
+    requirePermission('profile:edit'),
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const parsed = avatarSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid avatar payload' });
+        return;
+      }
+
+      const rewardConfig = dataStore.getRewardConfig();
+      if (parsed.data.sizeBytes > rewardConfig.maxAvatarBytes) {
+        res.status(413).json({
+          error: `Avatar exceeds maximum limit of ${Math.round(rewardConfig.maxAvatarBytes / 1024)} KB`,
+        });
+        return;
+      }
+
+      const { avatarUrl } = parsed.data;
+      const isDataSvgOrImg = avatarUrl.startsWith('data:image/');
+      if (!isDataSvgOrImg && !isSafeHttpsUrl(avatarUrl)) {
+        res.status(400).json({
+          error: 'Avatar URL must be a valid HTTPS image or safe data URI',
+        });
+        return;
+      }
+
+      const previousAvatars = dataStore.listOwnerMediaMetadata(
+        auth.sub,
+        'avatar',
+      );
+      const updated = await dataStore.updateUser(auth.sub, (u) => {
+        u.avatarUrl = avatarUrl;
+        u.avatarSizeBytes = parsed.data.sizeBytes;
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      if (isDataSvgOrImg) {
+        for (const media of previousAvatars) {
+          await dataStore.removeMediaMetadata(media.id, auth.sub);
+        }
+      } else {
+        await dataStore.registerMediaMetadata({
+          id: `med_${randomUUID().slice(0, 8)}`,
+          ownerId: updated.id,
+          ownerUsername: updated.username,
+          objectKey: `avatars/${auth.sub}/${randomUUID().slice(0, 8)}.webp`,
+          url: avatarUrl,
+          mediaType: 'avatar',
+          sizeBytes: parsed.data.sizeBytes,
+          status: 'active',
+          createdAt: new Date().toISOString(),
+        });
+      }
+      for (const media of previousAvatars) {
+        if (media.mimeType && isPublicImageMimeType(media.mimeType)) {
+          await deleteStoredProfileAvatar(
+            media.id,
+            media.objectKey,
+            media.mimeType,
+          );
+        }
+      }
+
+      publicRoom.updatePresenceUser(updated);
+      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+
+      res.json({ user: toPublicUser(updated) });
+    },
+  );
+
+  router.post(
+    '/me/avatar/upload',
+    requireAuth,
+    requirePermission('profile:edit'),
+    parseProfileAvatarBody,
+    async (req: AuthenticatedRequest, res) => {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Choose an avatar image' });
+        return;
+      }
+
+      const mimeType = detectPublicImageMimeType(req.body);
+      const declaredMimeType = req.get('x-file-type') ?? '';
+      if (
+        !mimeType ||
+        !isPublicImageMimeType(declaredMimeType) ||
+        declaredMimeType !== mimeType
+      ) {
+        res.status(415).json({
+          error: 'Choose a valid JPEG, PNG, GIF, WebP, or AVIF image file',
+        });
+        return;
+      }
+
+      const rewardConfig = dataStore.getRewardConfig();
+      if (req.body.length > rewardConfig.maxAvatarBytes) {
+        res.status(413).json({
+          error: `Avatar exceeds maximum limit of ${Math.round(rewardConfig.maxAvatarBytes / 1024)} KB`,
+        });
+        return;
+      }
+      const current = dataStore.getUserById(req.auth!.sub);
+      if (!current) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      const previousAvatars = dataStore.listOwnerMediaMetadata(
+        req.auth!.sub,
+        'avatar',
+      );
+      const stored = await storeProfileAvatar(req.body, mimeType);
+      const updated = await dataStore.updateUser(req.auth!.sub, (user) => {
+        user.avatarUrl = stored.url;
+        user.avatarSizeBytes = req.body.length;
+      });
+      if (!updated) {
+        await deleteStoredProfileAvatar(stored.id, stored.objectKey, mimeType);
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      try {
+        await dataStore.registerMediaMetadata({
+          id: stored.id,
+          ownerId: updated.id,
+          ownerUsername: updated.username,
+          objectKey: stored.objectKey,
+          url: stored.url,
+          mediaType: 'avatar',
+          sizeBytes: req.body.length,
+          mimeType,
+          status: 'active',
+          createdAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        await dataStore.updateUser(req.auth!.sub, (user) => {
+          user.avatarUrl = current.avatarUrl;
+          user.avatarSizeBytes = current.avatarSizeBytes;
+        });
+        await deleteStoredProfileAvatar(stored.id, stored.objectKey, mimeType);
+        throw error;
+      }
+
+      for (const media of previousAvatars) {
+        if (media.mimeType && isPublicImageMimeType(media.mimeType)) {
+          await deleteStoredProfileAvatar(
+            media.id,
+            media.objectKey,
+            media.mimeType,
+          );
+        }
+      }
+      publicRoom.updatePresenceUser(updated);
+      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      res.json({ user: toPublicUser(updated) });
+    },
+  );
+
+  router.delete(
+    '/me/avatar',
+    requireAuth,
+    requirePermission('profile:edit'),
+    async (req: AuthenticatedRequest, res) => {
+      const current = dataStore.getUserById(req.auth!.sub);
+      if (!current) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      const previousAvatars = dataStore.listOwnerMediaMetadata(
+        req.auth!.sub,
+        'avatar',
+      );
+      const updated = await dataStore.updateUser(req.auth!.sub, (user) => {
+        user.avatarUrl = '';
+        user.avatarSizeBytes = 0;
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      for (const media of previousAvatars) {
+        await dataStore.removeMediaMetadata(media.id, req.auth!.sub);
+        if (media.mimeType && isPublicImageMimeType(media.mimeType)) {
+          await deleteStoredProfileAvatar(
+            media.id,
+            media.objectKey,
+            media.mimeType,
+          );
+        }
+      }
+      publicRoom.updatePresenceUser(updated);
+      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      res.json({ user: toPublicUser(updated) });
+    },
+  );
+
+  router.post(
+    '/me/bgm/upload',
+    requireAuth,
+    requirePermission('bgm:manage'),
+    parseProfileBgmBody,
+    async (req: AuthenticatedRequest, res) => {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Choose an audio file' });
+        return;
+      }
+
+      const mimeType = detectProfileBgmMimeType(req.body);
+      const declaredMimeType = normalizeProfileBgmMimeType(
+        req.get('x-file-type') ?? '',
+      );
+      if (
+        !mimeType ||
+        !isProfileBgmMimeType(declaredMimeType) ||
+        declaredMimeType !== mimeType
+      ) {
+        res.status(415).json({
+          error: 'Choose a valid MP3, M4A, Ogg, WAV, or WebM audio file',
+        });
+        return;
+      }
+
+      let title: string;
+      let artist: string;
+      try {
+        title = decodeURIComponent(req.get('x-bgm-title') ?? '');
+        artist = decodeURIComponent(req.get('x-bgm-artist') ?? '');
+      } catch {
+        res.status(400).json({ error: 'Track title or artist is malformed' });
+        return;
+      }
+      const parsedMetadata = z
+        .object({
+          title: z.string().trim().min(1).max(80),
+          artist: z.string().trim().min(1).max(80),
+          durationSec: z.coerce.number().int().min(5).max(600),
+        })
+        .safeParse({
+          title,
+          artist,
+          durationSec: req.get('x-bgm-duration'),
+        });
+      if (!parsedMetadata.success) {
+        res.status(400).json({ error: 'Provide valid track title and artist' });
+        return;
+      }
+      const metadata = parsedMetadata.data;
+
+      const rewardConfig = dataStore.getRewardConfig();
+      if (req.body.length > rewardConfig.maxBgmBytes) {
+        res.status(413).json({
+          error: `Profile music exceeds the ${Math.round(rewardConfig.maxBgmBytes / 1024 / 1024)} MB account limit`,
+        });
+        return;
+      }
+      const currentUser = dataStore.getUserById(req.auth!.sub);
+      if (!currentUser) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      const currentPoolUsage = dataStore.getBgmPoolUsageBytes();
+      const existingOwnerBytes = currentUser.bgm?.sizeBytes ?? 0;
+      const projectedPool =
+        currentPoolUsage - existingOwnerBytes + req.body.length;
+      if (projectedPool > rewardConfig.bgmPoolLimitBytes) {
+        res.status(507).json({
+          error: 'Application 10 GB BGM storage pool quota has been reached',
+        });
+        return;
+      }
+
+      const previousMedia = dataStore.listOwnerMediaMetadata(
+        req.auth!.sub,
+        'bgm',
+      );
+      const stored = await storeProfileBgm(req.body, mimeType);
+      const updated = await dataStore.updateUser(req.auth!.sub, (user) => {
+        user.bgm = {
+          ...metadata,
+          objectKey: stored.objectKey,
+          url: stored.url,
+          sizeBytes: req.body.length,
+        };
+      });
+      if (!updated) {
+        await deleteStoredProfileBgm(stored.id, stored.objectKey, mimeType);
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      try {
+        await dataStore.registerMediaMetadata({
+          id: stored.id,
+          ownerId: updated.id,
+          ownerUsername: updated.username,
+          objectKey: stored.objectKey,
+          url: stored.url,
+          mediaType: 'bgm',
+          sizeBytes: req.body.length,
+          mimeType,
+          title: metadata.title,
+          status: 'active',
+          createdAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        await dataStore.updateUser(req.auth!.sub, (user) => {
+          user.bgm = currentUser.bgm;
+        });
+        await deleteStoredProfileBgm(stored.id, stored.objectKey, mimeType);
+        throw error;
+      }
+
+      for (const media of previousMedia) {
+        if (media.mimeType && isProfileBgmMimeType(media.mimeType)) {
+          await deleteStoredProfileBgm(
+            media.id,
+            media.objectKey,
+            media.mimeType,
+          );
+        }
+      }
+      res.json({
+        user: toPublicUser(updated),
+        bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),
+        bgmPoolLimitBytes: rewardConfig.bgmPoolLimitBytes,
+      });
+    },
+  );
+
+  router.post(
+    '/me/bgm',
+    requireAuth,
+    requirePermission('bgm:manage'),
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const parsed = bgmSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid BGM payload',
+        });
+        return;
+      }
+
+      const rewardConfig = dataStore.getRewardConfig();
+      const preset = parsed.data.presetId
+        ? BGM_PRESETS.find((p) => p.id === parsed.data.presetId)
+        : undefined;
+      const externalUrl = parsed.data.url;
+      if (parsed.data.presetId && !preset) {
+        res.status(400).json({ error: 'Choose a valid BGM preset' });
+        return;
+      }
+      if (!preset && !externalUrl) {
+        res.status(400).json({
+          error: 'A direct HTTPS audio URL is required for custom tracks',
+        });
+        return;
+      }
+
+      const sizeBytes = preset ? preset.sizeBytes : parsed.data.sizeBytes;
+      if (sizeBytes > rewardConfig.maxBgmBytes) {
+        res.status(413).json({
+          error: `BGM file exceeds maximum 3 MB limit per eligible account`,
+        });
+        return;
+      }
+
+      const currentUser = dataStore.getUserById(auth.sub);
+      if (!currentUser) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      const previousMedia = dataStore.listOwnerMediaMetadata(auth.sub, 'bgm');
+      const currentPoolUsage = dataStore.getBgmPoolUsageBytes();
+      const existingOwnerBytes = currentUser.bgm?.sizeBytes ?? 0;
+      const projectedPool = currentPoolUsage - existingOwnerBytes + sizeBytes;
+      if (projectedPool > rewardConfig.bgmPoolLimitBytes) {
+        res.status(507).json({
+          error: 'Application 10 GB BGM storage pool quota has been reached',
+        });
+        return;
+      }
+
+      const objectKey = `bgm/${auth.sub}/${randomUUID().slice(0, 8)}.mp3`;
+      let resolvedUrl: string;
+      if (preset) {
+        resolvedUrl = `preset://${preset.id}`;
+      } else if (externalUrl) {
+        resolvedUrl = externalUrl;
+      } else {
+        res.status(400).json({
+          error: 'A direct HTTPS audio URL is required for custom tracks',
+        });
+        return;
+      }
+
+      const bgmEntry = {
+        title: preset ? preset.title : parsed.data.title,
+        artist: preset ? preset.artist : parsed.data.artist,
+        objectKey,
+        url: resolvedUrl,
+        sizeBytes,
+        durationSec: preset ? preset.durationSec : parsed.data.durationSec,
+        presetId: preset?.id,
+      };
+
+      const updated = await dataStore.updateUser(auth.sub, (u) => {
+        u.bgm = bgmEntry;
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      await dataStore.registerMediaMetadata({
+        id: `med_${randomUUID().slice(0, 8)}`,
+        ownerId: updated.id,
+        ownerUsername: updated.username,
+        objectKey,
+        url: resolvedUrl,
+        mediaType: 'bgm',
+        sizeBytes,
+        status: 'active',
+        createdAt: new Date().toISOString(),
+      });
+
+      for (const media of previousMedia) {
+        if (media.mimeType && isProfileBgmMimeType(media.mimeType)) {
+          await deleteStoredProfileBgm(
+            media.id,
+            media.objectKey,
+            media.mimeType,
+          );
+        }
+      }
+
+      res.json({
+        user: toPublicUser(updated),
+        bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),
+        bgmPoolLimitBytes: rewardConfig.bgmPoolLimitBytes,
+      });
+    },
+  );
+
+  router.delete(
+    '/me/bgm',
+    requireAuth,
+    requirePermission('bgm:manage'),
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const previousMedia = dataStore.listOwnerMediaMetadata(auth.sub, 'bgm');
+      const updated = await dataStore.updateUser(auth.sub, (u) => {
+        delete u.bgm;
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      await dataStore.removeOwnerBgm(auth.sub);
+      for (const media of previousMedia) {
+        if (media.mimeType && isProfileBgmMimeType(media.mimeType)) {
+          await deleteStoredProfileBgm(
+            media.id,
+            media.objectKey,
+            media.mimeType,
+          );
+        }
+      }
+      res.json({
+        user: toPublicUser(updated),
+        bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),
+      });
+    },
+  );
+
+  return router;
+}

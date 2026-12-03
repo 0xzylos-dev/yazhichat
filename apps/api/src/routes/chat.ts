@@ -1,0 +1,543 @@
+import express, { Router } from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import { z } from 'zod';
+import type { Server } from 'socket.io';
+import { isUserRestricted } from '../domain/permissions.js';
+import {
+  requireAuth,
+  requirePermission,
+  type AuthenticatedRequest,
+} from '../middleware/auth.js';
+import { config, isR2Configured } from '../config.js';
+import {
+  deleteStoredPublicChatMedia,
+  detectPublicChatMediaMimeType,
+  isPublicChatMediaMimeType,
+  MAX_PUBLIC_AUDIO_BYTES,
+  MAX_PUBLIC_CHAT_MEDIA_BYTES,
+  MAX_PUBLIC_IMAGE_BYTES,
+  MAX_PUBLIC_VIDEO_BYTES,
+  normalizePublicChatMediaMimeType,
+  readLocalPublicChatMedia,
+  storePublicChatMedia,
+} from '../storage/mediaStorage.js';
+import { publicRoom } from '../realtime/publicRoom.js';
+import { processPublicMessageSend } from '../realtime/publicSend.js';
+import { dataStore } from '../store/dataStore.js';
+import {
+  BGM_PRESETS,
+  GIF_CATALOG,
+  STICKER_CATALOG,
+} from '../store/seedData.js';
+import { SlidingWindowLimiter } from '../domain/security.js';
+import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
+import type { MediaMetadataItem } from '../domain/types.js';
+import { staffRoom } from '../realtime/staffRoom.js';
+
+const mediaUploadLimiter = new SlidingWindowLimiter();
+const youtubeSearchLimiter = new SlidingWindowLimiter();
+const staffRoomMessageLimiter = new SlidingWindowLimiter();
+const staffRoomMessageSchema = z.object({
+  text: z.string().trim().min(1).max(1000),
+});
+
+function requireStaffRoomAccess(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): void {
+  if (!canAccessStaffRoom(req.auth)) {
+    res.status(403).json({ error: 'Staff-room access is not available' });
+    return;
+  }
+  next();
+}
+
+function rejectPublicLoungeDuringMaintenance(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  if (dataStore.getSiteSettings().maintenanceMode) {
+    res.status(503).json({ error: 'The public lounge is under maintenance' });
+    return;
+  }
+  next();
+}
+
+const youtubeSearchResponseSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.object({ videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/) }),
+      snippet: z.object({
+        title: z.string(),
+        channelTitle: z.string(),
+        thumbnails: z
+          .object({
+            default: z.object({ url: z.url() }).optional(),
+            medium: z.object({ url: z.url() }).optional(),
+            high: z.object({ url: z.url() }).optional(),
+          })
+          .optional(),
+      }),
+    }),
+  ),
+});
+
+function parseChatMediaBody(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  express.raw({
+    type: 'application/octet-stream',
+    limit: MAX_PUBLIC_CHAT_MEDIA_BYTES,
+  })(req, res, (error: unknown) => {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'type' in error &&
+      error.type === 'entity.too.large'
+    ) {
+      res.status(413).json({
+        error: `Media exceeds the ${Math.round(MAX_PUBLIC_CHAT_MEDIA_BYTES / 1024 / 1024)} MB upload limit`,
+      });
+      return;
+    }
+    if (error) {
+      next(error);
+      return;
+    }
+    next();
+  });
+}
+
+function mediaTitleFromRequest(req: Request): string {
+  let title = req.get('x-file-name') ?? '';
+  try {
+    title = decodeURIComponent(title);
+  } catch {
+    title = '';
+  }
+  const fileName = title.split(/[\\/]/).pop();
+  const safeFileName = Array.from(fileName ?? '')
+    .filter((character) => {
+      const codePoint = character.codePointAt(0) ?? 0;
+      return codePoint >= 32 && codePoint !== 127;
+    })
+    .join('')
+    .trim();
+  return safeFileName.slice(0, 120) || 'Shared media';
+}
+
+function parseMediaId(value: string | string[] | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const parsed = z.uuid().safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function createChatRouter(io: Server): Router {
+  const router = Router();
+
+  router.get('/bootstrap', (_req, res) => {
+    const maintenanceMode = dataStore.getSiteSettings().maintenanceMode;
+    res.json({
+      messages: maintenanceMode ? [] : publicRoom.getMessages(),
+      onlineUsers: maintenanceMode ? [] : publicRoom.listOnlineUsers(),
+      typingUsers: maintenanceMode ? [] : publicRoom.listTypingUsers(),
+      siteSettings: dataStore.getSiteSettings(),
+      stickers: STICKER_CATALOG,
+      gifs: GIF_CATALOG,
+      bgmPresets: BGM_PRESETS,
+      bufferCapacity: 500,
+    });
+  });
+
+  router.get(
+    '/staff-room',
+    requireAuth,
+    requireStaffRoomAccess,
+    (_req, res) => {
+      res.json({ messages: staffRoom.getMessages() });
+    },
+  );
+
+  router.post(
+    '/staff-room/messages',
+    requireAuth,
+    requireStaffRoomAccess,
+    (req: AuthenticatedRequest, res) => {
+      const parsed = staffRoomMessageSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res
+          .status(400)
+          .json({ error: 'Enter a message up to 1000 characters' });
+        return;
+      }
+      const auth = req.auth!;
+      if (!staffRoomMessageLimiter.consume(auth.sub, 20, 60_000)) {
+        res.status(429).json({
+          error: 'Staff-room message limit reached. Try again shortly.',
+        });
+        return;
+      }
+      const user = dataStore.getUserById(auth.sub);
+      if (!user) {
+        res.status(401).json({ error: 'Account no longer exists' });
+        return;
+      }
+      const message = staffRoom.appendMessage({
+        senderId: user.id,
+        senderUsername: user.username,
+        senderDisplayName: user.displayName,
+        senderRole: user.role,
+        text: parsed.data.text,
+      });
+      io.to('staffs').emit('staff-room:message', message);
+      res.status(201).json({ message });
+    },
+  );
+
+  router.post(
+    '/public-messages',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const result = await processPublicMessageSend(
+        io,
+        {
+          userId: auth.sub,
+          username: auth.username,
+          displayName: auth.displayName,
+          role: auth.role,
+          isGuest: auth.isGuest,
+        },
+        req.body,
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.status(201).json({ message: result.message });
+    },
+  );
+
+  router.post(
+    '/media',
+    requireAuth,
+    requirePermission('public_chat:send'),
+    rejectPublicLoungeDuringMaintenance,
+    parseChatMediaBody,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const user = dataStore.getUserById(auth.sub);
+      if (!user || isUserRestricted(user)) {
+        res
+          .status(403)
+          .json({ error: 'Media sharing is unavailable for this account' });
+        return;
+      }
+      if (!mediaUploadLimiter.consume(auth.sub, 10, 60_000)) {
+        res
+          .status(429)
+          .json({ error: 'Upload limit reached — try again in a minute' });
+        return;
+      }
+      if (config.NODE_ENV === 'production' && !isR2Configured) {
+        res
+          .status(503)
+          .json({ error: 'Public media storage is not configured' });
+        return;
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Choose a photo, audio, or video file' });
+        return;
+      }
+
+      const declaredType = normalizePublicChatMediaMimeType(
+        req.get('x-file-type') ?? '',
+      );
+      const mimeType = detectPublicChatMediaMimeType(req.body, declaredType);
+      if (!mimeType) {
+        res.status(415).json({
+          error:
+            'Choose a supported JPEG, PNG, GIF, WebP, or AVIF photo; MP3, M4A, OGG, WAV, FLAC, AAC, or WebM audio; or MP4, MOV, or WebM video',
+        });
+        return;
+      }
+
+      const maxBytes = mimeType.startsWith('image/')
+        ? MAX_PUBLIC_IMAGE_BYTES
+        : mimeType.startsWith('audio/')
+          ? MAX_PUBLIC_AUDIO_BYTES
+          : MAX_PUBLIC_VIDEO_BYTES;
+      if (req.body.length > maxBytes) {
+        res.status(413).json({
+          error: `${mimeType.startsWith('image/') ? 'Photos' : mimeType.startsWith('audio/') ? 'Audio' : 'Video'} must be ${Math.round(maxBytes / 1024 / 1024)} MB or smaller`,
+        });
+        return;
+      }
+
+      const title = mediaTitleFromRequest(req);
+      const stored = await storePublicChatMedia(req.body, mimeType);
+      const item: MediaMetadataItem = {
+        id: stored.id,
+        ownerId: auth.sub,
+        ownerUsername: user.username,
+        objectKey: stored.objectKey,
+        url: stored.url,
+        mediaType: 'public_chat',
+        sizeBytes: req.body.length,
+        mimeType,
+        title,
+        status: 'active',
+        createdAt: new Date().toISOString(),
+      };
+
+      try {
+        await dataStore.registerMediaMetadata(item);
+      } catch (error) {
+        await deleteStoredPublicChatMedia(
+          stored.id,
+          stored.objectKey,
+          mimeType,
+        );
+        throw error;
+      }
+
+      res.status(201).json({
+        attachment: {
+          id: item.id,
+          url: item.url,
+          title: item.title,
+          mimeType: item.mimeType,
+          sizeBytes: item.sizeBytes,
+        },
+      });
+    },
+  );
+
+  router.get(
+    '/youtube-search',
+    requireAuth,
+    requirePermission('public_chat:send'),
+    rejectPublicLoungeDuringMaintenance,
+    async (req: AuthenticatedRequest, res) => {
+      const parsedQuery = z
+        .string()
+        .trim()
+        .min(2)
+        .max(100)
+        .safeParse(req.query.q);
+      if (!parsedQuery.success) {
+        res.status(400).json({ error: 'Search needs 2–100 characters' });
+        return;
+      }
+      if (!config.YOUTUBE_KEY) {
+        res.status(503).json({
+          error:
+            'YouTube search is not configured. Add YOUTUBE_KEY to the API environment.',
+        });
+        return;
+      }
+      if (!youtubeSearchLimiter.consume(req.auth!.sub, 10, 60_000)) {
+        res.status(429).json({
+          error: 'YouTube search limit reached — try again in a minute',
+        });
+        return;
+      }
+      if (!youtubeSearchLimiter.consume('global', 80, 24 * 60 * 60 * 1000)) {
+        res
+          .status(429)
+          .json({ error: 'YouTube search is temporarily out of daily quota' });
+        return;
+      }
+
+      const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+      searchUrl.searchParams.set('part', 'snippet');
+      searchUrl.searchParams.set('type', 'video');
+      searchUrl.searchParams.set('maxResults', '8');
+      searchUrl.searchParams.set('q', parsedQuery.data);
+      searchUrl.searchParams.set('key', config.YOUTUBE_KEY);
+
+      try {
+        const response = await fetch(searchUrl, {
+          signal: AbortSignal.timeout(6_000),
+        });
+        if (!response.ok) {
+          res.status(response.status === 403 ? 503 : 502).json({
+            error:
+              response.status === 403
+                ? 'YouTube search is unavailable. Check the API key and quota.'
+                : 'YouTube search could not be completed.',
+          });
+          return;
+        }
+
+        const payload: unknown = await response.json().catch(() => undefined);
+        const parsedResponse = youtubeSearchResponseSchema.safeParse(payload);
+        if (!parsedResponse.success) {
+          res
+            .status(502)
+            .json({ error: 'YouTube returned an unexpected search response.' });
+          return;
+        }
+
+        const items = parsedResponse.data.items.map((item) => {
+          const thumbnail =
+            item.snippet.thumbnails?.medium ??
+            item.snippet.thumbnails?.high ??
+            item.snippet.thumbnails?.default;
+          return {
+            videoId: item.id.videoId,
+            title: item.snippet.title.slice(0, 200),
+            channelTitle: item.snippet.channelTitle.slice(0, 100),
+            thumbnailUrl: thumbnail?.url.startsWith('https://')
+              ? thumbnail.url
+              : undefined,
+          };
+        });
+        res.json({ items });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'TimeoutError') {
+          res
+            .status(504)
+            .json({ error: 'YouTube search timed out. Please try again.' });
+          return;
+        }
+        if (error instanceof TypeError) {
+          res
+            .status(502)
+            .json({ error: 'Could not reach YouTube search right now.' });
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
+  router.get('/media/:mediaId', async (req, res, next) => {
+    const mediaId = parseMediaId(req.params.mediaId);
+    if (!mediaId) {
+      res.status(404).json({ error: 'Media not found' });
+      return;
+    }
+
+    const media = dataStore.getMediaMetadataById(mediaId);
+    if (
+      !media ||
+      media.mediaType !== 'public_chat' ||
+      !media.mimeType ||
+      !isPublicChatMediaMimeType(media.mimeType)
+    ) {
+      res.status(404).json({ error: 'Media not found' });
+      return;
+    }
+
+    if (isR2Configured) {
+      res.redirect(302, media.url);
+      return;
+    }
+
+    try {
+      const mediaFile = await readLocalPublicChatMedia(mediaId, media.mimeType);
+      res
+        .set('Cache-Control', 'public, max-age=31536000, immutable')
+        .set('Accept-Ranges', 'bytes')
+        .set('X-Content-Type-Options', 'nosniff')
+        .type(media.mimeType);
+
+      const ranges = req.range(mediaFile.length);
+      if (ranges === -1) {
+        res
+          .status(416)
+          .set('Content-Range', `bytes */${mediaFile.length}`)
+          .end();
+        return;
+      }
+
+      if (Array.isArray(ranges) && ranges.length === 1) {
+        const range = ranges[0]!;
+        const partialFile = mediaFile.subarray(range.start, range.end + 1);
+        res
+          .status(206)
+          .set(
+            'Content-Range',
+            `bytes ${range.start}-${range.end}/${mediaFile.length}`,
+          )
+          .set('Content-Length', String(partialFile.length))
+          .send(partialFile);
+        return;
+      }
+
+      res.set('Content-Length', String(mediaFile.length)).send(mediaFile);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete(
+    '/media/:mediaId',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const mediaId = parseMediaId(req.params.mediaId);
+      if (!mediaId) {
+        res.status(404).json({ error: 'Media not found' });
+        return;
+      }
+
+      const media = dataStore.getMediaMetadataById(mediaId);
+      if (
+        !media ||
+        media.ownerId !== req.auth!.sub ||
+        media.mediaType !== 'public_chat'
+      ) {
+        res.status(404).json({ error: 'Media not found' });
+        return;
+      }
+      if (
+        publicRoom
+          .getMessages()
+          .some((message) =>
+            message.attachments.some(
+              (attachment) => attachment.url === media.url,
+            ),
+          )
+      ) {
+        res.status(409).json({
+          error: 'Media cannot be removed after it has been shared',
+        });
+        return;
+      }
+      if (!media.mimeType || !isPublicChatMediaMimeType(media.mimeType)) {
+        res.status(409).json({ error: 'Media metadata is invalid' });
+        return;
+      }
+
+      await deleteStoredPublicChatMedia(
+        media.id,
+        media.objectKey,
+        media.mimeType,
+      );
+      const removed = await dataStore.removeMediaMetadata(
+        media.id,
+        req.auth!.sub,
+      );
+      if (!removed) {
+        res.status(404).json({ error: 'Media not found' });
+        return;
+      }
+      res.json({ status: 'removed' });
+    },
+  );
+
+  router.get('/stickers', (_req, res) => {
+    res.json({ stickers: STICKER_CATALOG });
+  });
+
+  router.get('/gifs', (_req, res) => {
+    res.json({ gifs: GIF_CATALOG });
+  });
+
+  return router;
+}

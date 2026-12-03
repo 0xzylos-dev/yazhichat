@@ -1,0 +1,133 @@
+import request from 'supertest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from './app.js';
+import { dataStore } from './store/dataStore.js';
+
+const app = createApp();
+
+describe('Underage access controls', () => {
+  beforeAll(async () => {
+    await dataStore.init(false);
+  });
+
+  it('requires age and gender at registration and guest access', async () => {
+    const suffix = Date.now().toString().slice(-8);
+    const registration = await request(app)
+      .post('/api/auth/register')
+      .send({
+        username: `age${suffix}`,
+        email: `agecheck${suffix}@example.test`,
+        displayName: 'Age Check',
+        password: 'StrongPass123',
+        ageRange: '25-34',
+        gender: 'NON_BINARY',
+      });
+
+    expect(registration.status).toBe(201);
+    expect(registration.body.user.ageRange).toBe('25-34');
+    expect(registration.body.user.gender).toBe('NON_BINARY');
+
+    const missingDemographics = await request(app)
+      .post('/api/auth/guest')
+      .send({ nickname: 'Missing details' });
+    expect(missingDemographics.status).toBe(400);
+
+    const guest = await request(app)
+      .post('/api/auth/guest')
+      .send({
+        nickname: 'Adult guest',
+        ageRange: '18-24',
+        gender: 'PREFER_NOT_TO_SAY',
+      });
+    expect(guest.status).toBe(200);
+    expect(guest.body.user.ageRange).toBe('18-24');
+    expect(guest.body.user.gender).toBe('PREFER_NOT_TO_SAY');
+
+    const guestMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${guest.body.token as string}`);
+    expect(guestMe.body.user.ageRange).toBe('18-24');
+    expect(guestMe.body.user.gender).toBe('PREFER_NOT_TO_SAY');
+  });
+
+  it('permanently blocks a confirmed underage device until owner restoration', async () => {
+    const deviceId = '11111111-1111-4111-8111-111111111111';
+    const confirmation = await request(app)
+      .post('/api/auth/underage-block')
+      .set('X-Device-ID', deviceId)
+      .send({ source: 'guest', confirmed: true });
+
+    expect(confirmation.status).toBe(403);
+    expect(confirmation.body.status).toBe('underage_banned');
+    expect(confirmation.body.permanent).toBe(true);
+
+    const blockedGuest = await request(app)
+      .post('/api/auth/guest')
+      .set('X-Device-ID', deviceId)
+      .send({
+        nickname: 'Underage guest',
+        ageRange: '18-24',
+        gender: 'WOMAN',
+      });
+    expect(blockedGuest.status).toBe(403);
+    expect(blockedGuest.body.status).toBe('underage_banned');
+
+    const blockedRegistration = await request(app)
+      .post('/api/auth/register')
+      .set('X-Device-ID', deviceId)
+      .send({
+        username: 'blockedadult',
+        email: 'blockedadult@example.test',
+        displayName: 'Blocked Adult',
+        password: 'StrongPass123',
+        ageRange: '18-24',
+        gender: 'WOMAN',
+      });
+    expect(blockedRegistration.status).toBe(403);
+    expect(blockedRegistration.body.status).toBe('underage_banned');
+
+    const blockedApi = await request(app)
+      .get('/api/health/live')
+      .set('X-Device-ID', deviceId);
+    expect(blockedApi.status).toBe(403);
+    expect(blockedApi.body.status).toBe('underage_banned');
+
+    const ownerLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
+    expect(ownerLogin.status).toBe(200);
+    const ownerToken = ownerLogin.body.token as string;
+    const blocks = await request(app)
+      .get('/api/moderation/underage-blocks')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(blocks.status).toBe(200);
+    const block = blocks.body.blocks[0] as {
+      id: string;
+      source: string;
+      createdAt: string;
+    };
+    expect(block.source).toBe('guest');
+    expect(blocks.body.blocks[0]).not.toHaveProperty('deviceHash');
+
+    const restored = await request(app)
+      .post(`/api/moderation/underage-blocks/${block.id}/restore`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(restored.status).toBe(200);
+
+    const accessCheck = await request(app)
+      .get('/api/auth/access-check')
+      .set('X-Device-ID', deviceId);
+    expect(accessCheck.status).toBe(200);
+    expect(accessCheck.body.access).toBe('allowed');
+
+    const restoredGuest = await request(app)
+      .post('/api/auth/guest')
+      .set('X-Device-ID', deviceId)
+      .send({
+        nickname: 'Restored guest',
+        ageRange: '18-24',
+        gender: 'WOMAN',
+      });
+    expect(restoredGuest.status).toBe(200);
+  });
+});

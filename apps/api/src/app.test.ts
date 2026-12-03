@@ -1,0 +1,3368 @@
+import request from 'supertest';
+import type { Server } from 'socket.io';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { createApp } from './app.js';
+import { config } from './config.js';
+import { PublicMessageModel } from './models/mongoose.js';
+import { getLevelProgress } from './domain/levels.js';
+import {
+  DEFAULT_PERMISSION_MATRIX,
+  getPermissionsForRole,
+  hasPermission,
+  mergePermissionMatrixWithDefaults,
+} from './domain/permissions.js';
+import { AUTHORITY_LEVEL } from './domain/types.js';
+import {
+  getMillisecondsUntilPublicLoungeMidnight,
+  getPublicLoungeDateKey,
+} from './realtime/loungeDay.js';
+import {
+  isLikeEligibleMessage,
+  PublicRoomState,
+  publicRoom,
+} from './realtime/publicRoom.js';
+import {
+  DataStore,
+  dataStore,
+  mergeAchievementsWithDefaults,
+} from './store/dataStore.js';
+import {
+  createSeedPublicMessages,
+  createSeedUsers,
+  SEED_ACHIEVEMENTS,
+} from './store/seedData.js';
+
+const app = createApp();
+
+describe('YazhiChat API architecture & permissions', () => {
+  beforeAll(async () => {
+    await dataStore.init(false);
+    publicRoom.seed(dataStore.listUsers());
+  });
+
+  it('merges new default achievements without losing saved customizations', () => {
+    const baseAchievement = SEED_ACHIEVEMENTS.find(
+      (achievement) => achievement.id === 'likes_25',
+    );
+    if (!baseAchievement) {
+      throw new Error('Expected the default likes_25 achievement');
+    }
+    const customizedDefault = {
+      ...baseAchievement,
+      title: 'Customized applause',
+    };
+    const customAchievement = {
+      ...baseAchievement,
+      id: 'custom_achievement',
+      title: 'Custom achievement',
+    };
+    const retiredAchievement = {
+      ...baseAchievement,
+      id: 'likes_50',
+      title: 'Temporary combined-like milestone',
+    };
+
+    const merged = mergeAchievementsWithDefaults([
+      customizedDefault,
+      customAchievement,
+      retiredAchievement,
+    ]);
+
+    expect(merged).toHaveLength(SEED_ACHIEVEMENTS.length + 1);
+    expect(merged.find(({ id }) => id === customizedDefault.id)?.title).toBe(
+      'Customized applause',
+    );
+    expect(merged.find(({ id }) => id === customAchievement.id)).toEqual(
+      customAchievement,
+    );
+    expect(merged.some(({ id }) => id === retiredAchievement.id)).toBe(false);
+    expect(merged.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(SEED_ACHIEVEMENTS.map(({ id }) => id)),
+    );
+  });
+
+  it('migrates saved permission matrices for Patrol and kick permissions', () => {
+    const savedMatrix = DEFAULT_PERMISSION_MATRIX.filter(
+      (entry) => entry.key !== 'moderation:kick',
+    ).map((entry) => ({
+      ...entry,
+      allowedRoles: entry.allowedRoles.filter((role) => role !== 'PATROL'),
+    }));
+    const merged = mergePermissionMatrixWithDefaults(savedMatrix);
+    const reportsPermission = merged.find(
+      (entry) => entry.key === 'moderation:reports',
+    );
+    const mutePermission = merged.find(
+      (entry) => entry.key === 'moderation:mute',
+    );
+    const kickPermission = merged.find(
+      (entry) => entry.key === 'moderation:kick',
+    );
+    const warnPermission = merged.find(
+      (entry) => entry.key === 'moderation:warn',
+    );
+
+    expect(reportsPermission?.allowedRoles).toContain('PATROL');
+    expect(mutePermission?.allowedRoles).toContain('PATROL');
+    expect(warnPermission?.allowedRoles).toEqual([
+      'OWNER',
+      'ADMIN',
+      'MODERATOR',
+    ]);
+    expect(kickPermission?.allowedRoles).toEqual([
+      'OWNER',
+      'ADMIN',
+      'MODERATOR',
+    ]);
+  });
+
+  it('orders the new membership ranks below Patrol and migrates Ranked permissions', () => {
+    expect(AUTHORITY_LEVEL.PATROL).toBeGreaterThan(AUTHORITY_LEVEL.PREMIUM);
+    expect(AUTHORITY_LEVEL.PATROL).toBeGreaterThan(AUTHORITY_LEVEL.RJ);
+    expect(AUTHORITY_LEVEL.RJ).toBe(AUTHORITY_LEVEL.DJ);
+    expect(AUTHORITY_LEVEL.DJ).toBeGreaterThan(AUTHORITY_LEVEL.PREMIUM);
+    expect(AUTHORITY_LEVEL.PREMIUM).toBeGreaterThan(
+      AUTHORITY_LEVEL.YAZHI_SHARKS,
+    );
+    expect(AUTHORITY_LEVEL.YAZHI_SHARKS).toBeGreaterThan(
+      AUTHORITY_LEVEL.YAZHI_QUEENS,
+    );
+    expect(AUTHORITY_LEVEL.YAZHI_QUEENS).toBeGreaterThan(AUTHORITY_LEVEL.VIP);
+    expect(AUTHORITY_LEVEL.VIP).toBeGreaterThan(AUTHORITY_LEVEL.RANKED);
+    expect(AUTHORITY_LEVEL.RANKED).toBeGreaterThan(
+      AUTHORITY_LEVEL.REGISTERED,
+    );
+    expect(AUTHORITY_LEVEL.REGISTERED).toBeGreaterThan(AUTHORITY_LEVEL.GUEST);
+
+    const savedMatrix = DEFAULT_PERMISSION_MATRIX.map((entry) => ({
+      ...entry,
+      allowedRoles: entry.allowedRoles.filter(
+        (role) =>
+          ![
+            'PREMIUM',
+            'YAZHI_SHARKS',
+            'YAZHI_QUEENS',
+            'VIP',
+          ].includes(role),
+      ),
+    }));
+    const merged = mergePermissionMatrixWithDefaults(savedMatrix);
+    const chatPermission = merged.find(
+      (entry) => entry.key === 'public_chat:send',
+    );
+    const moderationPermission = merged.find(
+      (entry) => entry.key === 'moderation:reports',
+    );
+
+    expect(chatPermission?.allowedRoles).toContain('PREMIUM');
+    expect(chatPermission?.allowedRoles).toContain('YAZHI_SHARKS');
+    expect(chatPermission?.allowedRoles).toContain('YAZHI_QUEENS');
+    expect(chatPermission?.allowedRoles).toContain('VIP');
+    expect(moderationPermission?.allowedRoles).not.toContain('PREMIUM');
+  });
+
+  it('seeds two test users for each new rank badge', () => {
+    const badgeTestUsers = createSeedUsers().filter((user) =>
+      user.id.startsWith('usr_avatar_test_'),
+    );
+
+    for (const role of [
+      'PREMIUM',
+      'YAZHI_SHARKS',
+      'YAZHI_QUEENS',
+      'VIP',
+    ] as const) {
+      expect(badgeTestUsers.filter((user) => user.role === role)).toHaveLength(
+        2,
+      );
+    }
+  });
+
+  it('seeds three Main Lounge messages for every badge rank', () => {
+    const users = createSeedUsers();
+    const messages = createSeedPublicMessages(users);
+    const roles = [
+      'OWNER',
+      'ADMIN',
+      'MODERATOR',
+      'PATROL',
+      'RJ',
+      'DJ',
+      'PREMIUM',
+      'YAZHI_SHARKS',
+      'YAZHI_QUEENS',
+      'VIP',
+      'RANKED',
+      'REGISTERED',
+      'GUEST',
+    ] as const;
+
+    expect(messages).toHaveLength(roles.length * 3);
+    for (const role of roles) {
+      expect(users.some((user) => user.role === role)).toBe(true);
+      expect(messages.filter((message) => message.senderRole === role)).toHaveLength(
+        3,
+      );
+    }
+    expect(
+      messages.every((message) =>
+        users.some(
+          (user) =>
+            user.id === message.senderId && user.role === message.senderRole,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('seeds Radio Jacky as the RJ FM-control test user', () => {
+    const rjUser = createSeedUsers().find((user) => user.id === 'usr_rj_test');
+
+    expect(rjUser).toMatchObject({
+      username: 'rj_jacky',
+      displayName: 'Radio Jacky',
+      role: 'RJ',
+    });
+  });
+
+  it('seeds a DJ account and DJ Main Lounge messages', () => {
+    const djUser = createSeedUsers().find((user) => user.id === 'usr_dj_test');
+    const djMessages = createSeedPublicMessages(createSeedUsers()).filter(
+      (message) => message.senderRole === 'DJ',
+    );
+
+    expect(djUser).toMatchObject({
+      username: 'dj_test',
+      displayName: 'DJ',
+      role: 'DJ',
+    });
+    expect(djMessages).toHaveLength(3);
+    expect(djMessages.some((message) => message.text.includes('DJ'))).toBe(
+      true,
+    );
+  });
+
+  it('limits RJ permissions to FM control and ordinary public chat', () => {
+    const rjPermissions = getPermissionsForRole('RJ');
+    const djPermissions = getPermissionsForRole('DJ');
+    const rjOnlySavedMatrix = DEFAULT_PERMISSION_MATRIX.map((entry) => ({
+      ...entry,
+      allowedRoles: entry.allowedRoles.filter((role) => role !== 'DJ'),
+    }));
+    const migratedPermissions =
+      mergePermissionMatrixWithDefaults(rjOnlySavedMatrix);
+
+    expect(hasPermission('RJ', 'fm:control')).toBe(true);
+    expect(hasPermission('DJ', 'fm:control')).toBe(true);
+    expect(djPermissions).toEqual(rjPermissions);
+    for (const entry of migratedPermissions) {
+      expect(entry.allowedRoles.includes('DJ')).toBe(
+        entry.allowedRoles.includes('RJ'),
+      );
+    }
+    expect(rjPermissions).toContain('public_chat:send');
+    expect(rjPermissions).toContain('public_chat:delete_own');
+    expect(rjPermissions).not.toContain('moderation:reports');
+    expect(rjPermissions).not.toContain('moderation:mute');
+    expect(rjPermissions).not.toContain('staff:manage_moderators');
+    expect(rjPermissions).not.toContain('staff:manage_admins');
+    expect(rjPermissions).not.toContain('bgm:manage');
+  });
+
+  it('lets RJ manage the shared FM station while members can only listen', async () => {
+    const login = async (identifier: string) => {
+      const response = await request(app)
+        .post('/api/auth/login')
+        .send({ identifier, password: 'YazhiDemo!2026' });
+      expect(response.status).toBe(200);
+      return response.body.token as string;
+    };
+    const [rjToken, memberToken] = await Promise.all([
+      login('rj_jacky'),
+      login('mira'),
+    ]);
+
+    const station = {
+      streamUrl: 'https://radio.example.com/live.mp3',
+      title: 'Yazhi FM',
+      artist: 'Radio Jacky',
+    };
+    const memberView = await request(app)
+      .get('/api/fm')
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(memberView.status).toBe(200);
+    expect(memberView.body.canControl).toBe(false);
+
+    const memberUpdate = await request(app)
+      .put('/api/fm')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send(station);
+    expect(memberUpdate.status).toBe(403);
+
+    const rjUpdate = await request(app)
+      .put('/api/fm')
+      .set('Authorization', `Bearer ${rjToken}`)
+      .send(station);
+    expect(rjUpdate.status).toBe(200);
+    expect(rjUpdate.body.station).toMatchObject(station);
+
+    const refreshedMemberView = await request(app)
+      .get('/api/fm')
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(refreshedMemberView.body.station).toMatchObject(station);
+
+    const invalidUrl = await request(app)
+      .put('/api/fm')
+      .set('Authorization', `Bearer ${rjToken}`)
+      .send({ ...station, streamUrl: 'javascript:alert(1)' });
+    expect(invalidUrl.status).toBe(400);
+
+    const cleared = await request(app)
+      .put('/api/fm')
+      .set('Authorization', `Bearer ${rjToken}`)
+      .send({ streamUrl: '', title: '', artist: '' });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.station).toMatchObject({
+      streamUrl: '',
+      title: '',
+      artist: '',
+    });
+  });
+
+  it('migrates legacy Kings and Wolfs permissions to Sharks', () => {
+    for (const legacyRole of ['YAZHI_KINGS', 'YAZHI_WOLFS'] as const) {
+      const legacyMatrix = DEFAULT_PERMISSION_MATRIX.map((entry) => ({
+        ...entry,
+        allowedRoles: entry.allowedRoles.map((role) =>
+          role === 'YAZHI_SHARKS'
+            ? (legacyRole as unknown as typeof role)
+            : role,
+        ),
+      }));
+
+      const merged = mergePermissionMatrixWithDefaults(legacyMatrix);
+      const storedRoles = merged.flatMap((entry) => entry.allowedRoles);
+
+      expect(storedRoles).toContain('YAZHI_SHARKS');
+      expect(storedRoles).not.toContain('YAZHI_WOLFS');
+      expect(storedRoles).not.toContain('YAZHI_KINGS');
+    }
+  });
+
+  it('uses the requested cumulative like milestones and reward amounts', () => {
+    const likeAchievements = dataStore
+      .getAchievements()
+      .filter((achievement) => achievement.category === 'likes');
+    expect(
+      likeAchievements.map(({ target, goldBonus }) => [target, goldBonus]),
+    ).toEqual([
+      [25, 10],
+      [100, 40],
+      [500, 100],
+      [1000, 150],
+      [10000, 500],
+    ]);
+    const profileLikeAchievements = dataStore
+      .getAchievements()
+      .filter((achievement) => achievement.category === 'profileLikes');
+    expect(
+      profileLikeAchievements.map(({ target, goldBonus, metric }) => [
+        target,
+        goldBonus,
+        metric,
+      ]),
+    ).toEqual([
+      [25, 20, 'profileLikesReceived'],
+      [50, 40, 'profileLikesReceived'],
+      [100, 60, 'profileLikesReceived'],
+      [150, 80, 'profileLikesReceived'],
+      [200, 100, 'profileLikesReceived'],
+      [250, 120, 'profileLikesReceived'],
+      [300, 140, 'profileLikesReceived'],
+      [350, 160, 'profileLikesReceived'],
+      [400, 180, 'profileLikesReceived'],
+      [450, 200, 'profileLikesReceived'],
+      [500, 220, 'profileLikesReceived'],
+    ]);
+
+    const messageAchievements = dataStore
+      .getAchievements()
+      .filter((achievement) => achievement.category === 'messages');
+    expect(messageAchievements.map(({ target }) => target)).toEqual([
+      100, 1000, 5000,
+    ]);
+    expect(
+      messageAchievements.every((achievement) =>
+        achievement.description.toLowerCase().includes('cumulative'),
+      ),
+    ).toBe(true);
+  });
+
+  it('unlocks profile-like achievements without changing Main Lounge likes', async () => {
+    const target = dataStore.getUserById('usr_reg_1')!;
+    const original = structuredClone(target);
+
+    try {
+      await dataStore.updateUser(target.id, (user) => {
+        user.likesReceived = 77;
+        user.profileLikesReceived = 24;
+        user.unlockedAchievements = user.unlockedAchievements.filter(
+          (id) => !id.startsWith('profile_likes_'),
+        );
+        user.profileLikedByIds = (user.profileLikedByIds ?? []).filter(
+          (id) => id !== 'usr_owner',
+        );
+      });
+
+      const added = await dataStore.addProfileLike('usr_owner', target.id);
+      expect(added).toMatchObject({ added: true, profileLikesReceived: 25 });
+      expect(dataStore.getUserById(target.id)?.likesReceived).toBe(77);
+      expect(dataStore.getUserById(target.id)?.unlockedAchievements).toContain(
+        'profile_likes_25',
+      );
+
+      const removed = await dataStore.removeProfileLike('usr_owner', target.id);
+      expect(removed).toMatchObject({
+        removed: true,
+        profileLikesReceived: 24,
+      });
+      expect(dataStore.getUserById(target.id)?.likesReceived).toBe(77);
+    } finally {
+      await dataStore.updateUser(target.id, (user) =>
+        Object.assign(user, original),
+      );
+    }
+  });
+
+  it('allows likes only on media messages and supports like revocation', () => {
+    const room = new PublicRoomState();
+    const message = room.appendMessage({
+      senderId: 'sender',
+      senderUsername: 'sender',
+      senderDisplayName: 'Sender',
+      senderRole: 'REGISTERED',
+      senderTier: 'BRONZE',
+      senderAvatarUrl: '',
+      text: '',
+      mentions: [],
+      attachments: [{ kind: 'image', url: '/media/image.png' }],
+    });
+    const textMessage = room.appendMessage({
+      senderId: 'sender',
+      senderUsername: 'sender',
+      senderDisplayName: 'Sender',
+      senderRole: 'REGISTERED',
+      senderTier: 'BRONZE',
+      senderAvatarUrl: '',
+      text: 'Just text',
+      mentions: [],
+      attachments: [],
+    });
+
+    expect(isLikeEligibleMessage(message)).toBe(true);
+    expect(isLikeEligibleMessage(textMessage)).toBe(false);
+    expect(room.toggleLike(textMessage.id, 'liker')).toBeNull();
+    expect(room.toggleLike(message.id, 'liker')?.liked).toBe(true);
+    expect(room.toggleLike(message.id, 'liker')?.liked).toBe(false);
+  });
+
+  it('responds with live health and public RAM chat bootstrap', async () => {
+    const live = await request(app).get('/api/health/live');
+    expect(live.status).toBe(200);
+    expect(live.body.status).toBe('ok');
+
+    const boot = await request(app).get('/api/chat/bootstrap');
+    expect(boot.status).toBe(200);
+    expect(boot.body.bufferCapacity).toBe(500);
+    expect(Array.isArray(boot.body.messages)).toBe(true);
+    expect(boot.body.messages.length).toBeGreaterThan(0);
+    const nocturneStickerUrl = boot.body.stickers[0].url as string;
+    expect(decodeURIComponent(nocturneStickerUrl.split(',')[1] ?? '')).toContain(
+      'fill="#29243a"',
+    );
+  });
+
+  it('enforces rolling 500-message RAM buffer limit', () => {
+    for (let i = 0; i < 515; i += 1) {
+      publicRoom.appendMessage({
+        senderId: 'usr_reg_1',
+        senderUsername: 'mira',
+        senderDisplayName: 'Mira Kapoor',
+        senderRole: 'REGISTERED',
+        senderTier: 'SILVER',
+        senderAvatarUrl: '',
+        text: `Test buffer msg ${i}`,
+        mentions: [],
+        attachments: [],
+      });
+    }
+    expect(publicRoom.getMessages().length).toBe(500);
+  });
+
+  it('clears live lounge messages when the room resets', () => {
+    const room = new PublicRoomState();
+    room.appendMessage({
+      senderId: 'sender',
+      senderUsername: 'sender',
+      senderDisplayName: 'Sender',
+      senderRole: 'REGISTERED',
+      senderTier: 'BRONZE',
+      senderAvatarUrl: '',
+      text: 'Today only',
+      mentions: [],
+      attachments: [],
+    });
+
+    room.resetMessages();
+
+    expect(room.getMessages()).toEqual([]);
+  });
+
+  it('uses Asia/Kolkata midnight for the public lounge reset boundary', () => {
+    expect(getPublicLoungeDateKey(new Date('2025-01-01T18:29:59.999Z'))).toBe(
+      '2025-01-01',
+    );
+    expect(getPublicLoungeDateKey(new Date('2025-01-01T18:30:00.000Z'))).toBe(
+      '2025-01-02',
+    );
+    expect(
+      getMillisecondsUntilPublicLoungeMidnight(
+        new Date('2025-01-01T18:29:59.000Z'),
+      ),
+    ).toBe(1_000);
+  });
+
+  it('authenticates default owner zylos@gmail.com by email or username', async () => {
+    const loginEmail = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
+    expect(loginEmail.status).toBe(200);
+    expect(loginEmail.body.user.username).toBe('zylos');
+    expect(loginEmail.body.user.email).toBe('zylos@gmail.com');
+    expect(loginEmail.body.user.role).toBe('OWNER');
+
+    const loginUsername = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    expect(loginUsername.status).toBe(200);
+    expect(loginUsername.body.user.role).toBe('OWNER');
+
+    const archiveSpy = vi.spyOn(dataStore, 'archivePublicMessage');
+    try {
+      const sendRes = await request(app)
+        .post('/api/chat/public-messages')
+        .set('Authorization', `Bearer ${loginEmail.body.token as string}`)
+        .send({ text: 'Hello @kaito from REST fallback!' });
+      expect(sendRes.status).toBe(201);
+      expect(sendRes.body.message.senderUsername).toBe('zylos');
+      expect(sendRes.body.message.mentions.length).toBe(1);
+      expect(archiveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ id: sendRes.body.message.id }),
+      );
+    } finally {
+      archiveSpy.mockRestore();
+    }
+  });
+
+  it('stores GIPHY message metadata and cached media previews', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const sent = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        giphyId: 'yazhichatGif123',
+        gifPreviewUrl:
+          'https://media.giphy.com/media/yazhichatGif123/giphy.gif',
+        gifTitle: 'A friendly wave',
+        gifAttribution: 'GIPHY Artist',
+        gifAttributionUrl: 'https://giphy.com/channel/test-artist',
+      });
+
+    expect(sent.status).toBe(201);
+    expect(sent.body.message.attachments[0]).toMatchObject({
+      kind: 'gif',
+      url: '',
+      provider: 'giphy',
+      providerId: 'yazhichatGif123',
+      previewUrl:
+        'https://media.giphy.com/media/yazhichatGif123/giphy.gif',
+      title: 'A friendly wave',
+      attribution: 'GIPHY Artist',
+      attributionUrl: 'https://giphy.com/channel/test-artist',
+    });
+
+    const stickerSent = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        text: 'Hi there',
+        giphyStickerId: 'yazhichatSticker123',
+        stickerPreviewUrl:
+          'https://media.giphy.com/media/yazhichatSticker123/giphy.gif',
+        stickerTitle: 'A friendly sticker',
+        stickerAttribution: 'GIPHY Artist',
+        stickerAttributionUrl: 'https://giphy.com/channel/test-artist',
+        stickerPosition: 3,
+      });
+    expect(stickerSent.status).toBe(201);
+    expect(stickerSent.body.message.attachments[0]).toMatchObject({
+      kind: 'sticker',
+      url: '',
+      provider: 'giphy',
+      providerId: 'yazhichatSticker123',
+      previewUrl:
+        'https://media.giphy.com/media/yazhichatSticker123/giphy.gif',
+      title: 'A friendly sticker',
+      attribution: 'GIPHY Artist',
+      attributionUrl: 'https://giphy.com/channel/test-artist',
+      position: 3,
+    });
+
+    const multipleStickers = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        text: 'Hi  there',
+        stickers: [
+          { stickerId: 'stk_yazhi_spark', position: 3 },
+          {
+            giphyStickerId: 'secondSticker456',
+            previewUrl:
+              'https://media.giphy.com/media/secondSticker456/giphy.gif',
+            position: 4,
+          },
+        ],
+      });
+    expect(multipleStickers.status).toBe(201);
+    expect(multipleStickers.body.message.attachments).toHaveLength(2);
+    expect(multipleStickers.body.message.attachments).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stickerId: 'stk_yazhi_spark', position: 3 }),
+        expect.objectContaining({
+          providerId: 'secondSticker456',
+          previewUrl:
+            'https://media.giphy.com/media/secondSticker456/giphy.gif',
+          position: 4,
+        }),
+      ]),
+    );
+
+    const tooManyStickers = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        stickers: Array.from({ length: 11 }, (_, index) => ({
+          giphyStickerId: `sticker${index}`,
+          position: 0,
+        })),
+      });
+    expect(tooManyStickers.status).toBe(400);
+
+    const privateSent = await request(app)
+      .post('/api/pm/conversations/usr_reg_1/messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        text: '',
+        attachment: {
+          kind: 'gif',
+          url: '',
+          provider: 'giphy',
+          providerId: 'privateGif789',
+          previewUrl:
+            'https://media.giphy.com/media/privateGif789/giphy.gif',
+          title: 'A private hello',
+          attribution: 'GIPHY Artist',
+        },
+      });
+    expect(privateSent.status).toBe(201);
+    expect(privateSent.body.message.attachments[0]).toMatchObject({
+      kind: 'gif',
+      url: '',
+      provider: 'giphy',
+      providerId: 'privateGif789',
+      previewUrl:
+        'https://media.giphy.com/media/privateGif789/giphy.gif',
+      attribution: 'GIPHY Artist',
+    });
+
+    const privateStickerSent = await request(app)
+      .post('/api/pm/conversations/usr_reg_1/messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        text: 'Hello friend',
+        attachment: {
+          kind: 'sticker',
+          url: '',
+          provider: 'giphy',
+          providerId: 'privateSticker789',
+          previewUrl:
+            'https://media.giphy.com/media/privateSticker789/giphy.gif',
+          title: 'A private sticker',
+          attribution: 'GIPHY Artist',
+          position: 5,
+        },
+      });
+    expect(privateStickerSent.status).toBe(201);
+    expect(privateStickerSent.body.message.attachments[0]).toMatchObject({
+      kind: 'sticker',
+      url: '',
+      provider: 'giphy',
+      providerId: 'privateSticker789',
+      previewUrl:
+        'https://media.giphy.com/media/privateSticker789/giphy.gif',
+      attribution: 'GIPHY Artist',
+      position: 5,
+    });
+
+    const privateMultipleStickers = await request(app)
+      .post('/api/pm/conversations/usr_reg_1/messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        text: 'Hi  there',
+        stickers: [
+          {
+            kind: 'sticker',
+            url: 'https://example.com/nocturne.png',
+            stickerId: 'stk_yazhi_spark',
+            position: 3,
+          },
+          {
+            kind: 'sticker',
+            url: '',
+            provider: 'giphy',
+            providerId: 'secondPrivateSticker456',
+            position: 4,
+          },
+        ],
+      });
+    expect(privateMultipleStickers.status).toBe(201);
+    expect(privateMultipleStickers.body.message.attachments).toHaveLength(2);
+    expect(privateMultipleStickers.body.message.attachments).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stickerId: 'stk_yazhi_spark', position: 3 }),
+        expect.objectContaining({
+          providerId: 'secondPrivateSticker456',
+          position: 4,
+        }),
+      ]),
+    );
+
+    const insecureAttribution = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        giphyId: 'anotherGif456',
+        gifAttributionUrl: 'http://giphy.com/channel/test-artist',
+      });
+    expect(insecureAttribution.status).toBe(400);
+
+    const insecureStickerAttribution = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        giphyStickerId: 'anotherSticker456',
+        stickerAttributionUrl: 'http://giphy.com/channel/test-artist',
+      });
+    expect(insecureStickerAttribution.status).toBe(400);
+
+    const externalPreviewUrl = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        giphyId: 'anotherGif456',
+        gifPreviewUrl: 'https://example.com/not-giphy.gif',
+      });
+    expect(externalPreviewUrl.status).toBe(400);
+  });
+
+  it('archives sticker-only and GIF-only public messages', async () => {
+    const makeMessage = (attachment: { kind: string; providerId: string }) =>
+      new PublicMessageModel({
+        _id: `media-only-${attachment.kind}`,
+        loungeDate: '2026-12-02',
+        senderId: 'usr_reg_1',
+        senderUsername: 'mira',
+        senderDisplayName: 'Mira',
+        senderRole: 'REGISTERED',
+        senderTier: 'BRONZE',
+        text: '',
+        mentions: [],
+        attachments: [attachment],
+        likes: 0,
+        likedBy: [],
+        createdAt: '2026-12-02T00:00:00.000Z',
+      });
+
+    await expect(
+      makeMessage({ kind: 'sticker', providerId: 'sticker-test' }).validate(),
+    ).resolves.toBeUndefined();
+    await expect(
+      makeMessage({ kind: 'gif', providerId: 'gif-test' }).validate(),
+    ).resolves.toBeUndefined();
+    await expect(
+      new PublicMessageModel({
+        _id: 'empty-public-message',
+        loungeDate: '2026-12-02',
+        senderId: 'usr_reg_1',
+        senderUsername: 'mira',
+        senderDisplayName: 'Mira',
+        senderRole: 'REGISTERED',
+        senderTier: 'BRONZE',
+        text: '',
+        mentions: [],
+        attachments: [],
+        likes: 0,
+        likedBy: [],
+        createdAt: '2026-12-02T00:00:00.000Z',
+      }).validate(),
+    ).rejects.toMatchObject({
+      errors: { text: expect.anything() },
+    });
+  });
+
+  it('supports friend requests, acceptance, and removing friends', async () => {
+    const ownerLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const memberLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'mira', password: 'YazhiDemo!2026' });
+    const ownerToken = ownerLogin.body.token as string;
+    const ownerId = ownerLogin.body.user.id as string;
+    const memberToken = memberLogin.body.token as string;
+    const memberId = memberLogin.body.user.id as string;
+
+    const unauthorized = await request(app).get('/api/users/friends');
+    expect(unauthorized.status).toBe(401);
+
+    const sent = await request(app)
+      .post(`/api/users/friends/requests/${memberId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(sent.status).toBe(201);
+    expect(sent.body.status).toBe('sent');
+
+    const incoming = await request(app)
+      .get('/api/users/friends')
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(incoming.body.incomingRequests[0].id).toBe(ownerId);
+
+    const accepted = await request(app)
+      .post(`/api/users/friends/requests/${ownerId}/accept`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(accepted.status).toBe(200);
+
+    const friends = await request(app)
+      .get('/api/users/friends')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(friends.body.friends[0].id).toBe(memberId);
+
+    const removed = await request(app)
+      .delete(`/api/users/friends/${memberId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(removed.status).toBe(200);
+    expect(removed.body.status).toBe('removed');
+  });
+
+  it('notifies both users when friend requests change', async () => {
+    const ownerLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const memberLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'mira', password: 'YazhiDemo!2026' });
+    const ownerToken = ownerLogin.body.token as string;
+    const ownerId = ownerLogin.body.user.id as string;
+    const memberToken = memberLogin.body.token as string;
+    const memberId = memberLogin.body.user.id as string;
+    const emit = vi.fn();
+    const io = {
+      to: vi.fn(() => ({ emit })),
+      in: vi.fn(() => ({ disconnectSockets: vi.fn() })),
+    } as unknown as Server;
+    const realtimeApp = createApp(io);
+
+    const sent = await request(realtimeApp)
+      .post(`/api/users/friends/requests/${memberId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(sent.status).toBe(201);
+    expect(io.to).toHaveBeenCalledWith(`user:${ownerId}`);
+    expect(io.to).toHaveBeenCalledWith(`user:${memberId}`);
+    expect(emit).toHaveBeenCalledWith('friends:updated');
+
+    const accepted = await request(realtimeApp)
+      .post(`/api/users/friends/requests/${ownerId}/accept`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(accepted.status).toBe(200);
+    expect(emit).toHaveBeenCalledWith(
+      'friend:accepted',
+      expect.objectContaining({
+        displayName: memberLogin.body.user.displayName,
+        username: memberLogin.body.user.username,
+        profile: expect.objectContaining({ id: memberId }),
+      }),
+    );
+
+    await request(realtimeApp)
+      .delete(`/api/users/friends/${memberId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    await request(realtimeApp)
+      .post(`/api/users/friends/requests/${memberId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    const rejected = await request(realtimeApp)
+      .delete(`/api/users/friends/requests/${ownerId}`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(rejected.status).toBe(200);
+    expect(emit).toHaveBeenCalledWith(
+      'friend:rejected',
+      expect.objectContaining({
+        displayName: memberLogin.body.user.displayName,
+        username: memberLogin.body.user.username,
+        profile: expect.objectContaining({ id: memberId }),
+      }),
+    );
+  });
+
+  it('stores optional public age range and gender fields on profiles', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const userId = login.body.user.id as string;
+
+    const updated = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ageRange: '25-34', gender: 'NON_BINARY' });
+    expect(updated.status).toBe(200);
+    expect(updated.body.user.ageRange).toBe('25-34');
+    expect(updated.body.user.gender).toBe('NON_BINARY');
+
+    const directory = await request(app).get('/api/users');
+    const publicUser = directory.body.users.find(
+      (user: { id: string }) => user.id === userId,
+    );
+    expect(publicUser.ageRange).toBe('25-34');
+    expect(publicUser.gender).toBe('NON_BINARY');
+
+    const invalid = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ageRange: '25' });
+    expect(invalid.status).toBe(400);
+
+    const under18 = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ageRange: '13-17' });
+    expect(under18.status).toBe(400);
+
+    const newAgeRange = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ageRange: '45-49' });
+    expect(newAgeRange.status).toBe(200);
+    expect(newAgeRange.body.user.ageRange).toBe('45-49');
+
+    const seniorRange = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ageRange: '50+' });
+    expect(seniorRange.status).toBe(200);
+    expect(seniorRange.body.user.ageRange).toBe('50+');
+
+    const cleared = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ageRange: null, gender: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.user.ageRange).toBeUndefined();
+    expect(cleared.body.user.gender).toBeUndefined();
+  });
+
+  it('loads account preferences and enforces profile privacy and ignore settings', async () => {
+    const ownerLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const memberLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'mira', password: 'YazhiDemo!2026' });
+    const ownerToken = ownerLogin.body.token as string;
+    const memberToken = memberLogin.body.token as string;
+    const ownerId = ownerLogin.body.user.id as string;
+    const memberId = memberLogin.body.user.id as string;
+
+    expect(ownerLogin.body.preferences.privateChatEnabled).toBe(true);
+    expect(ownerLogin.body.preferences.loginMethod).toBe('USERNAME_OR_EMAIL');
+    expect(ownerLogin.body.preferences.chatSounds).toBe(true);
+    expect(ownerLogin.body.preferences.usernameSounds).toBe(true);
+
+    const emailOnly = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ preferences: { loginMethod: 'EMAIL' } });
+    expect(emailOnly.status).toBe(200);
+    const usernameLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    expect(usernameLogin.status).toBe(401);
+    const emailLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
+    expect(emailLogin.status).toBe(200);
+
+    const privateChatDisabled = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        preferences: {
+          privateChatEnabled: false,
+          chatSounds: false,
+          privateSounds: false,
+          notificationSounds: false,
+          usernameSounds: false,
+          callSounds: false,
+        },
+      });
+    expect(privateChatDisabled.status).toBe(200);
+    expect(privateChatDisabled.body.preferences.callSounds).toBe(false);
+    const blockedPrivateMessage = await request(app)
+      .post(`/api/pm/conversations/${memberId}/messages`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ text: 'This should be blocked by private-chat preferences' });
+    expect(blockedPrivateMessage.status).toBe(403);
+
+    const restoredPreferences = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        preferences: {
+          loginMethod: 'USERNAME_OR_EMAIL',
+          privateChatEnabled: true,
+          chatSounds: true,
+          privateSounds: true,
+          notificationSounds: true,
+          usernameSounds: true,
+          callSounds: true,
+        },
+      });
+    expect(restoredPreferences.status).toBe(200);
+
+    const friendsOnly = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ childSafety: { privateMessagesFromFriendsOnly: true } });
+    expect(friendsOnly.status).toBe(200);
+    const blockedByChildSafety = await request(app)
+      .post(`/api/pm/conversations/${memberId}/messages`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ text: 'This should be blocked until friendship is accepted' });
+    expect(blockedByChildSafety.status).toBe(403);
+
+    const privateProfile = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        ageRange: '25-34',
+        gender: 'NON_BINARY',
+        relationship: 'ENGAGED',
+        bio: 'a'.repeat(1000),
+        country: 'Testland',
+        language: 'English',
+        profilePrivacy: {
+          showAge: false,
+          showGender: false,
+          showLocation: false,
+          showFriends: false,
+          showGifts: false,
+        },
+      });
+    expect(privateProfile.status).toBe(200);
+    expect(privateProfile.body.user.bio).toHaveLength(1000);
+
+    const publicProfile = await request(app)
+      .get(`/api/users/${ownerId}`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(publicProfile.body.user.ageRange).toBeUndefined();
+    expect(publicProfile.body.user.gender).toBeUndefined();
+    expect(publicProfile.body.user.country).toBeUndefined();
+    expect(publicProfile.body.user.language).toBeUndefined();
+    expect(publicProfile.body.user.relationship).toBe('ENGAGED');
+
+    const hiddenFriends = await request(app)
+      .get(`/api/users/${ownerId}/friends`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(hiddenFriends.body.hidden).toBe(true);
+    expect(hiddenFriends.body.friends).toEqual([]);
+
+    const ignored = await request(app)
+      .post(`/api/users/me/ignores/${memberId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(ignored.status).toBe(200);
+
+    const ignoredMention = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ text: 'Hello @zylos' });
+    expect(ignoredMention.status).toBe(201);
+    expect(ignoredMention.body.message.mentions).not.toContainEqual(
+      expect.objectContaining({ userId: ownerId }),
+    );
+
+    const ignoredPrivateMessage = await request(app)
+      .post(`/api/pm/conversations/${ownerId}/messages`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ text: 'This contact should be blocked' });
+    expect(ignoredPrivateMessage.status).toBe(404);
+
+    const blockedRequest = await request(app)
+      .post(`/api/users/friends/requests/${ownerId}`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(blockedRequest.status).toBe(403);
+
+    const unignored = await request(app)
+      .delete(`/api/users/me/ignores/${memberId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(unignored.status).toBe(200);
+
+    const restoredProfile = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        bio: '',
+        ageRange: null,
+        gender: null,
+        relationship: null,
+        country: null,
+        language: null,
+        childSafety: { privateMessagesFromFriendsOnly: false },
+        profilePrivacy: {
+          showAge: true,
+          showGender: true,
+          showLocation: true,
+          showFriends: true,
+          showGifts: true,
+        },
+      });
+    expect(restoredProfile.status).toBe(200);
+  });
+
+  it('protects staff accounts and routes reports only to higher authority', async () => {
+    const login = async (identifier: string, password = 'YazhiDemo!2026') => {
+      const response = await request(app)
+        .post('/api/auth/login')
+        .send({ identifier, password });
+      expect(response.status).toBe(200);
+      return response.body as {
+        token: string;
+        user: { id: string; role: string };
+      };
+    };
+    const [owner, admin, moderator, member] = await Promise.all([
+      login('zylos', '1234567890'),
+      login('soren'),
+      login('lyra'),
+      login('mira'),
+    ]);
+
+    const submitReport = async (targetUserId: string) =>
+      request(app)
+        .post('/api/moderation/reports')
+        .set('Authorization', `Bearer ${member.token}`)
+        .send({
+          targetUserId,
+          category: 'harassment',
+          reason: 'Repeatedly targeting other lounge members',
+        });
+
+    const ownerReport = await submitReport(owner.user.id);
+    expect(ownerReport.status).toBe(403);
+
+    const adminReport = await submitReport(admin.user.id);
+    const moderatorReport = await submitReport(moderator.user.id);
+    const memberReport = await submitReport(member.user.id);
+    expect(adminReport.status).toBe(201);
+    expect(moderatorReport.status).toBe(201);
+    expect(memberReport.status).toBe(201);
+    expect(memberReport.body.report.reporterProfile).toMatchObject({
+      userId: member.user.id,
+      isProfileAvailable: true,
+    });
+    expect(memberReport.body.report.targetProfile).toMatchObject({
+      userId: member.user.id,
+      isProfileAvailable: true,
+    });
+
+    const getReports = async (token: string) => {
+      const response = await request(app)
+        .get('/api/moderation/overview')
+        .set('Authorization', `Bearer ${token}`);
+      expect(response.status).toBe(200);
+      return (response.body.reports as Array<{ id: string }>).map(
+        (report) => report.id,
+      );
+    };
+    const [ownerReports, adminReports, moderatorReports] = await Promise.all([
+      getReports(owner.token),
+      getReports(admin.token),
+      getReports(moderator.token),
+    ]);
+
+    expect(ownerReports).toContain(adminReport.body.report.id);
+    expect(ownerReports).toContain(moderatorReport.body.report.id);
+    expect(ownerReports).toContain(memberReport.body.report.id);
+    expect(adminReports).not.toContain(adminReport.body.report.id);
+    expect(adminReports).toContain(moderatorReport.body.report.id);
+    expect(adminReports).toContain(memberReport.body.report.id);
+    expect(moderatorReports).not.toContain(adminReport.body.report.id);
+    expect(moderatorReports).not.toContain(moderatorReport.body.report.id);
+    expect(moderatorReports).toContain(memberReport.body.report.id);
+
+    const lowerAuthorityResolution = await request(app)
+      .patch(`/api/moderation/reports/${adminReport.body.report.id}`)
+      .set('Authorization', `Bearer ${moderator.token}`)
+      .send({ status: 'dismissed', dismissReason: 'duplicate' });
+    expect(lowerAuthorityResolution.status).toBe(403);
+
+    const dismissalWithoutReason = await request(app)
+      .patch(`/api/moderation/reports/${adminReport.body.report.id}`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ status: 'dismissed' });
+    expect(dismissalWithoutReason.status).toBe(400);
+
+    const higherAuthorityResolution = await request(app)
+      .patch(`/api/moderation/reports/${adminReport.body.report.id}`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ status: 'resolved' });
+    expect(higherAuthorityResolution.status).toBe(200);
+
+    const reportToDismiss = await submitReport('usr_ranked');
+    const dismissal = await request(app)
+      .patch(`/api/moderation/reports/${reportToDismiss.body.report.id}`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({
+        status: 'dismissed',
+        dismissReason: 'insufficient_context',
+        customNote: 'The report did not include enough context.',
+      });
+    expect(dismissal.status).toBe(200);
+    expect(dismissal.body.report).toMatchObject({
+      status: 'dismissed',
+      resolutionNote:
+        'Not enough information to verify — The report did not include enough context.',
+    });
+
+    const inboxReports = await request(app)
+      .get('/api/moderation/reports')
+      .set('Authorization', `Bearer ${moderator.token}`);
+    expect(inboxReports.status).toBe(200);
+    expect(
+      (inboxReports.body.reports as Array<{ id: string }>).map(
+        (report) => report.id,
+      ),
+    ).toContain(memberReport.body.report.id);
+
+    const reporterHistory = await request(app)
+      .get('/api/moderation/my-reports')
+      .set('Authorization', `Bearer ${member.token}`);
+    expect(reporterHistory.status).toBe(200);
+    const resolvedReport = (
+      reporterHistory.body.reports as Array<{
+        id: string;
+        actionHistory: Array<{
+          action: string;
+          actorUsername: string;
+          actorProfile?: { userId: string };
+        }>;
+      }>
+    ).find((report) => report.id === adminReport.body.report.id);
+    expect(resolvedReport?.actionHistory).toContainEqual(
+      expect.objectContaining({
+        action: 'resolved',
+        actorUsername: 'zylos',
+        actorProfile: expect.objectContaining({ userId: 'usr_owner' }),
+      }),
+    );
+
+    const memberBeforeKick = dataStore.getUserById(member.user.id);
+    const previousKickedUntil = memberBeforeKick?.kickedUntil;
+    const previousRestrictionReason = memberBeforeKick?.restrictionReason;
+    const kickMember = await request(app)
+      .post(`/api/moderation/users/${member.user.id}/kick`)
+      .set('Authorization', `Bearer ${moderator.token}`)
+      .send({
+        reason: 'Repeated targeted harassment',
+        durationMinutes: 5,
+        resolveReport: true,
+        reportId: memberReport.body.report.id,
+      });
+    expect(kickMember.status).toBe(200);
+    expect(Date.parse(kickMember.body.kickedUntil)).toBeGreaterThan(Date.now());
+
+    const memberInboxAfterKick = await request(app)
+      .get('/api/moderation/my-reports')
+      .set('Authorization', `Bearer ${member.token}`);
+    expect(memberInboxAfterKick.status).toBe(403);
+
+    const reportsAfterKick = await request(app)
+      .get('/api/moderation/reports')
+      .set('Authorization', `Bearer ${owner.token}`);
+    const kickedReport = (
+      reportsAfterKick.body.reports as Array<{
+        id: string;
+        status: string;
+        actionHistory: Array<{
+          action: string;
+          actorUsername: string;
+          actorProfile?: { userId: string; avatarUrl?: string };
+          targetProfile?: { userId: string; avatarUrl?: string };
+        }>;
+      }>
+    ).find((report) => report.id === memberReport.body.report.id);
+    expect(kickedReport?.status).toBe('resolved');
+    expect(kickedReport?.actionHistory).toContainEqual(
+      expect.objectContaining({
+        action: 'kicked',
+        actorUsername: 'lyra',
+        actorProfile: expect.objectContaining({ userId: 'usr_mod' }),
+        targetProfile: expect.objectContaining({ userId: member.user.id }),
+      }),
+    );
+
+    await dataStore.updateUser(member.user.id, (user) => {
+      if (previousKickedUntil) user.kickedUntil = previousKickedUntil;
+      else delete user.kickedUntil;
+      if (previousRestrictionReason) {
+        user.restrictionReason = previousRestrictionReason;
+      } else {
+        delete user.restrictionReason;
+      }
+    });
+
+    const moderatorBan = await request(app)
+      .post(`/api/moderation/users/${member.user.id}/ban`)
+      .set('Authorization', `Bearer ${moderator.token}`)
+      .send({ reason: 'Authority cap verification' });
+    expect(moderatorBan.status).toBe(403);
+
+    const makeMemberPatrol = await request(app)
+      .post(`/api/moderation/users/${member.user.id}/role`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ role: 'PATROL', reason: 'Temporary patrol test' });
+    expect(makeMemberPatrol.status).toBe(200);
+
+    const patrolReport = await request(app)
+      .post('/api/moderation/reports')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({
+        targetUserId: 'usr_ranked',
+        category: 'spam',
+        reason: 'Repeated spam in the public lounge',
+      });
+    expect(patrolReport.status).toBe(201);
+
+    const patrolResolve = await request(app)
+      .patch(`/api/moderation/reports/${patrolReport.body.report.id}`)
+      .set('Authorization', `Bearer ${member.token}`)
+      .send({ status: 'resolved' });
+    expect(patrolResolve.status).toBe(403);
+
+    const patrolMute = await request(app)
+      .post('/api/moderation/users/usr_ranked/mute')
+      .set('Authorization', `Bearer ${member.token}`)
+      .send({
+        minutes: 10,
+        reason: 'Temporary patrol moderation test',
+        reportId: patrolReport.body.report.id,
+      });
+    expect(patrolMute.status).toBe(200);
+
+    const patrolUnmute = await request(app)
+      .post('/api/moderation/users/usr_ranked/unmute')
+      .set('Authorization', `Bearer ${member.token}`);
+    expect(patrolUnmute.status).toBe(403);
+
+    const restoreRankedStatus = await request(app)
+      .post('/api/moderation/users/usr_ranked/unmute')
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(restoreRankedStatus.status).toBe(200);
+
+    const restoreMemberRole = await request(app)
+      .post(`/api/moderation/users/${member.user.id}/role`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ role: member.user.role, reason: 'Restore test account role' });
+    expect(restoreMemberRole.status).toBe(200);
+
+    for (const [token, staffId] of [
+      [member.token, owner.user.id],
+      [owner.token, admin.user.id],
+      [member.token, moderator.user.id],
+    ]) {
+      const ignoredStaff = await request(app)
+        .post(`/api/users/me/ignores/${staffId}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(ignoredStaff.status).toBe(403);
+    }
+  });
+
+  it('audits profile warnings and enforces warning authority', async () => {
+    const login = async (identifier: string, password = 'YazhiDemo!2026') => {
+      const response = await request(app)
+        .post('/api/auth/login')
+        .send({ identifier, password });
+      expect(response.status).toBe(200);
+      return response.body as {
+        token: string;
+        user: { id: string; role: string };
+      };
+    };
+    const [owner, moderator, member] = await Promise.all([
+      login('zylos', '1234567890'),
+      login('lyra'),
+      login('mira'),
+    ]);
+
+    const warning = await request(app)
+      .post('/api/moderation/users/usr_ranked/warn')
+      .set('Authorization', `Bearer ${moderator.token}`)
+      .send({
+        category: 'inappropriate_avatar',
+        note: 'Please replace the image with one that follows the rules.',
+      });
+    expect(warning.status).toBe(201);
+    expect(warning.body.warning).toMatchObject({
+      targetUserId: 'usr_ranked',
+      category: 'inappropriate_avatar',
+      categoryLabel: 'Inappropriate avatar or profile image',
+      note: 'Please replace the image with one that follows the rules.',
+      actorProfile: { userId: 'usr_mod' },
+      targetProfile: { userId: 'usr_ranked' },
+    });
+
+    const invalidWarning = await request(app)
+      .post('/api/moderation/users/usr_ranked/warn')
+      .set('Authorization', `Bearer ${moderator.token}`)
+      .send({ category: 'unknown_reason' });
+    expect(invalidWarning.status).toBe(400);
+
+    const memberWarning = await request(app)
+      .post('/api/moderation/users/usr_ranked/warn')
+      .set('Authorization', `Bearer ${member.token}`)
+      .send({ category: 'spam_flooding' });
+    expect(memberWarning.status).toBe(403);
+
+    const higherAuthorityWarning = await request(app)
+      .post(`/api/moderation/users/${owner.user.id}/warn`)
+      .set('Authorization', `Bearer ${moderator.token}`)
+      .send({ category: 'other' });
+    expect(higherAuthorityWarning.status).toBe(403);
+
+    const overview = await request(app)
+      .get('/api/moderation/overview')
+      .set('Authorization', `Bearer ${moderator.token}`);
+    expect(overview.status).toBe(200);
+    expect(overview.body.auditEvents).toContainEqual(
+      expect.objectContaining({
+        action: 'USER_WARNED',
+        targetId: 'usr_ranked',
+        reason:
+          'Inappropriate avatar or profile image: Please replace the image with one that follows the rules.',
+      }),
+    );
+  });
+
+  it('awards XP per accepted message and counts short sticker shares as valid chatters', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const userId = login.body.user.id as string;
+    const before = login.body.user.experiencePoints as number;
+    const beforeValidMessages = login.body.user.validMessages as number;
+    const rankedBefore = await dataStore.getRankedLeaderboard('weekly');
+    const rankedScoreBefore =
+      rankedBefore.find((entry) => entry.user.id === userId)?.score ?? 0;
+
+    const publicMessage = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ text: 'hi' });
+    expect(publicMessage.status).toBe(201);
+
+    const privateMessage = await request(app)
+      .post('/api/pm/conversations/usr_reg_1/messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ text: 'pm' });
+    expect(privateMessage.status).toBe(201);
+
+    const shortStickerMessage = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ text: 'x', giphyStickerId: 'short-valid-sticker' });
+    expect(shortStickerMessage.status).toBe(201);
+
+    const qualifyingTextMessage = await request(app)
+      .post('/api/chat/public-messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ text: 'abcdef' });
+    expect(qualifyingTextMessage.status).toBe(201);
+
+    const updated = await request(app)
+      .get(`/api/users/${userId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(updated.body.user.experiencePoints).toBe(before + 4);
+    expect(updated.body.user.validMessages).toBe(beforeValidMessages + 2);
+
+    const xpLeaderboard = await request(app).get(
+      '/api/leaderboards?category=xp&period=all_time',
+    );
+    expect(
+      xpLeaderboard.body.entries.find(
+        (entry: { user: { id: string } }) => entry.user.id === userId,
+      ).score,
+    ).toBe(before + 4);
+    const rankedAfter = await request(app).get(
+      '/api/leaderboards?category=ranked&period=weekly',
+    );
+    expect(rankedAfter.status).toBe(200);
+    const rankedScoreAfter =
+      rankedAfter.body.entries.find(
+        (entry: { user: { id: string } }) => entry.user.id === userId,
+      )?.score ?? 0;
+    expect(rankedScoreAfter - rankedScoreBefore).toBeCloseTo(0.44, 2);
+  });
+
+  it('pays gift and podium bonuses into the following period only once', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2025-01-06T12:00:00.000Z'));
+    const ledger = new DataStore();
+
+    try {
+      await ledger.init(false);
+      const sender = ledger.getUserById('usr_owner')!;
+      const recipient = ledger.getUserById('usr_reg_1')!;
+      const chatter = ledger.getUserById('usr_reg_2')!;
+      const gift = ledger
+        .listGiftCatalog()
+        .find((item) => item.id === 'smiley-emoji')!;
+
+      const chatterStart = await ledger.getRankedLeaderboard(
+        'weekly',
+        new Date('2025-01-06T12:00:00.000Z'),
+      );
+      const chatterStartScore =
+        chatterStart.find((entry) => entry.user.id === chatter.id)?.score ?? 0;
+      for (let message = 0; message < 101; message += 1) {
+        await ledger.updateUser(chatter.id, (user) => {
+          user.validMessages += 1;
+          user.experiencePoints += 1;
+        });
+      }
+      const chatterAfter = await ledger.getRankedLeaderboard(
+        'weekly',
+        new Date('2025-01-06T12:00:00.000Z'),
+      );
+      expect(
+        (chatterAfter.find((entry) => entry.user.id === chatter.id)?.score ??
+          0) - chatterStartScore,
+      ).toBe(22);
+
+      await ledger.updateUser(recipient.id, (user) => {
+        user.streakDays = 3;
+        user.dailyCheckinDate = '2025-01-06';
+        user.dailyCheckinDates = ['2025-01-04', '2025-01-05', '2025-01-06'];
+      });
+      const weeklyStart = await ledger.getRankedLeaderboard(
+        'weekly',
+        new Date('2025-01-06T12:00:00.000Z'),
+      );
+      const initialWeeklyScore =
+        weeklyStart.find((entry) => entry.user.id === recipient.id)?.score ?? 0;
+      expect(initialWeeklyScore).toBe(1.65);
+      await ledger.sendGift(sender.id, recipient.id, gift);
+      const weeklyEnd = await ledger.getRankedLeaderboard(
+        'weekly',
+        new Date('2025-01-12T23:59:00.000Z'),
+      );
+      expect(
+        weeklyEnd.find((entry) => entry.user.id === recipient.id)?.score,
+      ).toBe(initialWeeklyScore + 1.65);
+
+      const nextWeek = await ledger.getRankedLeaderboard(
+        'weekly',
+        new Date('2025-01-13T00:00:00.000Z'),
+      );
+      const recipientNextWeekScore =
+        nextWeek.find((entry) => entry.user.id === recipient.id)?.score ?? 0;
+      expect(recipientNextWeekScore).toBeGreaterThanOrEqual(
+        initialWeeklyScore + gift.price * 0.1,
+      );
+      const repeatedNextWeek = await ledger.getRankedLeaderboard(
+        'weekly',
+        new Date('2025-01-13T00:00:00.000Z'),
+      );
+      expect(
+        repeatedNextWeek.find((entry) => entry.user.id === recipient.id)?.score,
+      ).toBe(recipientNextWeekScore);
+
+      vi.setSystemTime(new Date('2025-02-01T12:00:00.000Z'));
+      const monthlyStart = await ledger.getRankedLeaderboard(
+        'monthly',
+        new Date('2025-02-01T00:00:00.000Z'),
+      );
+      const initialMonthlyScore =
+        monthlyStart.find((entry) => entry.user.id === recipient.id)?.score ??
+        0;
+      await ledger.sendGift(sender.id, recipient.id, gift);
+      const monthEnd = await ledger.getRankedLeaderboard(
+        'monthly',
+        new Date('2025-02-28T23:59:00.000Z'),
+      );
+      expect(
+        monthEnd.find((entry) => entry.user.id === recipient.id)?.score,
+      ).toBe(initialMonthlyScore);
+
+      const nextMonth = await ledger.getRankedLeaderboard(
+        'monthly',
+        new Date('2025-03-01T00:00:00.000Z'),
+      );
+      expect(
+        nextMonth.find((entry) => entry.user.id === recipient.id)?.score,
+      ).toBeGreaterThanOrEqual(initialMonthlyScore + gift.price * 0.1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('calculates Overall from reverse ranks among registered accounts', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2025-01-06T12:00:00.000Z'));
+    const ledger = new DataStore();
+
+    try {
+      await ledger.init(false);
+      const owner = ledger.getUserById('usr_owner')!;
+      const firstMember = ledger.getUserById('usr_reg_1')!;
+      const secondMember = ledger.getUserById('usr_reg_2')!;
+      const eligibleIds = new Set([owner.id, firstMember.id, secondMember.id]);
+
+      for (const user of ledger.listUsers()) {
+        if (!eligibleIds.has(user.id)) {
+          await ledger.updateUser(user.id, (account) => {
+            account.role = 'GUEST';
+            account.gold = 10_000_000;
+            account.likesReceived = 10_000;
+          });
+        }
+      }
+
+      const checkins = [
+        ['2025-01-06', '2025-01-07', '2025-01-08', '2025-01-09', '2025-01-10'],
+        ['2025-01-06', '2025-01-07', '2025-01-08'],
+        ['2025-01-06'],
+      ];
+      const metrics = [
+        { gold: 1_000_000, likes: 100, xp: 5_000, valid: 10_000 },
+        { gold: 100_000, likes: 50, xp: 3_000, valid: 6_000 },
+        { gold: 10_000, likes: 10, xp: 1_000, valid: 3_000 },
+      ];
+      for (const [index, user] of [
+        owner,
+        firstMember,
+        secondMember,
+      ].entries()) {
+        const dates = checkins[index]!;
+        await ledger.updateUser(user.id, (account) => {
+          account.gold = metrics[index]!.gold;
+          account.likesReceived = metrics[index]!.likes;
+          account.experiencePoints = metrics[index]!.xp;
+          account.validMessages = metrics[index]!.valid;
+          account.dailyCheckinDates = dates;
+          account.dailyCheckinDate = dates[dates.length - 1];
+          account.streakDays = dates.length;
+        });
+      }
+
+      await ledger.updateUser(firstMember.id, (account) => {
+        account.gold = 1_000;
+      });
+      const gift = ledger
+        .listGiftCatalog()
+        .find((item) => item.id === 'smiley-emoji')!;
+      for (let count = 0; count < 3; count += 1) {
+        await ledger.sendGift(firstMember.id, owner.id, gift);
+      }
+
+      const referenceDate = new Date('2025-01-10T12:00:00.000Z');
+      const weekly = await ledger.getLeaderboard(
+        'overall',
+        'weekly',
+        referenceDate,
+      );
+      const monthly = await ledger.getLeaderboard(
+        'overall',
+        'monthly',
+        referenceDate,
+      );
+      const allTime = await ledger.getLeaderboard(
+        'overall',
+        'all_time',
+        referenceDate,
+      );
+
+      expect(weekly.find((entry) => entry.user.id === owner.id)?.score).toBe(6);
+      expect(monthly.find((entry) => entry.user.id === owner.id)?.score).toBe(
+        9,
+      );
+      expect(allTime.find((entry) => entry.user.id === owner.id)?.score).toBe(
+        19.2,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses cumulative level thresholds and ranks by level', async () => {
+    expect(getLevelProgress(0)).toEqual({
+      level: 0,
+      xpProgress: 0,
+      xpRequired: 10,
+    });
+    expect(getLevelProgress(9).level).toBe(0);
+    expect(getLevelProgress(10)).toEqual({
+      level: 1,
+      xpProgress: 0,
+      xpRequired: 35,
+    });
+    expect(getLevelProgress(44)).toEqual({
+      level: 1,
+      xpProgress: 34,
+      xpRequired: 35,
+    });
+    expect(getLevelProgress(45)).toEqual({
+      level: 2,
+      xpProgress: 0,
+      xpRequired: 70,
+    });
+    expect(getLevelProgress(114)).toEqual({
+      level: 2,
+      xpProgress: 69,
+      xpRequired: 70,
+    });
+    expect(getLevelProgress(115)).toEqual({
+      level: 3,
+      xpProgress: 0,
+      xpRequired: 140,
+    });
+    expect(getLevelProgress(255).level).toBe(4);
+
+    const first = dataStore.getUserById('usr_owner')!;
+    const second = dataStore.getUserById('usr_reg_1')!;
+    const firstOriginal = structuredClone(first);
+    const secondOriginal = structuredClone(second);
+    try {
+      await dataStore.updateUser(first.id, (user) => {
+        user.experiencePoints = 45;
+      });
+      await dataStore.updateUser(second.id, (user) => {
+        user.experiencePoints = 10;
+      });
+      const entries = await dataStore.getLeaderboard('level', 'all_time');
+      expect(entries.find((entry) => entry.user.id === first.id)?.score).toBe(
+        2,
+      );
+      expect(entries.find((entry) => entry.user.id === second.id)?.score).toBe(
+        1,
+      );
+      expect(
+        entries.findIndex((entry) => entry.user.id === first.id),
+      ).toBeLessThan(entries.findIndex((entry) => entry.user.id === second.id));
+
+      const defaultLevelPeriod = await request(app).get(
+        '/api/leaderboards?category=level',
+      );
+      expect(defaultLevelPeriod.body.period).toBe('all_time');
+      const weeklyLevelPeriod = await request(app).get(
+        '/api/leaderboards?category=level&period=weekly',
+      );
+      expect(weeklyLevelPeriod.status).toBe(400);
+    } finally {
+      await dataStore.updateUser(first.id, (user) =>
+        Object.assign(user, firstOriginal),
+      );
+      await dataStore.updateUser(second.id, (user) =>
+        Object.assign(user, secondOriginal),
+      );
+    }
+  });
+
+  it('tracks lifetime Gold and enforces the daily valid-message Gold cap', async () => {
+    const user = dataStore.getUserById('usr_reg_1')!;
+    const original = structuredClone(user);
+    const rewardConfig = dataStore.getRewardConfig();
+    const originalMessageCap = rewardConfig.dailyMessageGoldCap;
+
+    try {
+      rewardConfig.dailyMessageGoldCap = 4;
+      await dataStore.updateUser(user.id, (account) => {
+        account.goldEarnedToday = 0;
+        account.goldMessageEarnedToday = 0;
+        account.goldLastEarnedDate = new Date().toISOString().slice(0, 10);
+      });
+      const startingBalance = user.gold;
+      const startingEarned = user.goldEarnedTotal ?? user.gold;
+
+      expect(
+        await dataStore.awardBoundedGold(user.id, 2, { isMessageReward: true }),
+      ).toEqual({ awarded: 2, capped: false });
+      expect(
+        await dataStore.awardBoundedGold(user.id, 2, { isMessageReward: true }),
+      ).toEqual({ awarded: 2, capped: false });
+      expect(
+        await dataStore.awardBoundedGold(user.id, 2, { isMessageReward: true }),
+      ).toEqual({ awarded: 0, capped: true });
+
+      expect(user.gold).toBe(startingBalance + 4);
+      expect(user.goldEarnedTotal).toBe(startingEarned + 4);
+      expect(user.goldMessageEarnedToday).toBe(4);
+      const weeklyGold = (
+        await dataStore.getLeaderboard('gold', 'weekly')
+      ).find((entry) => entry.user.id === user.id);
+      expect(weeklyGold).toMatchObject({
+        score: user.gold,
+        goldEarnedTotal: startingEarned + 4,
+      });
+    } finally {
+      rewardConfig.dailyMessageGoldCap = originalMessageCap;
+      await dataStore.updateUser(user.id, (account) =>
+        Object.assign(account, original),
+      );
+    }
+  });
+
+  it('transfers at least 1,000 Gold directly and preserves lifetime-earned totals', async () => {
+    const sender = dataStore.getUserById('usr_owner')!;
+    const recipient = dataStore.getUserById('usr_reg_1')!;
+    const senderOriginal = structuredClone(sender);
+    const recipientOriginal = structuredClone(recipient);
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: sender.username, password: '1234567890' });
+    const token = login.body.token as string;
+    const senderGoldBefore = sender.gold;
+    const recipientGoldBefore = recipient.gold;
+    const senderEarnedBefore = sender.goldEarnedTotal ?? sender.gold;
+    const recipientEarnedBefore = recipient.goldEarnedTotal ?? recipient.gold;
+
+    try {
+      const tooSmall = await request(app)
+        .post('/api/users/me/gold/transfer')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ recipientId: recipient.id, amount: 999 });
+      expect(tooSmall.status).toBe(400);
+
+      const selfTransfer = await request(app)
+        .post('/api/users/me/gold/transfer')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ recipientId: sender.id, amount: 1000 });
+      expect(selfTransfer.status).toBe(400);
+
+      const transfer = await request(app)
+        .post('/api/users/me/gold/transfer')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ recipientId: recipient.id, amount: 1000 });
+      expect(transfer.status).toBe(201);
+      expect(transfer.body.sender.gold).toBe(senderGoldBefore - 1000);
+      expect(transfer.body.recipient.gold).toBe(recipientGoldBefore + 1000);
+      expect(sender.goldEarnedTotal).toBe(senderEarnedBefore);
+      expect(recipient.goldEarnedTotal).toBe(recipientEarnedBefore);
+    } finally {
+      await dataStore.updateUser(sender.id, (user) =>
+        Object.assign(user, senderOriginal),
+      );
+      await dataStore.updateUser(recipient.id, (user) =>
+        Object.assign(user, recipientOriginal),
+      );
+    }
+  });
+
+  it('allows one profile like per member, rejects self-likes, and ranks total likes all-time', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const likerId = login.body.user.id as string;
+    const target = dataStore.getUserById('usr_reg_1')!;
+    const original = structuredClone(target);
+    const likesBefore = target.likesReceived;
+    const profileLikesBefore = target.profileLikesReceived ?? 0;
+
+    try {
+      const selfLike = await request(app)
+        .post(`/api/users/${likerId}/like`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(selfLike.status).toBe(400);
+      const selfUnlike = await request(app)
+        .delete(`/api/users/${likerId}/like`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(selfUnlike.status).toBe(400);
+
+      const firstLike = await request(app)
+        .post(`/api/users/${target.id}/like`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(firstLike.body).toMatchObject({
+        liked: true,
+        added: true,
+        profileLikesReceived: profileLikesBefore + 1,
+      });
+
+      const repeatedLike = await request(app)
+        .post(`/api/users/${target.id}/like`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(repeatedLike.body).toMatchObject({
+        liked: true,
+        added: false,
+        profileLikesReceived: profileLikesBefore + 1,
+      });
+
+      const profile = await request(app)
+        .get(`/api/users/${target.id}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(profile.body.viewerHasLiked).toBe(true);
+      expect(profile.body.user).toMatchObject({
+        likesReceived: likesBefore,
+        profileLikesReceived: profileLikesBefore + 1,
+      });
+
+      const likesLeaderboard = await request(app).get(
+        '/api/leaderboards?category=likes',
+      );
+      expect(likesLeaderboard.body.period).toBe('all_time');
+      expect(
+        likesLeaderboard.body.entries.find(
+          (entry: { user: { id: string } }) => entry.user.id === target.id,
+        ).score,
+      ).toBe(likesBefore);
+      const weeklyLikesLeaderboard = await request(app).get(
+        '/api/leaderboards?category=likes&period=weekly',
+      );
+      expect(weeklyLikesLeaderboard.status).toBe(400);
+
+      const revokedLike = await request(app)
+        .delete(`/api/users/${target.id}/like`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(revokedLike.body).toMatchObject({
+        liked: false,
+        removed: true,
+        profileLikesReceived: profileLikesBefore,
+      });
+
+      const repeatedUnlike = await request(app)
+        .delete(`/api/users/${target.id}/like`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(repeatedUnlike.body).toMatchObject({
+        liked: false,
+        removed: false,
+        profileLikesReceived: profileLikesBefore,
+      });
+
+      const unlikedProfile = await request(app)
+        .get(`/api/users/${target.id}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(unlikedProfile.body.viewerHasLiked).toBe(false);
+
+      const restoredLike = await request(app)
+        .post(`/api/users/${target.id}/like`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(restoredLike.body).toMatchObject({
+        liked: true,
+        added: true,
+        profileLikesReceived: profileLikesBefore + 1,
+      });
+    } finally {
+      await dataStore.updateUser(target.id, (user) => {
+        Object.assign(user, original);
+      });
+    }
+  });
+
+  it('sends priced gifts, enforces profile visibility, and manages custom catalog items', async () => {
+    const ownerLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const memberLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'mira', password: 'YazhiDemo!2026' });
+    const ownerToken = ownerLogin.body.token as string;
+    const memberToken = memberLogin.body.token as string;
+    const memberId = memberLogin.body.user.id as string;
+
+    const catalog = await request(app).get('/api/gifts/catalog');
+    expect(catalog.status).toBe(200);
+    expect(catalog.body.catalog).toHaveLength(50);
+    expect(
+      catalog.body.catalog.find(
+        (item: { id: string }) => item.id === 'eternal-blue-diamond',
+      ).price,
+    ).toBe(500);
+    expect(
+      catalog.body.catalog.find(
+        (item: { id: string }) => item.id === 'luxury-yacht',
+      ).price,
+    ).toBe(485);
+
+    const custom = await request(app)
+      .post('/api/gifts/catalog')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        name: 'Test Gift',
+        emoji: '🎁',
+        description: 'A custom test gift',
+        tier: 1,
+        price: 5,
+      });
+    expect(custom.status).toBe(201);
+    expect(custom.body.item.isCustom).toBe(true);
+
+    const hidden = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ preferences: { showGiftsOnProfile: false } });
+    expect(hidden.status).toBe(200);
+
+    const ownerGold = ownerLogin.body.user.gold as number;
+    const ownerEarnedGold = dataStore.getUserById(
+      ownerLogin.body.user.id as string,
+    )?.goldEarnedTotal;
+    const selfGift = await request(app)
+      .post('/api/gifts/send')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        recipientId: ownerLogin.body.user.id as string,
+        giftId: 'smiley-emoji',
+      });
+    expect(selfGift.status).toBe(400);
+
+    const sent = await request(app)
+      .post('/api/gifts/send')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ recipientId: memberId, giftId: 'smiley-emoji' });
+    expect(sent.status).toBe(201);
+    expect(sent.body.sender.gold).toBe(ownerGold - 25);
+
+    const goldLeaderboard = await request(app).get(
+      '/api/leaderboards?category=gold&period=all_time',
+    );
+    const ownerGoldEntry = goldLeaderboard.body.entries.find(
+      (entry: { user: { id: string } }) =>
+        entry.user.id === (ownerLogin.body.user.id as string),
+    );
+    expect(ownerGoldEntry.currentGold).toBe(ownerGold - 25);
+    expect(ownerGoldEntry.user.gold).toBe(ownerGold - 25);
+    expect(ownerGoldEntry.goldEarnedTotal).toBe(ownerEarnedGold);
+
+    const giftsLeaderboard = await request(app).get(
+      '/api/leaderboards?category=gifts&period=all_time',
+    );
+    expect(giftsLeaderboard.status).toBe(200);
+    expect(
+      giftsLeaderboard.body.entries.find(
+        (entry: { user: { id: string } }) => entry.user.id === memberId,
+      ).score,
+    ).toBe(1);
+    const defaultPeriodGiftsLeaderboard = await request(app).get(
+      '/api/leaderboards?category=gifts',
+    );
+    expect(defaultPeriodGiftsLeaderboard.body.period).toBe('all_time');
+    const weeklyGiftsLeaderboard = await request(app).get(
+      '/api/leaderboards?category=gifts&period=weekly',
+    );
+    expect(weeklyGiftsLeaderboard.status).toBe(400);
+
+    const privateHistory = await request(app)
+      .get(`/api/gifts/${memberId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(privateHistory.body.hidden).toBe(true);
+    expect(privateHistory.body.gifts).toHaveLength(0);
+
+    const ownerHistory = await request(app)
+      .get(`/api/gifts/${memberId}`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(ownerHistory.body.hidden).toBe(false);
+    expect(ownerHistory.body.gifts[0].giftName).toBe('Smiley Emoji');
+
+    const unhidden = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ preferences: { showGiftsOnProfile: true } });
+    expect(unhidden.status).toBe(200);
+    const publicHistory = await request(app)
+      .get(`/api/gifts/${memberId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(publicHistory.body.gifts).toHaveLength(1);
+
+    const removed = await request(app)
+      .delete(`/api/gifts/catalog/${custom.body.item.id as string}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(removed.status).toBe(200);
+  });
+
+  it('ranks streaks by bounded consecutive check-ins and shows current streak separately', async () => {
+    const member = dataStore.getUserById('usr_reg_1')!;
+    const original = structuredClone(member);
+    const dateKeys = [
+      '2023-01-01',
+      '2023-01-02',
+      '2023-01-03',
+      '2023-01-04',
+      '2023-01-05',
+      '2023-01-06',
+      '2023-01-07',
+      '2024-05-30',
+      '2024-05-31',
+      '2024-06-01',
+      '2024-06-02',
+      '2024-06-03',
+      '2024-06-04',
+      '2024-06-06',
+      '2024-06-07',
+    ];
+
+    try {
+      await dataStore.updateUser(member.id, (user) => {
+        user.dailyCheckinDates = dateKeys;
+        user.dailyCheckinDate = '2024-06-05';
+        user.streakDays = 9;
+      });
+
+      const weekly = (
+        await dataStore.getLeaderboard(
+          'streak',
+          'weekly',
+          new Date('2024-06-05T12:00:00Z'),
+        )
+      ).find((entry) => entry.user.id === member.id);
+      const monthly = (
+        await dataStore.getLeaderboard(
+          'streak',
+          'monthly',
+          new Date('2024-06-05T12:00:00Z'),
+        )
+      ).find((entry) => entry.user.id === member.id);
+      const allTime = (
+        await dataStore.getLeaderboard(
+          'streak',
+          'all_time',
+          new Date('2024-06-05T12:00:00Z'),
+        )
+      ).find((entry) => entry.user.id === member.id);
+
+      expect(weekly).toMatchObject({ score: 2, currentStreak: 9 });
+      expect(monthly).toMatchObject({ score: 4, currentStreak: 9 });
+      expect(allTime).toMatchObject({ score: 7, currentStreak: 9 });
+    } finally {
+      await dataStore.updateUser(member.id, (user) => {
+        Object.assign(user, original);
+      });
+    }
+  });
+
+  it('starts a new current streak after a missed check-in day and records the date', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const user = dataStore.getUserById(login.body.user.id as string)!;
+    const original = structuredClone(user);
+
+    try {
+      await dataStore.updateUser(user.id, (account) => {
+        account.dailyCheckinDate = '2020-01-01';
+        account.dailyCheckinDates = [];
+        account.streakDays = 12;
+      });
+
+      const response = await request(app)
+        .post('/api/rewards/daily-checkin')
+        .set('Authorization', `Bearer ${token}`)
+        .send();
+
+      expect(response.status).toBe(200);
+      expect(response.body.streakDays).toBe(1);
+      expect(dataStore.getUserById(user.id)?.dailyCheckinDates).toContain(
+        new Date().toISOString().slice(0, 10),
+      );
+    } finally {
+      await dataStore.updateUser(user.id, (account) => {
+        Object.assign(account, original);
+      });
+    }
+  });
+
+  it('tracks unseen reward notifications and claims achievement Gold once', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const user = dataStore.getUserById(login.body.user.id as string)!;
+    const original = structuredClone(user);
+    const today = new Date().toISOString().slice(0, 10);
+    const bronzeCap = dataStore.getTierAllowance('BRONZE').dailyGoldCap;
+
+    try {
+      await dataStore.updateUser(user.id, (account) => {
+        account.gold = 50;
+        account.goldEarnedTotal = 50;
+        account.goldEarnedToday = bronzeCap;
+        account.goldLastEarnedDate = today;
+        account.rankingPoints = 0;
+        account.rewardTier = 'BRONZE';
+        account.likesReceived = 25;
+        account.gifsShared = 0;
+        account.validMessages = 0;
+        account.streakDays = 1;
+        account.unlockedAchievements = [];
+        account.claimedAchievementIds = [];
+        account.seenAchievementIds = [];
+      });
+
+      const beforeView = await request(app)
+        .get('/api/rewards/notifications')
+        .set('Authorization', `Bearer ${token}`);
+      expect(beforeView.body).toEqual({ unseenCount: 1, unclaimedCount: 1 });
+
+      const viewed = await request(app)
+        .post('/api/rewards/notifications/viewed')
+        .set('Authorization', `Bearer ${token}`);
+      expect(viewed.body).toEqual({ unseenCount: 0, unclaimedCount: 1 });
+
+      const claim = await request(app)
+        .post('/api/rewards/achievements/likes_25/claim')
+        .set('Authorization', `Bearer ${token}`);
+      expect(claim.status).toBe(200);
+      expect(claim.body.awardedGold).toBe(10);
+      expect(claim.body.user.gold).toBe(60);
+      expect(dataStore.getUserById(user.id)?.goldEarnedToday).toBe(bronzeCap);
+
+      const afterClaim = await request(app)
+        .get('/api/rewards/notifications')
+        .set('Authorization', `Bearer ${token}`);
+      expect(afterClaim.body).toEqual({ unseenCount: 0, unclaimedCount: 0 });
+
+      const duplicateClaim = await request(app)
+        .post('/api/rewards/achievements/likes_25/claim')
+        .set('Authorization', `Bearer ${token}`);
+      expect(duplicateClaim.status).toBe(409);
+    } finally {
+      await dataStore.updateUser(user.id, (account) => {
+        Object.assign(account, original);
+      });
+    }
+  });
+
+  it('accepts safe background URLs and uploads only matching supported media', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=',
+      'base64',
+    );
+
+    const unsafeUrl = await request(app)
+      .patch('/api/users/me/background')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ url: 'http://example.com/background.gif', type: 'image' });
+    expect(unsafeUrl.status).toBe(400);
+
+    const safeUrl = await request(app)
+      .patch('/api/users/me/background')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ url: '  https://example.com/background.gif  ', type: 'image' });
+    expect(safeUrl.status).toBe(200);
+    expect(safeUrl.body.user.profileBackgroundUrl).toContain('https://');
+
+    const bgmUrl = await request(app)
+      .post('/api/users/me/bgm')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Direct Track',
+        artist: 'Test Artist',
+        url: '  https://cdn.example.com/track.mp3  ',
+        sizeBytes: 1_000_000,
+        durationSec: 165,
+      });
+    expect(bgmUrl.status).toBe(200);
+    expect(bgmUrl.body.user.bgm.url).toBe('https://cdn.example.com/track.mp3');
+
+    const invalidBgmUrl = await request(app)
+      .post('/api/users/me/bgm')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Invalid Track',
+        artist: 'Test Artist',
+        url: 'http://cdn.example.com/track.mp3',
+        sizeBytes: 1_000_000,
+        durationSec: 165,
+      });
+    expect(invalidBgmUrl.status).toBe(400);
+
+    const missingBgmUrl = await request(app)
+      .post('/api/users/me/bgm')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Missing Source',
+        artist: 'Test Artist',
+        sizeBytes: 1_000_000,
+        durationSec: 165,
+      });
+    expect(missingBgmUrl.status).toBe(400);
+
+    const mismatch = await request(app)
+      .post('/api/users/me/background/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'image/jpeg')
+      .send(png);
+    expect(mismatch.status).toBe(415);
+
+    const upload = await request(app)
+      .post('/api/users/me/background/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'image/png')
+      .send(png);
+    expect(upload.status).toBe(200);
+    expect(upload.body.user.profileBackgroundType).toBe('image');
+    const uploadedBackgroundUrl = upload.body.user
+      .profileBackgroundUrl as string;
+    const storedBackground = await request(app).get(uploadedBackgroundUrl);
+    expect(storedBackground.status).toBe(200);
+    expect(storedBackground.headers['content-type']).toContain('image/png');
+
+    const selectedTheme = await request(app)
+      .patch('/api/users/me/background')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ theme: 'ocean' });
+    expect(selectedTheme.status).toBe(200);
+    expect(selectedTheme.body.user.profileBackgroundTheme).toBe('ocean');
+    expect(selectedTheme.body.user.profileBackgroundUrl).toBeUndefined();
+    const replacedBackground = await request(app).get(uploadedBackgroundUrl);
+    expect(replacedBackground.status).toBe(404);
+
+    const defaultTheme = await request(app)
+      .patch('/api/users/me/background')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ theme: null });
+    expect(defaultTheme.status).toBe(200);
+    expect(defaultTheme.body.user.profileBackgroundTheme).toBeUndefined();
+
+    const cleared = await request(app)
+      .patch('/api/users/me/background')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ url: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.user.profileBackgroundUrl).toBeUndefined();
+    const deletedBackground = await request(app).get(uploadedBackgroundUrl);
+    expect(deletedBackground.status).toBe(404);
+  });
+
+  it('stores, serves, and replaces local profile avatar uploads', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const originalAvatar = login.body.user.avatarUrl as string;
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=',
+      'base64',
+    );
+
+    const uploaded = await request(app)
+      .post('/api/users/me/avatar/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'image/png')
+      .send(png);
+    expect(uploaded.status).toBe(200);
+    const avatarUrl = uploaded.body.user.avatarUrl as string;
+
+    if (avatarUrl.startsWith('/api/users/avatar/')) {
+      const served = await request(app).get(avatarUrl);
+      expect(served.status).toBe(200);
+      expect(served.headers['content-type']).toContain('image/png');
+      expect(served.body).toEqual(png);
+    } else {
+      expect(avatarUrl).toMatch(/^https:\/\//);
+    }
+
+    const restored = await request(app)
+      .post('/api/users/me/avatar')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ avatarUrl: originalAvatar, sizeBytes: 180_000 });
+    expect(restored.status).toBe(200);
+    expect(restored.body.user.avatarUrl).toBe(originalAvatar);
+
+    const secondUpload = await request(app)
+      .post('/api/users/me/avatar/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'image/png')
+      .send(png);
+    expect(secondUpload.status).toBe(200);
+    const removedAvatarUrl = secondUpload.body.user.avatarUrl as string;
+
+    const removed = await request(app)
+      .delete('/api/users/me/avatar')
+      .set('Authorization', `Bearer ${token}`);
+    expect(removed.status).toBe(200);
+    expect(removed.body.user.avatarUrl).toBe('');
+    if (removedAvatarUrl.startsWith('/api/users/avatar/')) {
+      const missingAvatar = await request(app).get(removedAvatarUrl);
+      expect(missingAvatar.status).toBe(404);
+    }
+  });
+
+  it('uploads and shares authenticated images without accepting mismatched file types', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
+    const token = login.body.token as string;
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=',
+      'base64',
+    );
+    let mediaId: string | undefined;
+    let messageId: string | undefined;
+
+    try {
+      const unauthenticatedUpload = await request(app)
+        .post('/api/chat/media')
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'image/png')
+        .send(png);
+      expect(unauthenticatedUpload.status).toBe(401);
+
+      const mismatchedUpload = await request(app)
+        .post('/api/chat/media')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'image/jpeg')
+        .send(png);
+      expect(mismatchedUpload.status).toBe(415);
+
+      const upload = await request(app)
+        .post('/api/chat/media')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'image/png')
+        .set('X-File-Name', encodeURIComponent('test.png'))
+        .send(png);
+      expect(upload.status).toBe(201);
+      expect(upload.body.attachment.title).toBe('test.png');
+      mediaId = upload.body.attachment.id as string;
+
+      const fetchedImage = await request(app).get(
+        upload.body.attachment.url as string,
+      );
+      expect(fetchedImage.status).toBe(200);
+      expect(fetchedImage.headers['content-type']).toContain('image/png');
+      expect(Buffer.from(fetchedImage.body).equals(png)).toBe(true);
+
+      const shared = await request(app)
+        .post('/api/chat/public-messages')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ text: '', mediaIds: [mediaId] });
+      expect(shared.status).toBe(201);
+      expect(shared.body.message.attachments[0].url).toBe(
+        upload.body.attachment.url,
+      );
+      messageId = shared.body.message.id as string;
+
+      const deleteShared = await request(app)
+        .delete(`/api/chat/media/${mediaId}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(deleteShared.status).toBe(409);
+
+      expect(publicRoom.deleteMessage(messageId)).not.toBeNull();
+      messageId = undefined;
+      const retainedImage = await request(app).get(
+        upload.body.attachment.url as string,
+      );
+      expect(retainedImage.status).toBe(200);
+      expect(Buffer.from(retainedImage.body).equals(png)).toBe(true);
+    } finally {
+      if (messageId) publicRoom.deleteMessage(messageId);
+      if (mediaId) {
+        await request(app)
+          .delete(`/api/chat/media/${mediaId}`)
+          .set('Authorization', `Bearer ${token}`);
+      }
+    }
+  });
+
+  it('uploads audio and video within their media-specific size limits', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
+    const token = login.body.token as string;
+    const audio = Buffer.from([
+      0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    ]);
+    const mov = Buffer.alloc(16);
+    mov.writeUInt32BE(mov.length, 0);
+    mov.write('ftyp', 4, 'ascii');
+    mov.write('qt  ', 8, 'ascii');
+    mov.write('qt  ', 12, 'ascii');
+    const mediaIds: string[] = [];
+    let messageId: string | undefined;
+
+    try {
+      const oversizedAudio = Buffer.alloc(5 * 1024 * 1024 + 1);
+      audio.copy(oversizedAudio);
+      const tooLargeAudio = await request(app)
+        .post('/api/chat/media')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'audio/mpeg')
+        .send(oversizedAudio);
+      expect(tooLargeAudio.status).toBe(413);
+      expect(tooLargeAudio.body.error).toContain('5 MB');
+
+      const oversizedVideo = Buffer.alloc(20 * 1024 * 1024 + 1);
+      const tooLargeVideo = await request(app)
+        .post('/api/chat/media')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'video/mp4')
+        .send(oversizedVideo);
+      expect(tooLargeVideo.status).toBe(413);
+
+      const uploadedAudio = await request(app)
+        .post('/api/chat/media')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'audio/mpeg')
+        .set('X-File-Name', encodeURIComponent('track.mp3'))
+        .send(audio);
+      expect(uploadedAudio.status).toBe(201);
+      expect(uploadedAudio.body.attachment.mimeType).toBe('audio/mpeg');
+      mediaIds.push(uploadedAudio.body.attachment.id as string);
+
+      const servedAudio = await request(app).get(
+        uploadedAudio.body.attachment.url as string,
+      );
+      expect(servedAudio.status).toBe(200);
+      expect(servedAudio.headers['content-type']).toContain('audio/mpeg');
+      expect(Buffer.from(servedAudio.body).equals(audio)).toBe(true);
+
+      const partialAudio = await request(app)
+        .get(uploadedAudio.body.attachment.url as string)
+        .set('Range', 'bytes=2-5');
+      expect(partialAudio.status).toBe(206);
+      expect(partialAudio.headers['accept-ranges']).toBe('bytes');
+      expect(partialAudio.headers['content-range']).toBe(
+        `bytes 2-5/${audio.length}`,
+      );
+      expect(Buffer.from(partialAudio.body).equals(audio.subarray(2, 6))).toBe(
+        true,
+      );
+
+      const unsatisfiableAudioRange = await request(app)
+        .get(uploadedAudio.body.attachment.url as string)
+        .set('Range', `bytes=${audio.length}-`);
+      expect(unsatisfiableAudioRange.status).toBe(416);
+      expect(unsatisfiableAudioRange.headers['content-range']).toBe(
+        `bytes */${audio.length}`,
+      );
+
+      const uploadedVideo = await request(app)
+        .post('/api/chat/media')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'video/quicktime')
+        .set('X-File-Name', encodeURIComponent('clip.mov'))
+        .send(mov);
+      expect(uploadedVideo.status).toBe(201);
+      expect(uploadedVideo.body.attachment.mimeType).toBe('video/quicktime');
+      mediaIds.push(uploadedVideo.body.attachment.id as string);
+
+      const shared = await request(app)
+        .post('/api/chat/public-messages')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ text: '', mediaIds: [mediaIds[0], mediaIds[1]] });
+      expect(shared.status).toBe(201);
+      expect(shared.body.message.attachments).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'audio', mimeType: 'audio/mpeg' }),
+          expect.objectContaining({
+            kind: 'video',
+            mimeType: 'video/quicktime',
+          }),
+        ]),
+      );
+      messageId = shared.body.message.id as string;
+    } finally {
+      if (messageId) publicRoom.deleteMessage(messageId);
+      for (const mediaId of mediaIds) {
+        await request(app)
+          .delete(`/api/chat/media/${mediaId}`)
+          .set('Authorization', `Bearer ${token}`);
+      }
+    }
+  });
+
+  it('validates YouTube search queries and reports missing API configuration', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
+    const token = login.body.token as string;
+
+    const shortQuery = await request(app)
+      .get('/api/chat/youtube-search?q=a')
+      .set('Authorization', `Bearer ${token}`);
+    expect(shortQuery.status).toBe(400);
+
+    if (!config.YOUTUBE_KEY) {
+      const missingKey = await request(app)
+        .get('/api/chat/youtube-search?q=ambient+music')
+        .set('Authorization', `Bearer ${token}`);
+      expect(missingKey.status).toBe(503);
+    }
+  });
+
+  it('searches YouTube server-side and returns only safe video fields', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
+    const token = login.body.token as string;
+    const originalKey = config.YOUTUBE_KEY;
+    config.YOUTUBE_KEY = 'test-youtube-key';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: { videoId: 'abcdefghijk' },
+              snippet: {
+                title: 'Ambient Mix',
+                channelTitle: 'Yazhi Audio',
+                thumbnails: {
+                  medium: {
+                    url: 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg',
+                  },
+                },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    try {
+      const search = await request(app)
+        .get('/api/chat/youtube-search?q=ambient+music')
+        .set('Authorization', `Bearer ${token}`);
+      expect(search.status).toBe(200);
+      expect(search.body.items).toEqual([
+        {
+          videoId: 'abcdefghijk',
+          title: 'Ambient Mix',
+          channelTitle: 'Yazhi Audio',
+          thumbnailUrl: 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg',
+        },
+      ]);
+      const requestUrl = fetchMock.mock.calls[0]?.[0];
+      expect(requestUrl).toBeInstanceOf(URL);
+      if (requestUrl instanceof URL) {
+        expect(requestUrl.searchParams.get('key')).toBe('test-youtube-key');
+        expect(requestUrl.searchParams.get('q')).toBe('ambient music');
+      }
+    } finally {
+      config.YOUTUBE_KEY = originalKey;
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('supports community posts and restricts News publishing to staff', async () => {
+    const login = async (identifier: string, password = 'YazhiDemo!2026') => {
+      const response = await request(app)
+        .post('/api/auth/login')
+        .send({ identifier, password });
+      expect(response.status).toBe(200);
+      return response.body.token as string;
+    };
+    const memberToken = await login('mira');
+    const ownerToken = await login('zylos', '1234567890');
+    const moderatorToken = await login('lyra');
+    const adminToken = await login('soren');
+    const owner = dataStore.getUserByUsername('zylos');
+    const member = dataStore.getUserByUsername('mira');
+    if (!owner || !member) throw new Error('Expected seeded feed test users');
+    await dataStore.sendFriendRequest(owner.id, member.id);
+    await dataStore.acceptFriendRequest(member.id, owner.id);
+
+    const wallPost = await request(app)
+      .post('/api/community/friends-wall')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ content: 'A message for the community' });
+    expect(wallPost.status).toBe(201);
+    expect(wallPost.body.post.feed).toBe('friends_wall');
+    expect(wallPost.body.post.showReactionDetails).toBe(true);
+    expect(wallPost.body.post.authorAvatarUrl).toBe(member.avatarUrl);
+
+    const privateWall = await request(app)
+      .get('/api/community/friends-wall')
+      .set('Authorization', `Bearer ${moderatorToken}`);
+    expect(
+      privateWall.body.posts.some(
+        (post: { content: string }) =>
+          post.content === 'A message for the community',
+      ),
+    ).toBe(false);
+
+    const ownerUnread = await request(app)
+      .get('/api/community/unread')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(ownerUnread.body.counts.friends_wall).toBe(1);
+
+    const wall = await request(app)
+      .get('/api/community/friends-wall')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(wall.body.posts[0].content).toBe('A message for the community');
+    const wallPostId = wall.body.posts[0].id as string;
+    const wallReaction = await request(app)
+      .post(`/api/community/friends-wall/${wallPostId}/reactions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ reaction: 'fire' });
+    expect(wallReaction.status).toBe(200);
+    expect(wallReaction.body.post.reactionCounts.fire).toBe(1);
+    expect(wallReaction.body.post.reactions[0].avatarUrl).toBe(owner.avatarUrl);
+    const wallComment = await request(app)
+      .post(`/api/community/friends-wall/${wallPostId}/comments`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ content: 'Nice wall post!' });
+    expect(wallComment.status).toBe(200);
+    expect(wallComment.body.post.comments).toHaveLength(1);
+    expect(wallComment.body.post.comments[0].avatarUrl).toBe(owner.avatarUrl);
+    const blockedWallReaction = await request(app)
+      .post(`/api/community/friends-wall/${wallPostId}/reactions`)
+      .set('Authorization', `Bearer ${moderatorToken}`)
+      .send({ reaction: 'like' });
+    expect(blockedWallReaction.status).toBe(404);
+    await request(app)
+      .post('/api/community/friends-wall/read')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ readThroughAt: wall.body.readThroughAt });
+
+    const unreadAfterRead = await request(app)
+      .get('/api/community/unread')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(unreadAfterRead.body.counts.friends_wall).toBe(0);
+
+    const memberNews = await request(app)
+      .post('/api/community/news')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ title: 'Community update', content: 'Not allowed' });
+    expect(memberNews.status).toBe(403);
+
+    const publishedNewsIds: string[] = [];
+    for (const token of [ownerToken, moderatorToken, adminToken]) {
+      const isOfficial = token !== moderatorToken;
+      const news = await request(app)
+        .post('/api/community/news')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          title: 'Community update',
+          content: 'Official update',
+          ...(token === moderatorToken ? { isOfficial: false } : {}),
+        });
+      expect(news.status).toBe(201);
+      expect(news.body.post.isOfficial).toBe(isOfficial);
+      if (isOfficial) {
+        expect(news.body.post.authorDisplayName).toBe('YazhiChat Team');
+        expect(news.body.post.authorId).toBe('yazhichat-team');
+        expect(news.body.post.authorAvatarUrl).toBeUndefined();
+      } else {
+        expect(news.body.post.authorDisplayName).not.toBe('YazhiChat Team');
+      }
+      publishedNewsIds.push(news.body.post.id as string);
+    }
+
+    const memberUnread = await request(app)
+      .get('/api/community/unread')
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(memberUnread.body.counts.news).toBe(3);
+    expect(memberUnread.body.counts.friends_wall).toBe(0);
+
+    const firstPostId = publishedNewsIds[0];
+    if (!firstPostId) throw new Error('Expected a published News post');
+    const memberReaction = await request(app)
+      .post(`/api/community/news/${firstPostId}/reactions`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ reaction: 'like' });
+    expect(memberReaction.status).toBe(200);
+    expect(memberReaction.body.post.reactionCounts.like).toBe(1);
+    expect(memberReaction.body.post.viewerReaction).toBe('like');
+    const toggledReaction = await request(app)
+      .post(`/api/community/news/${firstPostId}/reactions`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ reaction: 'like' });
+    expect(toggledReaction.body.post.reactionCounts.like).toBe(0);
+    expect(toggledReaction.body.post.viewerReaction).toBeNull();
+    await request(app)
+      .post(`/api/community/news/${firstPostId}/reactions`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ reaction: 'like' });
+
+    const memberComment = await request(app)
+      .post(`/api/community/news/${firstPostId}/comments`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ content: 'Thanks for the update!' });
+    expect(memberComment.status).toBe(200);
+    expect(memberComment.body.post.comments).toHaveLength(1);
+
+    const hiddenDetailsPost = await request(app)
+      .post('/api/community/news')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        title: 'Private reaction details',
+        content: 'Counts remain public.',
+        allowComments: false,
+        showReactionDetails: false,
+      });
+    expect(hiddenDetailsPost.status).toBe(201);
+    const hiddenDetailsPostId = hiddenDetailsPost.body.post.id as string;
+    const hiddenPostReaction = await request(app)
+      .post(`/api/community/news/${hiddenDetailsPostId}/reactions`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ reaction: 'fire' });
+    expect(hiddenPostReaction.status).toBe(200);
+    expect(hiddenPostReaction.body.post.reactions).toHaveLength(0);
+    expect(hiddenPostReaction.body.post.reactionCounts.fire).toBe(1);
+
+    const disabledComment = await request(app)
+      .post(`/api/community/news/${hiddenDetailsPostId}/comments`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ content: 'This should be blocked.' });
+    expect(disabledComment.status).toBe(403);
+
+    const guest = await request(app).post('/api/auth/guest').send({
+      nickname: 'Guest reader',
+      ageRange: '18-24',
+      gender: 'PREFER_NOT_TO_SAY',
+    });
+    expect(guest.status).toBe(200);
+    expect(guest.body.user.ageRange).toBe('18-24');
+    expect(guest.body.user.gender).toBe('PREFER_NOT_TO_SAY');
+    const guestToken = guest.body.token as string;
+    const guestMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${guestToken}`);
+    expect(guestMe.body.user.ageRange).toBe('18-24');
+    expect(guestMe.body.user.gender).toBe('PREFER_NOT_TO_SAY');
+    const guestNews = await request(app)
+      .get('/api/community/news')
+      .set('Authorization', `Bearer ${guestToken}`);
+    expect(guestNews.status).toBe(200);
+    const guestWall = await request(app)
+      .get('/api/community/friends-wall')
+      .set('Authorization', `Bearer ${guestToken}`);
+    expect(guestWall.status).toBe(403);
+    expect(
+      guestNews.body.posts.find(
+        (post: { id: string }) => post.id === firstPostId,
+      ).comments,
+    ).toHaveLength(1);
+    expect(
+      guestNews.body.posts.find(
+        (post: { id: string }) => post.id === firstPostId,
+      ).reactions[0].username,
+    ).toBe('mira');
+    const guestHiddenPost = guestNews.body.posts.find(
+      (post: { id: string }) => post.id === hiddenDetailsPostId,
+    );
+    expect(guestHiddenPost.reactions).toHaveLength(0);
+    expect(guestHiddenPost.reactionCounts.fire).toBe(1);
+
+    const guestReaction = await request(app)
+      .post(`/api/community/news/${firstPostId}/reactions`)
+      .set('Authorization', `Bearer ${guestToken}`)
+      .send({ reaction: 'heart' });
+    expect(guestReaction.status).toBe(200);
+    const guestComment = await request(app)
+      .post(`/api/community/news/${firstPostId}/comments`)
+      .set('Authorization', `Bearer ${guestToken}`)
+      .send({ content: 'A guest can join the discussion.' });
+    expect(guestComment.status).toBe(200);
+  });
+
+  it('emits Friends Wall and News publication notices with safe author data', async () => {
+    const emit = vi.fn();
+    const io = {
+      to: vi.fn(() => ({ emit, except: () => ({ emit }) })),
+      in: vi.fn(() => ({ disconnectSockets: vi.fn() })),
+    } as unknown as Server;
+    const realtimeApp = createApp(io);
+    const login = async (identifier: string, password = 'YazhiDemo!2026') => {
+      const response = await request(realtimeApp)
+        .post('/api/auth/login')
+        .send({ identifier, password });
+      expect(response.status).toBe(200);
+      return response.body as { token: string; user: { id: string } };
+    };
+    const member = await login('mira');
+    const owner = await login('zylos', '1234567890');
+
+    const wall = await request(realtimeApp)
+      .post('/api/community/friends-wall')
+      .set('Authorization', `Bearer ${member.token}`)
+      .send({ content: 'A new friends wall post' });
+    expect(wall.status).toBe(201);
+    expect(emit).toHaveBeenCalledWith(
+      'community:wall_published',
+      expect.objectContaining({
+        authorId: member.user.id,
+        authorUsername: 'mira',
+        authorProfile: expect.objectContaining({
+          userId: member.user.id,
+          username: 'mira',
+        }),
+        contentPreview: 'A new friends wall post',
+      }),
+    );
+
+    const news = await request(realtimeApp)
+      .post('/api/community/news')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ title: 'A YazhiChat update', content: 'An official update' });
+    expect(news.status).toBe(201);
+    expect(emit).toHaveBeenCalledWith(
+      'community:news_published',
+      expect.objectContaining({
+        authorUsername: 'yazhichat',
+        title: 'A YazhiChat update',
+        isOfficial: true,
+        brandLogo: true,
+      }),
+    );
+    const publication = emit.mock.calls.find(
+      ([event]) => event === 'community:news_published',
+    )?.[1] as Record<string, unknown> | undefined;
+    expect(publication).not.toHaveProperty('authorId');
+    expect(publication).not.toHaveProperty('authorProfile');
+  });
+
+  it('attaches validated public images to news posts', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
+    const token = login.body.token as string;
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=',
+      'base64',
+    );
+    let mediaId: string | undefined;
+
+    try {
+      const upload = await request(app)
+        .post('/api/chat/media')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'image/png')
+        .set('X-File-Name', encodeURIComponent('broadcast.png'))
+        .send(png);
+      expect(upload.status).toBe(201);
+      mediaId = upload.body.attachment.id as string;
+
+      const adminLogin = await request(app)
+        .post('/api/auth/login')
+        .send({ identifier: 'soren', password: 'YazhiDemo!2026' });
+      const unauthorizedAttachment = await request(app)
+        .post('/api/community/news')
+        .set('Authorization', `Bearer ${adminLogin.body.token as string}`)
+        .send({
+          title: 'Reused image',
+          content: 'Another staff member must not attach this upload.',
+          imageIds: [mediaId],
+        });
+      expect(unauthorizedAttachment.status).toBe(400);
+
+      const news = await request(app)
+        .post('/api/community/news')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          title: 'Image announcement',
+          content: 'This image should be publicly available.',
+          imageIds: [mediaId],
+        });
+      expect(news.status).toBe(201);
+      expect(news.body.post.images).toEqual([
+        {
+          id: mediaId,
+          url: upload.body.attachment.url,
+          title: 'broadcast.png',
+          mimeType: 'image/png',
+        },
+      ]);
+
+      const wallPost = await request(app)
+        .post('/api/community/friends-wall')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          content: 'A wall post with an image',
+          imageIds: [mediaId],
+          allowComments: false,
+          showReactionDetails: false,
+        });
+      expect(wallPost.status).toBe(201);
+      expect(wallPost.body.post.images).toHaveLength(1);
+      expect(wallPost.body.post.allowComments).toBe(false);
+      expect(wallPost.body.post.showReactionDetails).toBe(false);
+
+      const guest = await request(app).post('/api/auth/guest').send({
+        nickname: 'Image viewer',
+        ageRange: '18-24',
+        gender: 'PREFER_NOT_TO_SAY',
+      });
+      const guestNews = await request(app)
+        .get('/api/community/news')
+        .set('Authorization', `Bearer ${guest.body.token as string}`);
+      expect(guestNews.body.posts[0].images[0].url).toBe(
+        upload.body.attachment.url,
+      );
+    } finally {
+      if (mediaId) {
+        await request(app)
+          .delete(`/api/chat/media/${mediaId}`)
+          .set('Authorization', `Bearer ${token}`);
+      }
+    }
+  });
+
+  it('blocks Guest from PMs, BGM, and moderation endpoints', async () => {
+    const guestRes = await request(app).post('/api/auth/guest').send({
+      nickname: 'Tester',
+      ageRange: '18-24',
+      gender: 'PREFER_NOT_TO_SAY',
+    });
+    expect(guestRes.status).toBe(200);
+    const guestToken = guestRes.body.token as string;
+
+    const pmRes = await request(app)
+      .get('/api/pm/conversations')
+      .set('Authorization', `Bearer ${guestToken}`);
+    expect(pmRes.status).toBe(403);
+
+    const modRes = await request(app)
+      .get('/api/moderation/overview')
+      .set('Authorization', `Bearer ${guestToken}`);
+    expect(modRes.status).toBe(403);
+  });
+
+  it('enforces strict authority hierarchy (Moderator cannot mute Admin or Owner)', async () => {
+    const modLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'lyra', password: 'YazhiDemo!2026' });
+    expect(modLogin.status).toBe(200);
+    const modToken = modLogin.body.token as string;
+
+    const muteAdmin = await request(app)
+      .post('/api/moderation/users/usr_admin/mute')
+      .set('Authorization', `Bearer ${modToken}`)
+      .send({ minutes: 10, reason: 'Attempt escalation' });
+    expect(muteAdmin.status).toBe(403);
+
+    const siteSettings = await request(app)
+      .put('/api/moderation/config/site')
+      .set('Authorization', `Bearer ${modToken}`)
+      .send({
+        roomName: 'Hacked',
+        roomTopic: 'No',
+        guestChatEnabled: false,
+        slowModeSeconds: 0,
+        maxMessageLength: 500,
+        allowExternalMediaUrls: true,
+        allowYouTubeEmbeds: true,
+        maintenanceMode: false,
+      });
+    expect(siteSettings.status).toBe(403);
+  });
+
+  it('enforces 100-message cap on durable private conversations', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'kaito', password: 'YazhiDemo!2026' });
+    expect(login.status).toBe(200);
+
+    for (let i = 0; i < 105; i += 1) {
+      await dataStore.addPrivateMessage(
+        'usr_ranked',
+        'usr_reg_1',
+        `PM #${i}`,
+        [],
+      );
+    }
+    const msgs = dataStore.getConversationMessages('usr_ranked', 'usr_reg_1');
+    expect(msgs.length).toBe(100);
+    expect(msgs[msgs.length - 1]?.text).toBe('PM #104');
+  });
+
+  it('marks private messages seen with a shared read timestamp', async () => {
+    const { message } = await dataStore.addPrivateMessage(
+      'usr_ranked',
+      'usr_reg_1',
+      'Read receipt test',
+      [],
+    );
+
+    const readAt = await dataStore.markConversationRead(
+      'usr_reg_1',
+      'usr_ranked',
+    );
+
+    expect(readAt).toBeTruthy();
+    expect(
+      dataStore
+        .getConversationMessages('usr_reg_1', 'usr_ranked')
+        .find((item) => item.id === message.id)?.readAt,
+    ).toBe(readAt);
+  });
+
+  it('enforces BGM 3 MB limit and Ranked+ eligibility', async () => {
+    const regLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'mira', password: 'YazhiDemo!2026' });
+    const regToken = regLogin.body.token as string;
+
+    const regBgm = await request(app)
+      .post('/api/users/me/bgm')
+      .set('Authorization', `Bearer ${regToken}`)
+      .send({ title: 'Track', artist: 'Me', sizeBytes: 1_000_000 });
+    expect(regBgm.status).toBe(403);
+
+    const rankedLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'kaito', password: 'YazhiDemo!2026' });
+    const rankedToken = rankedLogin.body.token as string;
+
+    const oversizedBgm = await request(app)
+      .post('/api/users/me/bgm')
+      .set('Authorization', `Bearer ${rankedToken}`)
+      .send({
+        title: 'Huge',
+        artist: 'Me',
+        url: 'https://cdn.example.com/huge.mp3',
+        sizeBytes: 5 * 1024 * 1024,
+      });
+    expect(oversizedBgm.status).toBe(413);
+  });
+
+  it('stores, serves, and removes uploaded profile audio', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const mp3Header = Buffer.from([
+      0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    ]);
+
+    const invalidType = await request(app)
+      .post('/api/users/me/bgm/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'audio/wav')
+      .set('X-BGM-Title', 'Local Track')
+      .set('X-BGM-Artist', 'Test Artist')
+      .set('X-BGM-Duration', '15')
+      .send(mp3Header);
+    expect(invalidType.status).toBe(415);
+
+    const uploaded = await request(app)
+      .post('/api/users/me/bgm/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'audio/mpeg')
+      .set('X-BGM-Title', 'Local%20Track')
+      .set('X-BGM-Artist', 'Test%20Artist')
+      .set('X-BGM-Duration', '15')
+      .send(mp3Header);
+    expect(uploaded.status).toBe(200);
+    expect(uploaded.body.user.bgm.title).toBe('Local Track');
+
+    const audioUrl = uploaded.body.user.bgm.url as string;
+    if (audioUrl.startsWith('/api/users/bgm/')) {
+      const served = await request(app).get(audioUrl);
+      expect(served.status).toBe(200);
+      expect(served.headers['content-type']).toContain('audio/mpeg');
+      expect(served.body).toEqual(mp3Header);
+    }
+
+    const removed = await request(app)
+      .delete('/api/users/me/bgm')
+      .set('Authorization', `Bearer ${token}`);
+    expect(removed.status).toBe(200);
+    expect(removed.body.user.bgm).toBeUndefined();
+  });
+
+  it('revokes all active sessions when requested', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+
+    const revoked = await request(app)
+      .post('/api/auth/logout-all')
+      .set('Authorization', `Bearer ${token}`);
+    expect(revoked.status).toBe(200);
+    expect(revoked.body.status).toBe('sessions_revoked');
+
+    const staleSession = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`);
+    expect(staleSession.status).toBe(401);
+  });
+
+  it('does not enforce legacy ignores against owner or staff accounts', async () => {
+    const owner = dataStore.getUserByUsername('zylos');
+    const admin = dataStore.getUserByUsername('soren');
+    const moderator = dataStore.getUserByUsername('lyra');
+    const member = dataStore.getUserByUsername('mira');
+    if (!owner || !admin || !moderator || !member) {
+      throw new Error('Expected seeded owner, staff, and member accounts');
+    }
+
+    const originalMemberIgnores = [...(member.ignoredUserIds ?? [])];
+    const originalModeratorIgnores = [...(moderator.ignoredUserIds ?? [])];
+
+    try {
+      await dataStore.updateUser(member.id, (user) => {
+        user.ignoredUserIds = [owner.id, admin.id, moderator.id];
+      });
+
+      expect(dataStore.areUsersIgnoring(member.id, owner.id)).toBe(false);
+      expect(dataStore.areUsersIgnoring(member.id, admin.id)).toBe(false);
+      expect(dataStore.areUsersIgnoring(member.id, moderator.id)).toBe(false);
+
+      await dataStore.updateUser(moderator.id, (user) => {
+        user.ignoredUserIds = [member.id];
+      });
+      expect(dataStore.areUsersIgnoring(moderator.id, member.id)).toBe(true);
+    } finally {
+      await dataStore.updateUser(member.id, (user) => {
+        user.ignoredUserIds = originalMemberIgnores;
+      });
+      await dataStore.updateUser(moderator.id, (user) => {
+        user.ignoredUserIds = originalModeratorIgnores;
+      });
+    }
+  });
+
+  it('limits maintenance access to staff with the owner-issued secret', async () => {
+    const maintenanceApp = createApp();
+    const originalSettings = structuredClone(dataStore.getSiteSettings());
+    const ownerLogin = await request(maintenanceApp)
+      .post('/api/auth/login')
+      .send({ username: 'zylos', password: '1234567890' });
+    expect(ownerLogin.status).toBe(200);
+    const ownerToken = ownerLogin.body.token as string;
+
+    try {
+      const enableWithoutSecret = await request(maintenanceApp)
+        .put('/api/moderation/config/site')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ ...originalSettings, maintenanceMode: true });
+      expect(enableWithoutSecret.status).toBe(400);
+
+      const savedSecret = await request(maintenanceApp)
+        .put('/api/moderation/config/staff-room-secret')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ secretPassword: 'YazhiStaffSecret2026' });
+      expect(savedSecret.status).toBe(200);
+      expect(savedSecret.body).toEqual({ configured: true });
+
+      const configured = await request(maintenanceApp)
+        .get('/api/moderation/config/staff-room-secret')
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(configured.body).toEqual({ configured: true });
+
+      const regularAccount = await request(maintenanceApp)
+        .post('/api/auth/staff-room-login')
+        .send({
+          username: 'mira',
+          accountPassword: 'YazhiDemo!2026',
+          secretPassword: 'YazhiStaffSecret2026',
+        });
+      expect(regularAccount.status).toBe(401);
+
+      const enableMaintenance = await request(maintenanceApp)
+        .put('/api/moderation/config/site')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ ...originalSettings, maintenanceMode: true });
+      expect(enableMaintenance.status).toBe(200);
+
+      const ordinaryStaffLogin = await request(maintenanceApp)
+        .post('/api/auth/login')
+        .send({ username: 'lyra', password: 'YazhiDemo!2026' });
+      expect(ordinaryStaffLogin.status).toBe(200);
+      const ordinaryStaffRoom = await request(maintenanceApp)
+        .get('/api/chat/staff-room')
+        .set(
+          'Authorization',
+          `Bearer ${ordinaryStaffLogin.body.token as string}`,
+        );
+      expect(ordinaryStaffRoom.status).toBe(503);
+
+      const wrongSecret = await request(maintenanceApp)
+        .post('/api/auth/staff-room-login')
+        .send({
+          username: 'lyra',
+          accountPassword: 'YazhiDemo!2026',
+          secretPassword: 'not-the-owner-secret',
+        });
+      expect(wrongSecret.status).toBe(401);
+
+      const staffLogin = await request(maintenanceApp)
+        .post('/api/auth/staff-room-login')
+        .send({
+          username: 'lyra',
+          accountPassword: 'YazhiDemo!2026',
+          secretPassword: 'YazhiStaffSecret2026',
+        });
+      expect(staffLogin.status).toBe(200);
+      expect(staffLogin.body.staffRoomAccess).toBe(true);
+      expect(staffLogin.body.permissions).toContain('moderation:reports');
+
+      const staffToken = staffLogin.body.token as string;
+      const bootstrap = await request(maintenanceApp)
+        .get('/api/chat/bootstrap')
+        .expect(200);
+      expect(bootstrap.body.messages).toEqual([]);
+      expect(bootstrap.body.siteSettings.maintenanceMode).toBe(true);
+
+      const postedMessage = await request(maintenanceApp)
+        .post('/api/chat/staff-room/messages')
+        .set('Authorization', `Bearer ${staffToken}`)
+        .send({ text: 'Staff coordination check' });
+      expect(postedMessage.status).toBe(201);
+      expect(postedMessage.body.message.senderUsername).toBe('lyra');
+
+      const history = await request(maintenanceApp)
+        .get('/api/chat/staff-room')
+        .set('Authorization', `Bearer ${staffToken}`);
+      expect(history.status).toBe(200);
+      expect(history.body.messages).toContainEqual(postedMessage.body.message);
+
+      const publicMessage = await request(maintenanceApp)
+        .post('/api/chat/public-messages')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ text: 'Public chat must stay closed' });
+      expect(publicMessage.status).toBe(503);
+    } finally {
+      await dataStore.updateSiteSettings(originalSettings);
+    }
+  });
+});

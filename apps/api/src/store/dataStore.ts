@@ -1,0 +1,3229 @@
+import { randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
+import { getLevelProgress } from '../domain/levels.js';
+import {
+  DEFAULT_PERMISSION_MATRIX,
+  isUserKicked,
+  isUserMuted,
+  isUserRestricted,
+  mergePermissionMatrixWithDefaults,
+} from '../domain/permissions.js';
+import type {
+  AchievementDef,
+  AuditEventItem,
+  CommunityFeedComment,
+  CommunityFeedImage,
+  CommunityFeedKind,
+  CommunityFeedPost,
+  CommunityFeedReaction,
+  FriendRequestRecord,
+  FriendshipRecord,
+  FmRadioStation,
+  GiftCatalogItem,
+  GiftRecord,
+  LeaderboardCategory,
+  LeaderboardPeriod,
+  MediaMetadataItem,
+  CommunityReactionType,
+  PermissionMatrixEntry,
+  ProfilePrivacySettings,
+  PublicMessage,
+  PrivateConversationRecord,
+  PrivateMessageItem,
+  PublicUserSummary,
+  RankedDailyActivityRecord,
+  RankedPeriodSettlementRecord,
+  ReportActionItem,
+  ReportItem,
+  RewardConfigData,
+  RewardTier,
+  SiteSettingsData,
+  TierAllowance,
+  UnderageDeviceBlock,
+  UserRecord,
+} from '../domain/types.js';
+import {
+  AuditEventModel,
+  CommunityFeedPostModel,
+  ConfigSingletonModel,
+  FriendRequestModel,
+  GiftModel,
+  FriendshipModel,
+  MediaMetadataModel,
+  PrivateConversationModel,
+  PrivateMessageModel,
+  PublicMessageModel,
+  RankedDailyActivityModel,
+  RankedPeriodSettlementModel,
+  ReportModel,
+  UserModel,
+} from '../models/mongoose.js';
+
+import {
+  createSeedAuditEvents,
+  createSeedMediaMetadata,
+  createSeedPrivateData,
+  createSeedReports,
+  createSeedUsers,
+  SEED_ACHIEVEMENTS,
+  SEED_REWARD_CONFIG,
+  SEED_SITE_SETTINGS,
+} from './seedData.js';
+import { BUILT_IN_GIFT_CATALOG } from './giftCatalog.js';
+import { getPublicLoungeDateKey } from '../realtime/loungeDay.js';
+
+const VALID_AGE_RANGES = new Set(['18-24', '25-34', '35-44', '45-49', '50+']);
+const UNIGNORABLE_ROLES: ReadonlySet<UserRecord['role']> = new Set([
+  'OWNER',
+  'ADMIN',
+  'MODERATOR',
+  'PATROL',
+]);
+
+export const MAX_PM_MESSAGES_PER_CONVERSATION = 100;
+const UTC_DAY_MS = 24 * 60 * 60 * 1000;
+const RANKED_MEDAL_CATEGORIES: LeaderboardCategory[] = [
+  'gold',
+  'chatters',
+  'xp',
+  'level',
+  'streak',
+  'likes',
+  'gifts',
+];
+
+const RETIRED_DEFAULT_ACHIEVEMENT_IDS = new Set([
+  'likes_50',
+  'likes_150',
+  'likes_200',
+  'likes_250',
+  'likes_300',
+  'likes_350',
+  'likes_400',
+  'likes_450',
+]);
+const DEFAULT_FM_RADIO_STATION: FmRadioStation = {
+  streamUrl: '',
+  title: '',
+  artist: '',
+  updatedAt: null,
+};
+
+export function mergeAchievementsWithDefaults(
+  savedAchievements: AchievementDef[],
+): AchievementDef[] {
+  const savedById = new Map(
+    savedAchievements.map((achievement) => [achievement.id, achievement]),
+  );
+  const defaultIds = new Set(
+    SEED_ACHIEVEMENTS.map((achievement) => achievement.id),
+  );
+  return [
+    ...SEED_ACHIEVEMENTS.map((achievement) => {
+      const saved = savedById.get(achievement.id);
+      return {
+        ...achievement,
+        ...saved,
+        category: achievement.category,
+        description: achievement.description,
+        target: achievement.target,
+        metric: achievement.metric,
+        goldBonus: achievement.goldBonus,
+      };
+    }),
+    ...savedAchievements.filter(
+      (achievement) =>
+        !defaultIds.has(achievement.id) &&
+        !RETIRED_DEFAULT_ACHIEVEMENT_IDS.has(achievement.id),
+    ),
+  ];
+}
+
+function getUtcDateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function addUtcDays(dateKey: string, days: number): string {
+  return new Date(Date.parse(`${dateKey}T00:00:00.000Z`) + days * UTC_DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function getUtcWeekStart(dateKey: string): string {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return getUtcDateKey(date);
+}
+
+function getUtcMonthStart(dateKey: string): string {
+  return `${dateKey.slice(0, 7)}-01`;
+}
+
+function getUtcMonthEnd(dateKey: string): string {
+  const [year, month] = dateKey.split('-').map(Number);
+  return getUtcDateKey(new Date(Date.UTC(year!, month!, 0)));
+}
+
+function roundRankedScore(score: number): number {
+  return Math.round((score + Number.EPSILON) * 100) / 100;
+}
+
+function getStreakAtDate(user: UserRecord, dateKey: string): number {
+  const checkins = new Set(
+    (user.dailyCheckinDates ?? []).filter(
+      (date) => isUtcDateKey(date) && date <= dateKey,
+    ),
+  );
+  if (
+    !checkins.has(dateKey) &&
+    user.dailyCheckinDate &&
+    (user.dailyCheckinDate === dateKey ||
+      addUtcDays(user.dailyCheckinDate, 1) === dateKey) &&
+    user.streakDays > 0
+  ) {
+    return user.streakDays;
+  }
+  let endDate = dateKey;
+  if (!checkins.has(endDate)) {
+    const previousDate = addUtcDays(endDate, -1);
+    if (!checkins.has(previousDate)) return 0;
+    endDate = previousDate;
+  }
+
+  let streak = 0;
+  while (checkins.has(endDate)) {
+    streak += 1;
+    endDate = addUtcDays(endDate, -1);
+  }
+  return streak;
+}
+
+function getPeriodLongestStreak(
+  user: UserRecord,
+  startDate: string,
+  endDate: string,
+): number {
+  return getLongestConsecutiveDays(
+    (user.dailyCheckinDates ?? []).filter(
+      (date) => date >= startDate && date <= endDate,
+    ),
+  );
+}
+
+const DEFAULT_PROFILE_PRIVACY: ProfilePrivacySettings = {
+  showAge: true,
+  showGender: true,
+  showLocation: true,
+  showFriends: true,
+  showGifts: true,
+};
+
+function getProfilePrivacy(user: UserRecord): ProfilePrivacySettings {
+  return {
+    ...DEFAULT_PROFILE_PRIVACY,
+    ...user.profilePrivacy,
+    showGifts:
+      user.profilePrivacy?.showGifts ??
+      user.preferences.showGiftsOnProfile ??
+      DEFAULT_PROFILE_PRIVACY.showGifts,
+  };
+}
+
+function isUtcDateKey(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const timestamp = Date.parse(`${value}T00:00:00.000Z`);
+  return (
+    Number.isFinite(timestamp) &&
+    new Date(timestamp).toISOString().slice(0, 10) === value
+  );
+}
+
+function getLongestConsecutiveDays(dateKeys: string[]): number {
+  const sortedDates = [...new Set(dateKeys)].filter(isUtcDateKey).sort();
+  let longest = 0;
+  let current = 0;
+  let previousTimestamp: number | undefined;
+
+  for (const dateKey of sortedDates) {
+    const timestamp = Date.parse(`${dateKey}T00:00:00.000Z`);
+    current =
+      previousTimestamp !== undefined &&
+      timestamp - previousTimestamp === UTC_DAY_MS
+        ? current + 1
+        : 1;
+    longest = Math.max(longest, current);
+    previousTimestamp = timestamp;
+  }
+
+  return longest;
+}
+
+function getStreakLeaderboardMetrics(
+  user: UserRecord,
+  period: LeaderboardPeriod,
+  referenceDate: Date,
+): { longestStreak: number; currentStreak: number } {
+  const today = referenceDate.toISOString().slice(0, 10);
+  const todayStart = Date.parse(`${today}T00:00:00.000Z`);
+  const yesterday = new Date(todayStart - UTC_DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+  const checkinDates = (user.dailyCheckinDates ?? []).filter(
+    (date) => isUtcDateKey(date) && date <= today,
+  );
+  let periodStart: string | undefined;
+
+  if (period === 'weekly') {
+    const weekStart = new Date(todayStart);
+    weekStart.setUTCDate(
+      weekStart.getUTCDate() - ((weekStart.getUTCDay() + 6) % 7),
+    );
+    periodStart = weekStart.toISOString().slice(0, 10);
+  } else if (period === 'monthly') {
+    periodStart = new Date(
+      Date.UTC(referenceDate.getUTCFullYear(), referenceDate.getUTCMonth(), 1),
+    )
+      .toISOString()
+      .slice(0, 10);
+  }
+
+  const periodDates =
+    periodStart === undefined
+      ? checkinDates
+      : checkinDates.filter((date) => date >= periodStart);
+
+  return {
+    longestStreak: getLongestConsecutiveDays(periodDates),
+    currentStreak:
+      user.dailyCheckinDate === today || user.dailyCheckinDate === yesterday
+        ? Math.max(0, user.streakDays)
+        : 0,
+  };
+}
+
+function normalizeUser(user: UserRecord): UserRecord {
+  const legacySoundEnabled = user.preferences.soundEnabled ?? true;
+  const preferences: UserRecord['preferences'] = {
+    ...{
+      soundEnabled: true,
+      mentionAlerts: true,
+      autoPlayProfileBgm: false,
+      compactChat: false,
+      showGiftsOnProfile: true,
+      privateChatEnabled: true,
+      memberTextColors: true,
+      friendRequestsEnabled: true,
+      loginMethod: 'USERNAME_OR_EMAIL',
+    },
+    ...user.preferences,
+    chatSounds: user.preferences.chatSounds ?? legacySoundEnabled,
+    privateSounds: user.preferences.privateSounds ?? legacySoundEnabled,
+    notificationSounds:
+      user.preferences.notificationSounds ?? legacySoundEnabled,
+    usernameSounds:
+      user.preferences.usernameSounds ??
+      ((user.preferences.mentionAlerts ?? true) && legacySoundEnabled),
+    callSounds: user.preferences.callSounds ?? legacySoundEnabled,
+  };
+  return {
+    ...user,
+    preferences,
+    profilePrivacy: {
+      ...DEFAULT_PROFILE_PRIVACY,
+      ...user.profilePrivacy,
+      showGifts:
+        user.profilePrivacy?.showGifts ?? preferences.showGiftsOnProfile,
+    },
+    childSafety: {
+      privateMessagesFromFriendsOnly: false,
+      ...user.childSafety,
+    },
+    ignoredUserIds: user.ignoredUserIds ?? [],
+    dailyCheckinDates: user.dailyCheckinDates ?? [],
+    profileLikedByIds: user.profileLikedByIds ?? [],
+    claimedAchievementIds: user.claimedAchievementIds ?? [],
+    seenAchievementIds: user.seenAchievementIds ?? [],
+    goldEarnedTotal: user.goldEarnedTotal ?? user.gold,
+    goldMessageEarnedToday: user.goldMessageEarnedToday ?? 0,
+    authVersion: user.authVersion ?? 0,
+  };
+}
+
+export function toPublicUser(
+  user: UserRecord,
+  viewerId?: string,
+): PublicUserSummary {
+  const isOwner = viewerId === user.id;
+  const isMuted = isUserMuted(user);
+  const isRestricted = isUserRestricted(user);
+  const privacy = getProfilePrivacy(user);
+  const ageRange = VALID_AGE_RANGES.has(user.ageRange ?? '')
+    ? user.ageRange
+    : undefined;
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    status:
+      user.status === 'banned'
+        ? 'banned'
+        : isRestricted
+          ? 'restricted'
+          : isMuted
+            ? 'muted'
+            : 'active',
+    mutedUntil: isMuted ? user.mutedUntil : undefined,
+    restrictedUntil: isRestricted ? user.restrictedUntil : undefined,
+    kickedUntil: isUserKicked(user) ? user.kickedUntil : undefined,
+    restrictionReason:
+      isOwner && (isMuted || isRestricted || user.status === 'banned')
+        ? user.restrictionReason
+        : undefined,
+    deletionRequestedAt: isOwner ? user.deletionRequestedAt : undefined,
+    deletionScheduledAt: isOwner ? user.deletionScheduledAt : undefined,
+    avatarUrl: user.avatarUrl,
+    bio: user.bio,
+    tagline: user.tagline,
+    ageRange: isOwner || privacy.showAge ? ageRange : undefined,
+    gender: isOwner || privacy.showGender ? user.gender : undefined,
+    relationship: user.relationship,
+    country: isOwner || privacy.showLocation ? user.country : undefined,
+    language: isOwner || privacy.showLocation ? user.language : undefined,
+    profilePrivacy: privacy,
+    childSafety: isOwner ? user.childSafety : undefined,
+    email: isOwner ? user.email : undefined,
+    accentColor: user.accentColor,
+    rewardTier: user.rewardTier,
+    gold: user.gold,
+    streakDays: user.streakDays,
+    likesReceived: user.likesReceived,
+    profileLikesReceived:
+      user.profileLikesReceived ?? user.profileLikedByIds?.length ?? 0,
+    gifsShared: user.gifsShared,
+    validMessages: user.validMessages,
+    experiencePoints: user.experiencePoints ?? user.validMessages,
+    rankingPoints: user.rankingPoints,
+    profileBackgroundUrl: user.profileBackgroundUrl,
+    profileBackgroundType: user.profileBackgroundType,
+    profileBackgroundTheme: user.profileBackgroundTheme,
+    bgm: user.bgm,
+    unlockedAchievements: user.unlockedAchievements,
+    createdAt: user.createdAt,
+    lastActiveAt: user.lastActiveAt,
+  };
+}
+
+export function makeConversationId(userA: string, userB: string): string {
+  const [first, second] = [userA, userB].sort();
+  return `pm_${first}_${second}`;
+}
+
+export function computeTierForPoints(
+  points: number,
+  tiers: TierAllowance[],
+): RewardTier {
+  const sorted = [...tiers].sort((a, b) => b.minPoints - a.minPoints);
+  for (const t of sorted) {
+    if (points >= t.minPoints) return t.tier;
+  }
+  return 'BRONZE';
+}
+
+export function createUserPersistenceUpdate(user: UserRecord): {
+  filter: { _id: string };
+  update: {
+    $set: Omit<UserRecord, 'id'>;
+    $unset?: Record<string, 1>;
+  };
+} {
+  const { id, ...set } = user;
+  const unset: Record<string, 1> = {};
+  const moderationFields = [
+    'mutedUntil',
+    'restrictedUntil',
+    'kickedUntil',
+    'restrictionReason',
+  ] as const;
+
+  for (const field of moderationFields) {
+    if (user[field] === undefined) {
+      delete set[field];
+      unset[field] = 1;
+    }
+  }
+
+  return {
+    filter: { _id: id },
+    update:
+      Object.keys(unset).length > 0
+        ? { $set: set, $unset: unset }
+        : { $set: set },
+  };
+}
+
+export class DataStore {
+  private mode: 'memory' | 'mongodb' = 'memory';
+  private users = new Map<string, UserRecord>();
+  private conversations = new Map<string, PrivateConversationRecord>();
+  private pmMessages = new Map<string, PrivateMessageItem[]>();
+  private reports: ReportItem[] = [];
+  private auditEvents: AuditEventItem[] = [];
+  private underageDeviceBlocks: UnderageDeviceBlock[] = [];
+  private mediaItems: MediaMetadataItem[] = [];
+  private communityFeedPosts: CommunityFeedPost[] = [];
+  private gifts: GiftRecord[] = [];
+  private goldSpentByUser = new Map<string, number>();
+  private giftsReceivedByUser = new Map<string, number>();
+  private rankedDailyActivity = new Map<string, RankedDailyActivityRecord>();
+  private rankedActivityByUser = new Map<string, RankedDailyActivityRecord[]>();
+  private rankedPeriodSettlements = new Map<
+    string,
+    RankedPeriodSettlementRecord
+  >();
+  private rankedTrackingStartDate = '';
+  private giftCatalog: GiftCatalogItem[] = structuredClone(
+    BUILT_IN_GIFT_CATALOG,
+  );
+  private friendRequests = new Map<string, FriendRequestRecord>();
+  private friendships = new Map<string, FriendshipRecord>();
+  private rewardConfig: RewardConfigData = structuredClone(SEED_REWARD_CONFIG);
+  private siteSettings: SiteSettingsData = structuredClone(SEED_SITE_SETTINGS);
+  private fmRadioStation: FmRadioStation = { ...DEFAULT_FM_RADIO_STATION };
+  private staffRoomSecret: { passwordHash: string; version: number } | null =
+    null;
+  private achievements: AchievementDef[] = structuredClone(SEED_ACHIEVEMENTS);
+  private permissionMatrix: PermissionMatrixEntry[] = structuredClone(
+    DEFAULT_PERMISSION_MATRIX,
+  );
+
+  async init(useMongo: boolean): Promise<void> {
+    this.mode =
+      useMongo && mongoose.connection.readyState === 1 ? 'mongodb' : 'memory';
+
+    if (this.mode === 'mongodb') {
+      await this.seedMongoIfEmpty();
+      await this.loadFromMongo();
+    } else {
+      this.seedMemory();
+    }
+    await this.refreshAchievementProgress();
+    await this.initializeRankedActivity();
+  }
+
+  getStorageMode(): 'memory' | 'mongodb' {
+    return this.mode;
+  }
+
+  async listPublicMessagesForLoungeDate(
+    loungeDate: string,
+  ): Promise<PublicMessage[]> {
+    if (this.mode !== 'mongodb') return [];
+    const docs = await PublicMessageModel.find({ loungeDate })
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean();
+    return docs
+      .reverse()
+      .map(
+        (doc) =>
+          ({
+            ...doc,
+            id: String(doc._id),
+          }) as unknown as PublicMessage,
+      );
+  }
+
+  async archivePublicMessage(message: PublicMessage): Promise<void> {
+    if (this.mode !== 'mongodb') return;
+    await PublicMessageModel.create({
+      ...message,
+      _id: message.id,
+      loungeDate: getPublicLoungeDateKey(new Date(message.createdAt)),
+    });
+  }
+
+  async ensurePublicMessageSeeds(messages: PublicMessage[]): Promise<void> {
+    if (this.mode !== 'mongodb' || messages.length === 0) return;
+    await PublicMessageModel.bulkWrite(
+      messages.map((message) => ({
+        updateOne: {
+          filter: { _id: message.id },
+          update: {
+            $setOnInsert: {
+              ...message,
+              _id: message.id,
+              loungeDate: getPublicLoungeDateKey(
+                new Date(message.createdAt),
+              ),
+            },
+          },
+          upsert: true,
+        },
+      })),
+      { ordered: false },
+    );
+  }
+
+  async deleteArchivedPublicMessage(messageId: string): Promise<void> {
+    if (this.mode !== 'mongodb') return;
+    await PublicMessageModel.deleteOne({ _id: messageId });
+  }
+
+  private seedMemory(): void {
+    const seedUsers = createSeedUsers();
+    this.users = new Map(
+      seedUsers.map((user) => [user.id, normalizeUser(user)]),
+    );
+    this.friendRequests = new Map();
+    this.friendships = new Map();
+    const { conversations, messages } = createSeedPrivateData();
+    this.conversations = new Map(conversations.map((c) => [c.id, c]));
+    this.pmMessages = new Map();
+    for (const msg of messages) {
+      const list = this.pmMessages.get(msg.conversationId) ?? [];
+      list.push(msg);
+      this.pmMessages.set(msg.conversationId, list);
+    }
+    this.reports = createSeedReports();
+    this.auditEvents = createSeedAuditEvents();
+    this.underageDeviceBlocks = [];
+    this.mediaItems = createSeedMediaMetadata(seedUsers);
+    this.communityFeedPosts = [];
+    this.gifts = [];
+    this.goldSpentByUser = new Map();
+    this.giftsReceivedByUser = new Map();
+    this.rankedDailyActivity = new Map();
+    this.rankedActivityByUser = new Map();
+    this.rankedPeriodSettlements = new Map();
+    this.rankedTrackingStartDate = getUtcDateKey(new Date());
+    this.giftCatalog = structuredClone(BUILT_IN_GIFT_CATALOG);
+    this.rewardConfig = structuredClone(SEED_REWARD_CONFIG);
+    this.siteSettings = structuredClone(SEED_SITE_SETTINGS);
+    this.fmRadioStation = { ...DEFAULT_FM_RADIO_STATION };
+    this.staffRoomSecret = null;
+    this.achievements = structuredClone(SEED_ACHIEVEMENTS);
+    this.permissionMatrix = structuredClone(DEFAULT_PERMISSION_MATRIX);
+  }
+
+  private async seedMongoIfEmpty(): Promise<void> {
+    await Promise.all([
+      UserModel.collection.updateMany(
+        { role: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+        { $set: { role: 'YAZHI_SHARKS' } },
+      ),
+      PublicMessageModel.collection.updateMany(
+        { senderRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+        { $set: { senderRole: 'YAZHI_SHARKS' } },
+      ),
+      CommunityFeedPostModel.collection.updateMany(
+        { authorRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+        { $set: { authorRole: 'YAZHI_SHARKS' } },
+      ),
+      ReportModel.collection.updateMany(
+        { 'reporterProfile.role': { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+        { $set: { 'reporterProfile.role': 'YAZHI_SHARKS' } },
+      ),
+      ReportModel.collection.updateMany(
+        { 'targetProfile.role': { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+        { $set: { 'targetProfile.role': 'YAZHI_SHARKS' } },
+      ),
+      ReportModel.collection.updateMany(
+        { targetRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+        { $set: { targetRole: 'YAZHI_SHARKS' } },
+      ),
+      AuditEventModel.collection.updateMany(
+        { actorRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+        { $set: { actorRole: 'YAZHI_SHARKS' } },
+      ),
+    ]);
+
+    const userCount = await UserModel.countDocuments();
+    if (userCount === 0) {
+      const seedUsers = createSeedUsers();
+      await UserModel.insertMany(seedUsers.map((u) => ({ ...u, _id: u.id })));
+      const { conversations, messages } = createSeedPrivateData();
+      await PrivateConversationModel.insertMany(
+        conversations.map((c) => ({ ...c, _id: c.id })),
+      );
+      await PrivateMessageModel.insertMany(
+        messages.map((m) => ({ ...m, _id: m.id })),
+      );
+      await ReportModel.insertMany(
+        createSeedReports().map((r) => ({ ...r, _id: r.id })),
+      );
+      await AuditEventModel.insertMany(
+        createSeedAuditEvents().map((a) => ({ ...a, _id: a.id })),
+      );
+      await MediaMetadataModel.insertMany(
+        createSeedMediaMetadata(seedUsers).map((m) => ({ ...m, _id: m.id })),
+      );
+    } else {
+      // Ensure default owner account (zylos@gmail.com) and seed emails exist when upgrading an existing DB
+      const seedUsers = createSeedUsers();
+      const zylosSeed = seedUsers.find((u) => u.id === 'usr_owner')!;
+      const existingOwner = await UserModel.findById('usr_owner').lean();
+      if (
+        !existingOwner ||
+        existingOwner.username === 'yazhi' ||
+        !existingOwner.email
+      ) {
+        const { id, ...rest } = zylosSeed;
+        await UserModel.updateOne(
+          { _id: id },
+          { $set: rest },
+          { upsert: true },
+        );
+      }
+      for (const seed of seedUsers) {
+        if (seed.id === 'usr_owner') continue;
+        if (
+          seed.id.startsWith('usr_avatar_test_') ||
+          seed.id === 'usr_seed_patrol' ||
+          seed.id === 'usr_rj_test' ||
+          seed.id === 'usr_dj_test' ||
+          seed.id === 'guest_seed_lounge'
+        ) {
+          if (!(await UserModel.exists({ _id: seed.id }))) {
+            await UserModel.updateOne(
+              { _id: seed.id },
+              { $setOnInsert: { ...seed, _id: seed.id } },
+              { upsert: true },
+            );
+          } else {
+            await UserModel.updateOne(
+              { _id: seed.id, role: 'REGISTERED' },
+              { $set: { role: seed.role } },
+            );
+            await UserModel.updateOne(
+              { _id: seed.id, email: { $exists: false } },
+              { $set: { email: seed.email } },
+            );
+          }
+          continue;
+        }
+        await UserModel.updateOne(
+          { _id: seed.id, email: { $exists: false } },
+          { $set: { email: seed.email } },
+        );
+      }
+    }
+
+    const ensureSingleton = async (id: string, payload: unknown) => {
+      const exists = await ConfigSingletonModel.findById(id).lean();
+      if (!exists) {
+        await ConfigSingletonModel.create({ _id: id, payload });
+      }
+    };
+    await ensureSingleton('rewardConfig', SEED_REWARD_CONFIG);
+    await ensureSingleton('siteSettings', SEED_SITE_SETTINGS);
+    await ensureSingleton('fmRadioStation', DEFAULT_FM_RADIO_STATION);
+    await ensureSingleton('achievements', SEED_ACHIEVEMENTS);
+    await ensureSingleton('permissionMatrix', DEFAULT_PERMISSION_MATRIX);
+    await ensureSingleton('giftCatalog', BUILT_IN_GIFT_CATALOG);
+    await ensureSingleton('rankedTrackingStartDate', getUtcDateKey(new Date()));
+  }
+
+  private async loadFromMongo(): Promise<void> {
+    const goldSpendDocs: Array<{ _id: string; totalSpent: number }> =
+      await GiftModel.aggregate([
+        { $group: { _id: '$senderId', totalSpent: { $sum: '$price' } } },
+      ]);
+    this.goldSpentByUser = new Map(
+      goldSpendDocs.map((doc) => [String(doc._id), doc.totalSpent]),
+    );
+    const giftRecipientDocs: Array<{ _id: string; totalReceived: number }> =
+      await GiftModel.aggregate([
+        {
+          $group: {
+            _id: '$recipientId',
+            totalReceived: { $sum: 1 },
+          },
+        },
+      ]);
+    this.giftsReceivedByUser = new Map(
+      giftRecipientDocs.map((doc) => [String(doc._id), doc.totalReceived]),
+    );
+
+    const docs = await UserModel.find().lean();
+    this.users = new Map(
+      docs.map((doc) => {
+        const record = normalizeUser({
+          ...doc,
+          id: String(doc._id),
+          experiencePoints: doc.experiencePoints ?? doc.validMessages ?? 0,
+          goldEarnedTotal:
+            doc.goldEarnedTotal ??
+            (doc.gold ?? 0) + (this.goldSpentByUser.get(String(doc._id)) ?? 0),
+        } as unknown as UserRecord);
+        return [record.id, record];
+      }),
+    );
+    await Promise.all(
+      docs
+        .filter((doc) => doc.goldEarnedTotal == null)
+        .map(async (doc) => {
+          const user = this.users.get(String(doc._id));
+          if (user) {
+            await UserModel.updateOne(
+              { _id: doc._id },
+              { $set: { goldEarnedTotal: this.getGoldEarnedTotal(user) } },
+            );
+          }
+        }),
+    );
+
+    const requestDocs = await FriendRequestModel.find().lean();
+    this.friendRequests = new Map(
+      requestDocs.map((doc) => {
+        const request = {
+          ...doc,
+          id: String(doc._id),
+        } as unknown as FriendRequestRecord;
+        return [request.id, request];
+      }),
+    );
+    const friendshipDocs = await FriendshipModel.find().lean();
+    this.friendships = new Map(
+      friendshipDocs.map((doc) => {
+        const friendship = {
+          ...doc,
+          id: String(doc._id),
+        } as unknown as FriendshipRecord;
+        return [friendship.id, friendship];
+      }),
+    );
+
+    const convDocs = await PrivateConversationModel.find().lean();
+    this.conversations = new Map(
+      convDocs.map((doc) => {
+        const rec = {
+          ...doc,
+          id: String(doc._id),
+          unreadCounts: doc.unreadCounts ?? {},
+          clearedBefore: doc.clearedBefore ?? {},
+        } as unknown as PrivateConversationRecord;
+        return [rec.id, rec];
+      }),
+    );
+
+    const pmDocs = await PrivateMessageModel.find()
+      .sort({ createdAt: 1 })
+      .lean();
+    this.pmMessages = new Map();
+    for (const doc of pmDocs) {
+      const msg = {
+        ...doc,
+        id: String(doc._id),
+      } as unknown as PrivateMessageItem;
+      const list = this.pmMessages.get(msg.conversationId) ?? [];
+      list.push(msg);
+      this.pmMessages.set(msg.conversationId, list);
+    }
+
+    const feedPostDocs = await CommunityFeedPostModel.find()
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean();
+    this.communityFeedPosts = feedPostDocs.map(
+      (doc) =>
+        ({
+          ...doc,
+          id: String(doc._id),
+          images: doc.images ?? [],
+          allowComments: doc.allowComments ?? true,
+          showReactionDetails: doc.showReactionDetails ?? true,
+          isOfficial: doc.isOfficial ?? false,
+          reactions: doc.reactions ?? [],
+          comments: doc.comments ?? [],
+        }) as unknown as CommunityFeedPost,
+    );
+
+    const reportDocs = await ReportModel.find().sort({ createdAt: -1 }).lean();
+    this.reports = reportDocs.map(
+      (d) =>
+        ({
+          ...d,
+          id: String(d._id),
+          actionHistory: d.actionHistory ?? [],
+        }) as unknown as ReportItem,
+    );
+
+    const auditDocs = await AuditEventModel.find()
+      .sort({ createdAt: -1 })
+      .limit(250)
+      .lean();
+    this.auditEvents = auditDocs.map(
+      (d) => ({ ...d, id: String(d._id) }) as unknown as AuditEventItem,
+    );
+
+    const mediaDocs = await MediaMetadataModel.find().lean();
+    this.mediaItems = mediaDocs.map(
+      (d) => ({ ...d, id: String(d._id) }) as unknown as MediaMetadataItem,
+    );
+
+    const giftDocs = await GiftModel.find()
+      .sort({ createdAt: -1 })
+      .limit(5000)
+      .lean();
+    this.gifts = giftDocs.map(
+      (doc) => ({ ...doc, id: String(doc._id) }) as unknown as GiftRecord,
+    );
+    const rankedDailyDocs = await RankedDailyActivityModel.find().lean();
+    this.rankedDailyActivity = new Map(
+      rankedDailyDocs.map((doc) => {
+        const record = {
+          ...doc,
+          id: String(doc._id),
+          userId: String(doc.userId),
+        } as unknown as RankedDailyActivityRecord;
+        return [record.id, record];
+      }),
+    );
+    this.rankedActivityByUser = new Map();
+    for (const activity of this.rankedDailyActivity.values()) {
+      const activities = this.rankedActivityByUser.get(activity.userId) ?? [];
+      activities.push(activity);
+      this.rankedActivityByUser.set(activity.userId, activities);
+    }
+    for (const activities of this.rankedActivityByUser.values()) {
+      activities.sort((a, b) => a.date.localeCompare(b.date));
+    }
+    const settlementDocs = await RankedPeriodSettlementModel.find().lean();
+    this.rankedPeriodSettlements = new Map(
+      settlementDocs.map((doc) => {
+        const record = {
+          ...doc,
+          id: String(doc._id),
+        } as unknown as RankedPeriodSettlementRecord;
+        return [record.id, record];
+      }),
+    );
+
+    const rc = await ConfigSingletonModel.findById('rewardConfig').lean();
+    if (rc?.payload) this.rewardConfig = rc.payload as RewardConfigData;
+    const ss = await ConfigSingletonModel.findById('siteSettings').lean();
+    if (ss?.payload) this.siteSettings = ss.payload as SiteSettingsData;
+    const fmRadio = await ConfigSingletonModel.findById('fmRadioStation').lean();
+    if (fmRadio?.payload) {
+      this.fmRadioStation = fmRadio.payload as FmRadioStation;
+    }
+    const staffRoomSecret =
+      await ConfigSingletonModel.findById('staffRoomSecret').lean();
+    const staffRoomSecretPayload = staffRoomSecret?.payload;
+    if (
+      staffRoomSecretPayload &&
+      typeof staffRoomSecretPayload === 'object' &&
+      'passwordHash' in staffRoomSecretPayload &&
+      typeof staffRoomSecretPayload.passwordHash === 'string' &&
+      'version' in staffRoomSecretPayload &&
+      typeof staffRoomSecretPayload.version === 'number'
+    ) {
+      this.staffRoomSecret = {
+        passwordHash: staffRoomSecretPayload.passwordHash,
+        version: staffRoomSecretPayload.version,
+      };
+    } else {
+      this.staffRoomSecret = null;
+    }
+    const underageBlocks = await ConfigSingletonModel.findById(
+      'underageDeviceBlocks',
+    ).lean();
+    if (Array.isArray(underageBlocks?.payload)) {
+      this.underageDeviceBlocks =
+        underageBlocks.payload as UnderageDeviceBlock[];
+    }
+    const ach = await ConfigSingletonModel.findById('achievements').lean();
+    if (ach?.payload) {
+      const savedAchievements = ach.payload as AchievementDef[];
+      const savedIds = new Set(
+        savedAchievements.map((achievement) => achievement.id),
+      );
+      this.achievements = mergeAchievementsWithDefaults(savedAchievements);
+      if (
+        SEED_ACHIEVEMENTS.some((achievement) => {
+          const saved = savedAchievements.find(
+            (item) => item.id === achievement.id,
+          );
+          return (
+            !savedIds.has(achievement.id) ||
+            saved?.category !== achievement.category ||
+            saved.description !== achievement.description ||
+            saved.target !== achievement.target ||
+            saved.metric !== achievement.metric ||
+            saved.goldBonus !== achievement.goldBonus
+          );
+        }) ||
+        savedAchievements.some((achievement) =>
+          RETIRED_DEFAULT_ACHIEVEMENT_IDS.has(achievement.id),
+        )
+      ) {
+        await this.persistSingleton('achievements', this.achievements);
+      }
+    }
+    const pm = await ConfigSingletonModel.findById('permissionMatrix').lean();
+    if (pm?.payload) {
+      const savedPermissionMatrix =
+        pm.payload as PermissionMatrixEntry[];
+      this.permissionMatrix = mergePermissionMatrixWithDefaults(
+        savedPermissionMatrix,
+      );
+      if (
+        JSON.stringify(savedPermissionMatrix) !==
+        JSON.stringify(this.permissionMatrix)
+      ) {
+        await this.persistSingleton('permissionMatrix', this.permissionMatrix);
+      }
+    }
+    const giftCatalog =
+      await ConfigSingletonModel.findById('giftCatalog').lean();
+    if (giftCatalog?.payload) {
+      const savedCatalog = giftCatalog.payload as GiftCatalogItem[];
+      const savedById = new Map(savedCatalog.map((item) => [item.id, item]));
+      const builtInIds = new Set(BUILT_IN_GIFT_CATALOG.map((item) => item.id));
+      const mergedCatalog = [
+        ...BUILT_IN_GIFT_CATALOG,
+        ...savedCatalog.filter((item) => !builtInIds.has(item.id)),
+      ];
+      const builtInsChanged = BUILT_IN_GIFT_CATALOG.some((item) => {
+        const saved = savedById.get(item.id);
+        return (
+          !saved ||
+          saved.name !== item.name ||
+          saved.emoji !== item.emoji ||
+          saved.description !== item.description ||
+          saved.tier !== item.tier ||
+          saved.price !== item.price ||
+          saved.isCustom !== item.isCustom ||
+          saved.active !== item.active
+        );
+      });
+      this.giftCatalog = mergedCatalog;
+      if (builtInsChanged || mergedCatalog.length !== savedCatalog.length) {
+        await this.persistSingleton('giftCatalog', mergedCatalog);
+      }
+    }
+    const trackingStart = await ConfigSingletonModel.findById(
+      'rankedTrackingStartDate',
+    ).lean();
+    this.rankedTrackingStartDate =
+      typeof trackingStart?.payload === 'string' &&
+      isUtcDateKey(trackingStart.payload)
+        ? trackingStart.payload
+        : getUtcDateKey(new Date());
+  }
+
+  private async refreshAchievementProgress(): Promise<void> {
+    const updatedUsers: UserRecord[] = [];
+    for (const user of this.users.values()) {
+      const originalUnlocked = user.unlockedAchievements;
+      let updated = false;
+      user.unlockedAchievements = originalUnlocked.filter(
+        (id) => !RETIRED_DEFAULT_ACHIEVEMENT_IDS.has(id),
+      );
+      if (user.unlockedAchievements.length !== originalUnlocked.length) {
+        updated = true;
+      }
+      if (user.profileLikesReceived == null) {
+        const profileLikeCount = user.profileLikedByIds?.length ?? 0;
+        user.profileLikesReceived = profileLikeCount;
+        user.likesReceived = Math.max(0, user.likesReceived - profileLikeCount);
+        updated = true;
+      }
+      const unlockedCount = user.unlockedAchievements.length;
+      this.evaluateAchievements(user);
+      if (updated || user.unlockedAchievements.length !== unlockedCount) {
+        updatedUsers.push(user);
+      }
+    }
+    await Promise.all(updatedUsers.map((user) => this.persistUser(user)));
+  }
+
+  private async initializeRankedActivity(): Promise<void> {
+    const today = getUtcDateKey(new Date());
+    if (!this.rankedTrackingStartDate) {
+      this.rankedTrackingStartDate = today;
+      await this.persistSingleton('rankedTrackingStartDate', today);
+    }
+
+    await Promise.all(
+      Array.from(this.users.values(), (user) =>
+        this.recordRankedActivity(user, {}, today),
+      ),
+    );
+  }
+
+  private rankedDailyActivityId(userId: string, date: string): string {
+    return `${userId}:${date}`;
+  }
+
+  private async recordRankedActivity(
+    user: UserRecord,
+    additions: {
+      validPublicMessages?: number;
+      xpMessages?: number;
+      giftValueReceived?: number;
+      giftsReceivedTotal?: number;
+    },
+    date = getUtcDateKey(new Date()),
+  ): Promise<void> {
+    const id = this.rankedDailyActivityId(user.id, date);
+    let activity = this.rankedDailyActivity.get(id);
+    if (!activity) {
+      activity = {
+        id,
+        userId: user.id,
+        date,
+        validPublicMessages: 0,
+        xpMessages: 0,
+        giftValueReceived: 0,
+        giftsReceivedTotal:
+          this.giftsReceivedByUser.get(user.id) ??
+          additions.giftsReceivedTotal ??
+          0,
+        likesReceivedTotal: user.likesReceived,
+        goldBalance: user.gold,
+        validMessagesTotal: user.validMessages,
+        experiencePointsTotal: user.experiencePoints ?? user.validMessages,
+      };
+      this.rankedDailyActivity.set(id, activity);
+      const activities = this.rankedActivityByUser.get(user.id) ?? [];
+      let insertionIndex = activities.length;
+      for (let index = 0; index < activities.length; index += 1) {
+        if (activities[index]!.date > activity.date) {
+          insertionIndex = index;
+          break;
+        }
+      }
+      if (insertionIndex < 0) activities.push(activity);
+      else activities.splice(insertionIndex, 0, activity);
+      this.rankedActivityByUser.set(user.id, activities);
+    }
+
+    const validPublicMessages = Math.max(0, additions.validPublicMessages ?? 0);
+    const xpMessages = Math.max(0, additions.xpMessages ?? 0);
+    const giftValueReceived = Math.max(0, additions.giftValueReceived ?? 0);
+    activity.validPublicMessages += validPublicMessages;
+    activity.xpMessages += xpMessages;
+    activity.giftValueReceived += giftValueReceived;
+    if (additions.giftsReceivedTotal !== undefined) {
+      activity.giftsReceivedTotal = additions.giftsReceivedTotal;
+    } else {
+      activity.giftsReceivedTotal =
+        this.giftsReceivedByUser.get(user.id) ?? activity.giftsReceivedTotal;
+    }
+    activity.likesReceivedTotal = user.likesReceived;
+    activity.goldBalance = user.gold;
+    activity.validMessagesTotal = user.validMessages;
+    activity.experiencePointsTotal =
+      user.experiencePoints ?? user.validMessages;
+
+    if (this.mode === 'mongodb') {
+      await RankedDailyActivityModel.updateOne(
+        { _id: id },
+        {
+          $inc: {
+            validPublicMessages,
+            xpMessages,
+            giftValueReceived,
+          },
+          $set: {
+            likesReceivedTotal: activity.likesReceivedTotal,
+            goldBalance: activity.goldBalance,
+            validMessagesTotal: activity.validMessagesTotal,
+            experiencePointsTotal: activity.experiencePointsTotal,
+            giftsReceivedTotal: activity.giftsReceivedTotal,
+          },
+          $setOnInsert: {
+            userId: user.id,
+            date,
+          },
+        },
+        { upsert: true },
+      );
+    }
+  }
+
+  private async persistUser(user: UserRecord): Promise<void> {
+    this.users.set(user.id, user);
+    if (this.mode === 'mongodb') {
+      const { filter, update } = createUserPersistenceUpdate(user);
+      await UserModel.updateOne(filter, update, { upsert: true });
+    }
+  }
+
+  private async persistSingleton(id: string, payload: unknown): Promise<void> {
+    if (this.mode === 'mongodb') {
+      await ConfigSingletonModel.updateOne(
+        { _id: id },
+        { $set: { payload } },
+        { upsert: true },
+      );
+    }
+  }
+
+  // --- Users ---
+  getUserById(id: string): UserRecord | undefined {
+    return this.users.get(id);
+  }
+
+  getUserByUsername(username: string): UserRecord | undefined {
+    const target = username.trim().toLowerCase();
+    for (const user of this.users.values()) {
+      if (user.username.toLowerCase() === target) return user;
+    }
+    return undefined;
+  }
+
+  getUserByEmail(email: string): UserRecord | undefined {
+    const target = email.trim().toLowerCase();
+    for (const user of this.users.values()) {
+      if (user.email?.toLowerCase() === target) return user;
+    }
+    return undefined;
+  }
+
+  getUserByIdentifier(identifier: string): UserRecord | undefined {
+    const target = identifier.trim().toLowerCase();
+    for (const user of this.users.values()) {
+      if (
+        user.username.toLowerCase() === target ||
+        user.email?.toLowerCase() === target
+      ) {
+        return user;
+      }
+    }
+    return undefined;
+  }
+
+  listUsers(): UserRecord[] {
+    return Array.from(this.users.values());
+  }
+
+  getActiveUnderageDeviceBlock(
+    deviceHash: string,
+  ): UnderageDeviceBlock | undefined {
+    return this.underageDeviceBlocks.find(
+      (block) => block.deviceHash === deviceHash && !block.restoredAt,
+    );
+  }
+
+  listActiveUnderageDeviceBlocks(): UnderageDeviceBlock[] {
+    return this.underageDeviceBlocks
+      .filter((block) => !block.restoredAt)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  }
+
+  async createUnderageDeviceBlock(
+    deviceHash: string,
+    source: UnderageDeviceBlock['source'],
+  ): Promise<UnderageDeviceBlock> {
+    const existing = this.getActiveUnderageDeviceBlock(deviceHash);
+    if (existing) return existing;
+
+    const block: UnderageDeviceBlock = {
+      id: `underage_${randomUUID()}`,
+      deviceHash,
+      source,
+      createdAt: new Date().toISOString(),
+    };
+    this.underageDeviceBlocks.push(block);
+    await this.persistSingleton(
+      'underageDeviceBlocks',
+      this.underageDeviceBlocks,
+    );
+    return block;
+  }
+
+  async restoreUnderageDeviceBlock(
+    id: string,
+    ownerId: string,
+  ): Promise<UnderageDeviceBlock | null> {
+    const block = this.underageDeviceBlocks.find(
+      (candidate) => candidate.id === id && !candidate.restoredAt,
+    );
+    if (!block) return null;
+
+    block.restoredAt = new Date().toISOString();
+    block.restoredBy = ownerId;
+    await this.persistSingleton(
+      'underageDeviceBlocks',
+      this.underageDeviceBlocks,
+    );
+    return block;
+  }
+
+  private getGoldEarnedTotal(user: UserRecord): number {
+    return (
+      user.goldEarnedTotal ??
+      user.gold + (this.goldSpentByUser.get(user.id) ?? 0)
+    );
+  }
+
+  isIgnoring(userId: string, otherUserId: string): boolean {
+    return (
+      this.users.get(userId)?.ignoredUserIds?.includes(otherUserId) ?? false
+    );
+  }
+
+  areUsersIgnoring(userId: string, otherUserId: string): boolean {
+    const user = this.users.get(userId);
+    const otherUser = this.users.get(otherUserId);
+    if (!user || !otherUser) return false;
+
+    return (
+      (!UNIGNORABLE_ROLES.has(otherUser.role) &&
+        this.isIgnoring(userId, otherUserId)) ||
+      (!UNIGNORABLE_ROLES.has(user.role) &&
+        this.isIgnoring(otherUserId, userId))
+    );
+  }
+
+  async addIgnoredUser(userId: string, otherUserId: string): Promise<boolean> {
+    const user = this.users.get(userId);
+    if (!user || !this.users.has(otherUserId) || userId === otherUserId) {
+      return false;
+    }
+    if (user.ignoredUserIds?.includes(otherUserId)) return true;
+
+    await this.updateUser(userId, (account) => {
+      account.ignoredUserIds = [...(account.ignoredUserIds ?? []), otherUserId];
+    });
+    await this.removeFriend(userId, otherUserId);
+    await this.deleteFriendRequest(userId, otherUserId);
+    return true;
+  }
+
+  async removeIgnoredUser(
+    userId: string,
+    otherUserId: string,
+  ): Promise<boolean> {
+    const user = this.users.get(userId);
+    if (!user?.ignoredUserIds?.includes(otherUserId)) return false;
+    await this.updateUser(userId, (account) => {
+      account.ignoredUserIds = (account.ignoredUserIds ?? []).filter(
+        (id) => id !== otherUserId,
+      );
+    });
+    return true;
+  }
+
+  hasProfileLiked(targetId: string, likerId: string): boolean {
+    return (
+      this.users.get(targetId)?.profileLikedByIds?.includes(likerId) ?? false
+    );
+  }
+
+  async addProfileLike(
+    likerId: string,
+    targetId: string,
+  ): Promise<{ added: boolean; profileLikesReceived: number } | null> {
+    const target = this.users.get(targetId);
+    if (!target || !this.users.has(likerId) || likerId === targetId) {
+      return null;
+    }
+
+    const likedBy = target.profileLikedByIds ?? [];
+    if (likedBy.includes(likerId)) {
+      return {
+        added: false,
+        profileLikesReceived: target.profileLikesReceived ?? likedBy.length,
+      };
+    }
+
+    target.profileLikedByIds = [...likedBy, likerId];
+    target.profileLikesReceived =
+      (target.profileLikesReceived ?? likedBy.length) + 1;
+    this.evaluateAchievements(target);
+    await this.persistUser(target);
+    await this.recordRankedActivity(target, {});
+    return {
+      added: true,
+      profileLikesReceived: target.profileLikesReceived,
+    };
+  }
+
+  async removeProfileLike(
+    likerId: string,
+    targetId: string,
+  ): Promise<{ removed: boolean; profileLikesReceived: number } | null> {
+    const target = this.users.get(targetId);
+    if (!target || !this.users.has(likerId) || likerId === targetId) {
+      return null;
+    }
+
+    const likedBy = target.profileLikedByIds ?? [];
+    if (!likedBy.includes(likerId)) {
+      return {
+        removed: false,
+        profileLikesReceived: target.profileLikesReceived ?? likedBy.length,
+      };
+    }
+
+    target.profileLikedByIds = likedBy.filter((id) => id !== likerId);
+    target.profileLikesReceived = Math.max(
+      0,
+      (target.profileLikesReceived ?? likedBy.length) - 1,
+    );
+    await this.persistUser(target);
+    await this.recordRankedActivity(target, {});
+    return {
+      removed: true,
+      profileLikesReceived: target.profileLikesReceived,
+    };
+  }
+
+  async deleteUserAccount(userId: string): Promise<boolean> {
+    if (!this.users.has(userId)) return false;
+    const removedGiftCounts = new Map<string, number>();
+    if (this.mode === 'mongodb') {
+      const giftCounts: Array<{ _id: string; count: number }> =
+        await GiftModel.aggregate([
+          { $match: { senderId: userId, recipientId: { $ne: userId } } },
+          { $group: { _id: '$recipientId', count: { $sum: 1 } } },
+        ]);
+      for (const giftCount of giftCounts) {
+        removedGiftCounts.set(String(giftCount._id), giftCount.count);
+      }
+    } else {
+      for (const gift of this.gifts) {
+        if (gift.senderId === userId && gift.recipientId !== userId) {
+          removedGiftCounts.set(
+            gift.recipientId,
+            (removedGiftCounts.get(gift.recipientId) ?? 0) + 1,
+          );
+        }
+      }
+    }
+
+    if (this.mode === 'mongodb') {
+      await FriendRequestModel.deleteMany({
+        $or: [{ requesterId: userId }, { recipientId: userId }],
+      });
+      await FriendshipModel.deleteMany({ userIds: userId });
+      await PrivateMessageModel.deleteMany({
+        $or: [{ senderId: userId }, { recipientId: userId }],
+      });
+      await PublicMessageModel.deleteMany({ senderId: userId });
+      await PrivateConversationModel.deleteMany({ participants: userId });
+      await CommunityFeedPostModel.deleteMany({ authorId: userId });
+      await CommunityFeedPostModel.updateMany(
+        {
+          $or: [{ 'reactions.userId': userId }, { 'comments.userId': userId }],
+        },
+        {
+          $pull: {
+            reactions: { userId },
+            comments: { userId },
+          },
+        },
+      );
+      await GiftModel.deleteMany({
+        $or: [{ senderId: userId }, { recipientId: userId }],
+      });
+      await MediaMetadataModel.deleteMany({ ownerId: userId });
+      await ReportModel.deleteMany({
+        $or: [{ reporterId: userId }, { targetUserId: userId }],
+      });
+      await RankedDailyActivityModel.deleteMany({ userId });
+      await RankedPeriodSettlementModel.updateMany(
+        { 'awards.userId': userId },
+        { $pull: { awards: { userId } } },
+      );
+      await AuditEventModel.deleteMany({
+        $or: [{ actorId: userId }, { targetId: userId }],
+      });
+      await UserModel.updateMany(
+        { ignoredUserIds: userId },
+        { $pull: { ignoredUserIds: userId } },
+      );
+      await UserModel.updateMany(
+        { profileLikedByIds: userId },
+        { $pull: { profileLikedByIds: userId } },
+      );
+      await UserModel.deleteOne({ _id: userId });
+    }
+
+    this.users.delete(userId);
+    for (const [recipientId, count] of removedGiftCounts) {
+      const receivedCount = Math.max(
+        0,
+        (this.giftsReceivedByUser.get(recipientId) ?? 0) - count,
+      );
+      this.giftsReceivedByUser.set(recipientId, receivedCount);
+      const recipient = this.users.get(recipientId);
+      if (recipient) {
+        await this.recordRankedActivity(recipient, {
+          giftsReceivedTotal: receivedCount,
+        });
+      }
+    }
+    for (const user of this.users.values()) {
+      const removesIgnore = user.ignoredUserIds?.includes(userId);
+      const removesProfileLike = user.profileLikedByIds?.includes(userId);
+      if (removesIgnore) {
+        user.ignoredUserIds = (user.ignoredUserIds ?? []).filter(
+          (ignoredId) => ignoredId !== userId,
+        );
+      }
+      if (removesProfileLike) {
+        user.profileLikedByIds = (user.profileLikedByIds ?? []).filter(
+          (likerId) => likerId !== userId,
+        );
+        user.likesReceived = Math.max(0, user.likesReceived - 1);
+      }
+      if (removesIgnore || removesProfileLike) {
+        if (this.mode === 'mongodb') {
+          await this.persistUser(user);
+        }
+        await this.recordRankedActivity(user, {});
+      }
+    }
+    this.goldSpentByUser.delete(userId);
+    this.giftsReceivedByUser.delete(userId);
+    for (const [id, activity] of this.rankedDailyActivity) {
+      if (activity.userId === userId) this.rankedDailyActivity.delete(id);
+    }
+    this.rankedActivityByUser.delete(userId);
+    for (const settlement of this.rankedPeriodSettlements.values()) {
+      settlement.awards = settlement.awards.filter(
+        (award) => award.userId !== userId,
+      );
+    }
+    for (const [id, request] of this.friendRequests) {
+      if (request.requesterId === userId || request.recipientId === userId) {
+        this.friendRequests.delete(id);
+      }
+    }
+    for (const [id, friendship] of this.friendships) {
+      if (friendship.userIds.includes(userId)) this.friendships.delete(id);
+    }
+    for (const [id, conversation] of this.conversations) {
+      if (conversation.participants.includes(userId)) {
+        this.conversations.delete(id);
+      }
+    }
+    for (const [conversationId, messages] of this.pmMessages) {
+      const remaining = messages.filter(
+        (message) =>
+          message.senderId !== userId && message.recipientId !== userId,
+      );
+      if (remaining.length === 0) this.pmMessages.delete(conversationId);
+      else this.pmMessages.set(conversationId, remaining);
+    }
+    this.gifts = this.gifts.filter(
+      (gift) => gift.senderId !== userId && gift.recipientId !== userId,
+    );
+    this.mediaItems = this.mediaItems.filter(
+      (media) => media.ownerId !== userId,
+    );
+    this.communityFeedPosts = this.communityFeedPosts
+      .filter((post) => post.authorId !== userId)
+      .map((post) => ({
+        ...post,
+        reactions: (post.reactions ?? []).filter(
+          (reaction) => reaction.userId !== userId,
+        ),
+        comments: (post.comments ?? []).filter(
+          (comment) => comment.userId !== userId,
+        ),
+      }));
+    this.reports = this.reports.filter(
+      (report) =>
+        report.reporterId !== userId && report.targetUserId !== userId,
+    );
+    this.auditEvents = this.auditEvents.filter(
+      (event) => event.actorId !== userId && event.targetId !== userId,
+    );
+    return true;
+  }
+
+  listGiftCatalog(includeInactive = false): GiftCatalogItem[] {
+    return this.giftCatalog.filter((item) => includeInactive || item.active);
+  }
+
+  async updateGiftCatalog(next: GiftCatalogItem[]): Promise<GiftCatalogItem[]> {
+    this.giftCatalog = next;
+    await this.persistSingleton('giftCatalog', next);
+    return this.giftCatalog;
+  }
+
+  listReceivedGifts(recipientId: string, limit = 50): GiftRecord[] {
+    return this.gifts
+      .filter((gift) => gift.recipientId === recipientId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
+  }
+
+  async sendGift(
+    senderId: string,
+    recipientId: string,
+    item: GiftCatalogItem,
+  ): Promise<{ gift: GiftRecord; sender: UserRecord } | null> {
+    const sender = this.users.get(senderId);
+    if (!sender || sender.gold < item.price) return null;
+    sender.goldEarnedTotal ??= this.getGoldEarnedTotal(sender);
+
+    if (this.mode === 'mongodb') {
+      const debited = await UserModel.findOneAndUpdate(
+        { _id: senderId, gold: { $gte: item.price } },
+        {
+          $inc: { gold: -item.price },
+          $set: { goldEarnedTotal: sender.goldEarnedTotal },
+        },
+        { new: true },
+      ).lean();
+      if (!debited) return null;
+      sender.gold = debited.gold;
+    } else {
+      sender.gold -= item.price;
+      await this.persistUser(sender);
+    }
+
+    const gift: GiftRecord = {
+      id: `gift_${randomUUID()}`,
+      senderId,
+      senderUsername: sender.username,
+      senderDisplayName: sender.displayName,
+      recipientId,
+      giftId: item.id,
+      giftName: item.name,
+      giftEmoji: item.emoji,
+      price: item.price,
+      createdAt: new Date().toISOString(),
+    };
+
+    try {
+      if (this.mode === 'mongodb') {
+        await GiftModel.create({ ...gift, _id: gift.id });
+      }
+    } catch (error) {
+      if (this.mode === 'mongodb') {
+        await UserModel.updateOne(
+          { _id: senderId },
+          { $inc: { gold: item.price } },
+        );
+        sender.gold += item.price;
+      } else {
+        sender.gold += item.price;
+      }
+      throw error;
+    }
+    this.gifts.unshift(gift);
+    this.goldSpentByUser.set(
+      senderId,
+      (this.goldSpentByUser.get(senderId) ?? 0) + item.price,
+    );
+    await this.recordRankedActivity(sender, {});
+    const recipient = this.users.get(recipientId);
+    if (recipient) {
+      const receivedCount =
+        (this.giftsReceivedByUser.get(recipientId) ?? 0) + 1;
+      this.giftsReceivedByUser.set(recipientId, receivedCount);
+      await this.recordRankedActivity(recipient, {
+        giftValueReceived: item.price,
+        giftsReceivedTotal: receivedCount,
+      });
+    }
+    return { gift, sender };
+  }
+
+  listFriends(userId: string): UserRecord[] {
+    const friendIds = new Set(
+      Array.from(this.friendships.values()).flatMap((friendship) =>
+        friendship.userIds.includes(userId)
+          ? friendship.userIds.filter((id) => id !== userId)
+          : [],
+      ),
+    );
+    return Array.from(friendIds)
+      .map((id) => this.users.get(id))
+      .filter((user): user is UserRecord => Boolean(user));
+  }
+
+  listFriendRequests(userId: string): {
+    incoming: FriendRequestRecord[];
+    outgoing: FriendRequestRecord[];
+  } {
+    const requests = Array.from(this.friendRequests.values());
+    return {
+      incoming: requests.filter((request) => request.recipientId === userId),
+      outgoing: requests.filter((request) => request.requesterId === userId),
+    };
+  }
+
+  async sendFriendRequest(
+    requesterId: string,
+    recipientId: string,
+  ): Promise<'sent' | 'accepted' | 'already_friends' | 'already_pending'> {
+    if (this.areFriends(requesterId, recipientId)) return 'already_friends';
+
+    const incoming = this.getFriendRequest(recipientId, requesterId);
+    if (incoming) {
+      await this.acceptFriendRequest(requesterId, recipientId);
+      return 'accepted';
+    }
+
+    if (this.getFriendRequest(requesterId, recipientId))
+      return 'already_pending';
+
+    const id = this.friendRequestId(requesterId, recipientId);
+    const request: FriendRequestRecord = {
+      id,
+      requesterId,
+      recipientId,
+      createdAt: new Date().toISOString(),
+    };
+    if (this.mode === 'mongodb') {
+      await FriendRequestModel.create({ ...request, _id: id });
+    }
+    this.friendRequests.set(id, request);
+    return 'sent';
+  }
+
+  async acceptFriendRequest(
+    recipientId: string,
+    requesterId: string,
+  ): Promise<boolean> {
+    const request = this.getFriendRequest(requesterId, recipientId);
+    if (!request) return false;
+    const userIds = [requesterId, recipientId].sort() as [string, string];
+    const id = this.friendshipId(...userIds);
+    const friendship: FriendshipRecord = {
+      id,
+      userIds,
+      createdAt: new Date().toISOString(),
+    };
+    if (this.mode === 'mongodb') {
+      await FriendshipModel.updateOne(
+        { _id: id },
+        { $setOnInsert: { userIds, createdAt: friendship.createdAt } },
+        { upsert: true },
+      );
+      await FriendRequestModel.deleteOne({ _id: request.id });
+    }
+    this.friendships.set(id, friendship);
+    this.friendRequests.delete(request.id);
+    return true;
+  }
+
+  async deleteFriendRequest(
+    userId: string,
+    otherUserId: string,
+  ): Promise<boolean> {
+    const request =
+      this.getFriendRequest(userId, otherUserId) ??
+      this.getFriendRequest(otherUserId, userId);
+    if (!request) return false;
+    if (this.mode === 'mongodb') {
+      await FriendRequestModel.deleteOne({ _id: request.id });
+    }
+    this.friendRequests.delete(request.id);
+    return true;
+  }
+
+  async removeFriend(userId: string, otherUserId: string): Promise<boolean> {
+    const id = this.friendshipId(userId, otherUserId);
+    if (!this.friendships.has(id)) return false;
+    if (this.mode === 'mongodb') {
+      await FriendshipModel.deleteOne({ _id: id });
+    }
+    this.friendships.delete(id);
+    return true;
+  }
+
+  areFriends(userId: string, otherUserId: string): boolean {
+    return this.friendships.has(this.friendshipId(userId, otherUserId));
+  }
+
+  private getFriendRequest(
+    requesterId: string,
+    recipientId: string,
+  ): FriendRequestRecord | undefined {
+    return this.friendRequests.get(
+      this.friendRequestId(requesterId, recipientId),
+    );
+  }
+
+  private friendRequestId(requesterId: string, recipientId: string): string {
+    return `fr_${Buffer.from(
+      JSON.stringify([requesterId, recipientId]),
+    ).toString('base64url')}`;
+  }
+
+  private friendshipId(userA: string, userB: string): string {
+    return `fs_${Buffer.from(JSON.stringify([userA, userB].sort())).toString(
+      'base64url',
+    )}`;
+  }
+
+  listCommunityFeedPosts(
+    feed: CommunityFeedKind,
+    viewerId: string,
+  ): CommunityFeedPost[] {
+    return this.communityFeedPosts
+      .filter(
+        (post) =>
+          post.feed === feed &&
+          (feed !== 'friends_wall' ||
+            post.authorId === viewerId ||
+            this.areFriends(viewerId, post.authorId)),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((post) => {
+        const author = this.users.get(post.authorId);
+        return {
+          ...post,
+          ...(author
+            ? {
+                authorRole: author.role,
+                authorGender: author.gender,
+              }
+            : {}),
+          images: post.images ?? [],
+          allowComments: post.allowComments ?? true,
+          showReactionDetails: post.showReactionDetails ?? true,
+          reactions: post.reactions ?? [],
+          comments: post.comments ?? [],
+        };
+      })
+      .slice(0, 100);
+  }
+
+  getCommunityFeedPostById(
+    feed: CommunityFeedKind,
+    postId: string,
+  ): CommunityFeedPost | undefined {
+    const post = this.communityFeedPosts.find(
+      (post) => post.id === postId && post.feed === feed,
+    );
+    if (!post) return undefined;
+    post.images ??= [];
+    post.allowComments ??= true;
+    post.showReactionDetails ??= true;
+    post.reactions ??= [];
+    post.comments ??= [];
+    return post;
+  }
+
+  canViewCommunityFeedPost(viewerId: string, post: CommunityFeedPost): boolean {
+    return (
+      post.feed === 'news' ||
+      post.authorId === viewerId ||
+      this.areFriends(viewerId, post.authorId)
+    );
+  }
+
+  getCommunityFeedUnreadCounts(userId: string): {
+    friends_wall: number;
+    news: number;
+  } {
+    const user = this.users.get(userId);
+    if (!user) return { friends_wall: 0, news: 0 };
+
+    const countUnread = (feed: CommunityFeedKind) => {
+      const readAt = user.feedReadAt?.[feed] ?? '';
+      return this.communityFeedPosts.filter(
+        (post) =>
+          post.feed === feed &&
+          post.authorId !== userId &&
+          (feed !== 'friends_wall' || this.areFriends(userId, post.authorId)) &&
+          post.createdAt > readAt,
+      ).length;
+    };
+
+    return {
+      friends_wall: countUnread('friends_wall'),
+      news: countUnread('news'),
+    };
+  }
+
+  async createCommunityFeedPost(
+    feed: CommunityFeedKind,
+    author: UserRecord,
+    content: string,
+    title?: string,
+    options: {
+      images?: CommunityFeedImage[];
+      allowComments?: boolean;
+      showReactionDetails?: boolean;
+      isOfficial?: boolean;
+    } = {},
+  ): Promise<CommunityFeedPost> {
+    const post: CommunityFeedPost = {
+      id: `feed_${randomUUID().replace(/-/g, '')}`,
+      feed,
+      authorId: author.id,
+      authorUsername: author.username,
+      authorDisplayName: author.displayName,
+      authorRole: author.role,
+      authorGender: author.gender,
+      isOfficial: options.isOfficial ?? false,
+      ...(title ? { title } : {}),
+      content,
+      images: options.images ?? [],
+      allowComments: options.allowComments ?? true,
+      showReactionDetails: options.showReactionDetails ?? true,
+      reactions: [],
+      comments: [],
+      createdAt: new Date().toISOString(),
+    };
+
+    if (this.mode === 'mongodb') {
+      await CommunityFeedPostModel.create({ ...post, _id: post.id });
+    }
+    this.communityFeedPosts.unshift(post);
+    if (this.communityFeedPosts.length > 500) {
+      this.communityFeedPosts.length = 500;
+    }
+    return post;
+  }
+
+  async setCommunityFeedReaction(
+    feed: CommunityFeedKind,
+    postId: string,
+    reaction: CommunityReactionType,
+    user: {
+      userId: string;
+      username: string;
+      displayName: string;
+      role: CommunityFeedReaction['role'];
+      avatarUrl?: CommunityFeedReaction['avatarUrl'];
+    },
+  ): Promise<CommunityFeedPost | undefined> {
+    const post = this.getCommunityFeedPostById(feed, postId);
+    if (!post) return undefined;
+
+    const current = post.reactions.find((item) => item.userId === user.userId);
+    const reactions = post.reactions.filter(
+      (item) => item.userId !== user.userId,
+    );
+    if (current?.reaction !== reaction) {
+      reactions.push({
+        ...user,
+        reaction,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    if (this.mode === 'mongodb') {
+      const result = await CommunityFeedPostModel.updateOne(
+        { _id: post.id },
+        { $set: { reactions } },
+      );
+      if (result.matchedCount !== 1) {
+        throw new Error('News post disappeared while saving its reaction');
+      }
+    }
+    post.reactions = reactions;
+    return post;
+  }
+
+  async addCommunityFeedComment(
+    feed: CommunityFeedKind,
+    postId: string,
+    user: {
+      userId: string;
+      username: string;
+      displayName: string;
+      role: CommunityFeedComment['role'];
+      avatarUrl?: CommunityFeedComment['avatarUrl'];
+    },
+    content: string,
+  ): Promise<CommunityFeedPost | undefined> {
+    const post = this.getCommunityFeedPostById(feed, postId);
+    if (!post || !post.allowComments || post.comments.length >= 500) {
+      return undefined;
+    }
+
+    const comment: CommunityFeedComment = {
+      id: `comment_${randomUUID().replace(/-/g, '')}`,
+      ...user,
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    const comments = [...post.comments, comment];
+
+    if (this.mode === 'mongodb') {
+      const result = await CommunityFeedPostModel.updateOne(
+        { _id: post.id },
+        { $set: { comments } },
+      );
+      if (result.matchedCount !== 1) {
+        throw new Error('News post disappeared while saving its comment');
+      }
+    }
+    post.comments = comments;
+    return post;
+  }
+
+  async markCommunityFeedRead(
+    userId: string,
+    feed: CommunityFeedKind,
+    readThroughAt: string,
+  ): Promise<void> {
+    const latestPost = this.listCommunityFeedPosts(feed, userId)[0];
+    const requestedTime = Date.parse(readThroughAt);
+    const latestTime = latestPost ? Date.parse(latestPost.createdAt) : 0;
+    const safeReadThrough = new Date(
+      Math.max(0, Math.min(requestedTime, latestTime)),
+    ).toISOString();
+    await this.updateUser(userId, (user) => {
+      user.feedReadAt = {
+        ...user.feedReadAt,
+        [feed]: safeReadThrough,
+      };
+    });
+  }
+
+  async createUser(user: UserRecord): Promise<UserRecord> {
+    const normalized = normalizeUser(user);
+    await this.persistUser(normalized);
+    await this.recordRankedActivity(normalized, {});
+    return normalized;
+  }
+
+  async updateUser(
+    userId: string,
+    updater: (u: UserRecord) => void,
+  ): Promise<UserRecord | null> {
+    const existing = this.users.get(userId);
+    if (!existing) return null;
+    const previousExperience =
+      existing.experiencePoints ?? existing.validMessages;
+    const previousValidMessages = existing.validMessages;
+    updater(existing);
+    if (existing.ageRange && !VALID_AGE_RANGES.has(existing.ageRange)) {
+      delete existing.ageRange;
+    }
+    existing.rewardTier = computeTierForPoints(
+      existing.rankingPoints,
+      this.rewardConfig.tiers,
+    );
+    this.evaluateAchievements(existing);
+    await this.persistUser(existing);
+    await this.recordRankedActivity(existing, {
+      validPublicMessages: Math.max(
+        0,
+        existing.validMessages - previousValidMessages,
+      ),
+      xpMessages: Math.max(
+        0,
+        (existing.experiencePoints ?? existing.validMessages) -
+          previousExperience,
+      ),
+    });
+    return existing;
+  }
+
+  private evaluateAchievements(user: UserRecord): void {
+    for (const ach of this.achievements) {
+      if (user.unlockedAchievements.includes(ach.id)) continue;
+      if (ach.metric === 'event') continue;
+      const value = user[ach.metric];
+      if (typeof value === 'number' && value >= ach.target) {
+        user.unlockedAchievements.push(ach.id);
+      }
+    }
+  }
+
+  getTierAllowance(tier: RewardTier): TierAllowance {
+    return (
+      this.rewardConfig.tiers.find((t) => t.tier === tier) ??
+      this.rewardConfig.tiers[0]!
+    );
+  }
+
+  // Bounded Gold reward helper
+  async awardBoundedGold(
+    userId: string,
+    amount: number,
+    options?: { isMessageReward?: boolean },
+  ): Promise<{ awarded: number; capped: boolean }> {
+    const user = this.users.get(userId);
+    if (!user || amount <= 0) return { awarded: 0, capped: false };
+
+    const today = new Date().toISOString().slice(0, 10);
+    if (user.goldLastEarnedDate !== today) {
+      user.goldEarnedToday = 0;
+      user.goldMessageEarnedToday = 0;
+      user.goldLastEarnedDate = today;
+    }
+
+    const allowance = this.getTierAllowance(user.rewardTier);
+    let remaining = Math.max(0, allowance.dailyGoldCap - user.goldEarnedToday);
+    if (options?.isMessageReward) {
+      remaining = Math.min(
+        remaining,
+        Math.max(
+          0,
+          this.rewardConfig.dailyMessageGoldCap -
+            (user.goldMessageEarnedToday ?? 0),
+        ),
+      );
+    }
+    if (remaining <= 0) {
+      return { awarded: 0, capped: true };
+    }
+
+    const granted = Math.min(amount, remaining);
+
+    user.goldEarnedTotal = this.getGoldEarnedTotal(user) + granted;
+    user.gold += granted;
+    user.goldEarnedToday += granted;
+    if (options?.isMessageReward) {
+      user.goldMessageEarnedToday =
+        (user.goldMessageEarnedToday ?? 0) + granted;
+    }
+    user.rankingPoints += granted;
+    user.rewardTier = computeTierForPoints(
+      user.rankingPoints,
+      this.rewardConfig.tiers,
+    );
+    this.evaluateAchievements(user);
+    await this.persistUser(user);
+    await this.recordRankedActivity(user, {});
+    return { awarded: granted, capped: granted < amount };
+  }
+
+  async transferGold(
+    senderId: string,
+    recipientId: string,
+    amount: number,
+  ): Promise<{ sender: UserRecord; recipient: UserRecord } | null> {
+    const sender = this.users.get(senderId);
+    const recipient = this.users.get(recipientId);
+    if (
+      !sender ||
+      !recipient ||
+      senderId === recipientId ||
+      recipient.role === 'GUEST' ||
+      recipient.status === 'banned' ||
+      !Number.isSafeInteger(amount) ||
+      amount < 1000 ||
+      sender.gold < amount
+    ) {
+      return null;
+    }
+    sender.goldEarnedTotal ??= this.getGoldEarnedTotal(sender);
+    recipient.goldEarnedTotal ??= this.getGoldEarnedTotal(recipient);
+
+    if (this.mode === 'mongodb') {
+      const debited = await UserModel.findOneAndUpdate(
+        { _id: senderId, gold: { $gte: amount } },
+        {
+          $inc: { gold: -amount },
+          $set: { goldEarnedTotal: sender.goldEarnedTotal },
+        },
+        { new: true },
+      ).lean();
+      if (!debited) return null;
+      sender.gold = debited.gold;
+
+      let credited;
+      try {
+        credited = await UserModel.findOneAndUpdate(
+          {
+            _id: recipientId,
+            role: { $ne: 'GUEST' },
+            status: { $ne: 'banned' },
+          },
+          {
+            $inc: { gold: amount },
+            $set: { goldEarnedTotal: recipient.goldEarnedTotal },
+          },
+          { new: true },
+        ).lean();
+      } catch (error) {
+        const refunded = await UserModel.findOneAndUpdate(
+          { _id: senderId },
+          { $inc: { gold: amount } },
+          { new: true },
+        ).lean();
+        if (!refunded) {
+          throw new Error(
+            'Gold transfer failed and the sender refund was not confirmed',
+          );
+        }
+        sender.gold = refunded.gold;
+        throw error;
+      }
+
+      if (!credited) {
+        const refunded = await UserModel.findOneAndUpdate(
+          { _id: senderId },
+          { $inc: { gold: amount } },
+          { new: true },
+        ).lean();
+        if (!refunded) {
+          throw new Error(
+            'Gold transfer failed and the sender refund was not confirmed',
+          );
+        }
+        sender.gold = refunded.gold;
+        return null;
+      }
+
+      recipient.gold = credited.gold;
+      await Promise.all([
+        this.recordRankedActivity(sender, {}),
+        this.recordRankedActivity(recipient, {}),
+      ]);
+      return { sender, recipient };
+    }
+
+    sender.gold -= amount;
+    recipient.gold += amount;
+    await Promise.all([this.persistUser(sender), this.persistUser(recipient)]);
+    await Promise.all([
+      this.recordRankedActivity(sender, {}),
+      this.recordRankedActivity(recipient, {}),
+    ]);
+    return { sender, recipient };
+  }
+
+  async consumeGifQuota(
+    userId: string,
+  ): Promise<{ allowed: boolean; used: number; limit: number }> {
+    const user = this.users.get(userId);
+    if (!user) return { allowed: false, used: 0, limit: 0 };
+    const today = new Date().toISOString().slice(0, 10);
+    if (user.gifsLastDate !== today) {
+      user.gifsSharedToday = 0;
+      user.gifsLastDate = today;
+    }
+    const allowance = this.getTierAllowance(user.rewardTier);
+    if (user.gifsSharedToday >= allowance.gifsPerDay) {
+      return {
+        allowed: false,
+        used: user.gifsSharedToday,
+        limit: allowance.gifsPerDay,
+      };
+    }
+    user.gifsSharedToday += 1;
+    user.gifsShared += 1;
+    user.rankingPoints += 5;
+    user.rewardTier = computeTierForPoints(
+      user.rankingPoints,
+      this.rewardConfig.tiers,
+    );
+    this.evaluateAchievements(user);
+    await this.persistUser(user);
+    return {
+      allowed: true,
+      used: user.gifsSharedToday,
+      limit: allowance.gifsPerDay,
+    };
+  }
+
+  // --- Config & Permissions ---
+  getRewardConfig(): RewardConfigData {
+    return this.rewardConfig;
+  }
+
+  async updateRewardConfig(next: RewardConfigData): Promise<RewardConfigData> {
+    this.rewardConfig = next;
+    await this.persistSingleton('rewardConfig', next);
+    return this.rewardConfig;
+  }
+
+  getSiteSettings(): SiteSettingsData {
+    return this.siteSettings;
+  }
+
+  getFmRadioStation(): FmRadioStation {
+    return { ...this.fmRadioStation };
+  }
+
+  async setFmRadioStation(
+    station: Omit<FmRadioStation, 'updatedAt'>,
+  ): Promise<FmRadioStation> {
+    this.fmRadioStation = {
+      ...station,
+      updatedAt: new Date().toISOString(),
+    };
+    await this.persistSingleton('fmRadioStation', this.fmRadioStation);
+    return this.getFmRadioStation();
+  }
+
+  async updateSiteSettings(next: SiteSettingsData): Promise<SiteSettingsData> {
+    this.siteSettings = next;
+    await this.persistSingleton('siteSettings', next);
+    return this.siteSettings;
+  }
+
+  getStaffRoomSecretConfig(): {
+    passwordHash: string;
+    version: number;
+  } | null {
+    return this.staffRoomSecret ? { ...this.staffRoomSecret } : null;
+  }
+
+  async setStaffRoomSecretHash(passwordHash: string): Promise<void> {
+    const next = {
+      passwordHash,
+      version: (this.staffRoomSecret?.version ?? 0) + 1,
+    };
+    await this.persistSingleton('staffRoomSecret', next);
+    this.staffRoomSecret = next;
+  }
+
+  getAchievements(): AchievementDef[] {
+    return this.achievements;
+  }
+
+  getRewardNotificationCounts(
+    userId: string,
+  ): { unseenCount: number; unclaimedCount: number } | null {
+    const user = this.users.get(userId);
+    if (!user) return null;
+
+    const unlocked = user.unlockedAchievements ?? [];
+    const claimed = new Set(user.claimedAchievementIds ?? []);
+    const seen = new Set(user.seenAchievementIds ?? []);
+    return {
+      unseenCount: unlocked.filter((id) => !seen.has(id)).length,
+      unclaimedCount: unlocked.filter((id) => !claimed.has(id)).length,
+    };
+  }
+
+  async markAchievementsSeen(userId: string): Promise<boolean> {
+    const user = this.users.get(userId);
+    if (!user) return false;
+
+    const seen = new Set(user.seenAchievementIds ?? []);
+    const previousCount = seen.size;
+    for (const id of user.unlockedAchievements ?? []) seen.add(id);
+    if (seen.size === previousCount) return true;
+
+    user.seenAchievementIds = [...seen];
+    await this.persistUser(user);
+    return true;
+  }
+
+  async claimAchievement(
+    userId: string,
+    achievementId: string,
+  ): Promise<
+    | { status: 'claimed'; user: UserRecord; awardedGold: number }
+    | { status: 'already_claimed' | 'not_unlocked' | 'not_found' }
+  > {
+    const user = this.users.get(userId);
+    const achievement = this.achievements.find(
+      (item) => item.id === achievementId,
+    );
+    if (!achievement) return { status: 'not_found' };
+    if (!user) return { status: 'not_unlocked' };
+    if (!(user.unlockedAchievements ?? []).includes(achievementId)) {
+      return { status: 'not_unlocked' };
+    }
+
+    const claimed = user.claimedAchievementIds ?? [];
+    if (claimed.includes(achievementId)) {
+      return { status: 'already_claimed' };
+    }
+
+    const awardedGold = achievement.goldBonus;
+    user.claimedAchievementIds = [...claimed, achievementId];
+    user.goldEarnedTotal = this.getGoldEarnedTotal(user) + awardedGold;
+    user.gold += awardedGold;
+    user.rankingPoints += awardedGold;
+    user.rewardTier = computeTierForPoints(
+      user.rankingPoints,
+      this.rewardConfig.tiers,
+    );
+    this.evaluateAchievements(user);
+    await this.persistUser(user);
+    await this.recordRankedActivity(user, {});
+    return { status: 'claimed', user, awardedGold };
+  }
+
+  getPermissionMatrix(): PermissionMatrixEntry[] {
+    return this.permissionMatrix;
+  }
+
+  async updatePermissionMatrix(
+    next: PermissionMatrixEntry[],
+  ): Promise<PermissionMatrixEntry[]> {
+    this.permissionMatrix = next;
+    await this.persistSingleton('permissionMatrix', next);
+    return this.permissionMatrix;
+  }
+
+  // --- Private Messaging (100-message cap per conversation) ---
+  listConversationsForUser(userId: string): Array<{
+    conversationId: string;
+    peer: PublicUserSummary;
+    unreadCount: number;
+    lastMessageText: string;
+    lastMessageAt: string;
+  }> {
+    const results: Array<{
+      conversationId: string;
+      peer: PublicUserSummary;
+      unreadCount: number;
+      lastMessageText: string;
+      lastMessageAt: string;
+    }> = [];
+
+    for (const conv of this.conversations.values()) {
+      if (!conv.participants.includes(userId)) continue;
+      const peerId = conv.participants.find((p) => p !== userId);
+      if (!peerId) continue;
+      const peer = this.users.get(peerId);
+      if (!peer) continue;
+
+      const clearedAt = conv.clearedBefore[userId];
+      const msgs = (this.pmMessages.get(conv.id) ?? []).filter(
+        (m) => !clearedAt || m.createdAt > clearedAt,
+      );
+      const lastMsg = msgs[msgs.length - 1];
+
+      results.push({
+        conversationId: conv.id,
+        peer: toPublicUser(peer),
+        unreadCount: conv.unreadCounts[userId] ?? 0,
+        lastMessageText: lastMsg ? lastMsg.text : 'No messages yet',
+        lastMessageAt: lastMsg ? lastMsg.createdAt : conv.updatedAt,
+      });
+    }
+
+    return results.sort((a, b) =>
+      b.lastMessageAt.localeCompare(a.lastMessageAt),
+    );
+  }
+
+  getConversationMessages(
+    userId: string,
+    peerId: string,
+  ): PrivateMessageItem[] {
+    const convId = makeConversationId(userId, peerId);
+    const conv = this.conversations.get(convId);
+    const all = this.pmMessages.get(convId) ?? [];
+    const clearedAt = conv?.clearedBefore[userId];
+    return all
+      .filter((m) => !clearedAt || m.createdAt > clearedAt)
+      .slice(-MAX_PM_MESSAGES_PER_CONVERSATION);
+  }
+
+  async addPrivateMessage(
+    senderId: string,
+    recipientId: string,
+    text: string,
+    attachments: PrivateMessageItem['attachments'] = [],
+  ): Promise<{
+    conversation: PrivateConversationRecord;
+    message: PrivateMessageItem;
+  }> {
+    const convId = makeConversationId(senderId, recipientId);
+    const now = new Date().toISOString();
+
+    let conv = this.conversations.get(convId);
+    if (!conv) {
+      conv = {
+        id: convId,
+        participants: [senderId, recipientId].sort() as [string, string],
+        unreadCounts: { [senderId]: 0, [recipientId]: 0 },
+        clearedBefore: {},
+        lastMessageText: text,
+        lastMessageAt: now,
+        updatedAt: now,
+      };
+    }
+
+    const message: PrivateMessageItem = {
+      id: `pm_${randomUUID()}`,
+      conversationId: convId,
+      senderId,
+      recipientId,
+      text,
+      attachments,
+      createdAt: now,
+    };
+
+    const list = this.pmMessages.get(convId) ?? [];
+    list.push(message);
+
+    let droppedIds: string[] = [];
+    if (list.length > MAX_PM_MESSAGES_PER_CONVERSATION) {
+      const overflow = list.length - MAX_PM_MESSAGES_PER_CONVERSATION;
+      const removed = list.splice(0, overflow);
+      droppedIds = removed.map((m) => m.id);
+    }
+    this.pmMessages.set(convId, list);
+
+    conv.unreadCounts[recipientId] = (conv.unreadCounts[recipientId] ?? 0) + 1;
+    conv.lastMessageText = text || `[${attachments[0]?.kind ?? 'media'}]`;
+    conv.lastMessageAt = now;
+    conv.updatedAt = now;
+    this.conversations.set(convId, conv);
+
+    if (this.mode === 'mongodb') {
+      await PrivateMessageModel.create({ ...message, _id: message.id });
+      if (droppedIds.length > 0) {
+        await PrivateMessageModel.deleteMany({ _id: { $in: droppedIds } });
+      }
+      const { id, ...rest } = conv;
+      await PrivateConversationModel.updateOne(
+        { _id: id },
+        { $set: rest },
+        { upsert: true },
+      );
+    }
+
+    const sender = this.users.get(senderId);
+    if (sender) {
+      await this.updateUser(senderId, (user) => {
+        user.experiencePoints =
+          (user.experiencePoints ?? user.validMessages) + 1;
+        user.lastActiveAt = now;
+      });
+    }
+
+    return { conversation: conv, message };
+  }
+
+  async markConversationRead(
+    userId: string,
+    peerId: string,
+  ): Promise<string | null> {
+    const convId = makeConversationId(userId, peerId);
+    const conv = this.conversations.get(convId);
+    if (!conv) return null;
+    conv.unreadCounts[userId] = 0;
+    const now = new Date().toISOString();
+    const list = this.pmMessages.get(convId) ?? [];
+    for (const msg of list) {
+      if (msg.recipientId === userId && !msg.readAt) {
+        msg.readAt = now;
+      }
+    }
+    if (this.mode === 'mongodb') {
+      await PrivateConversationModel.updateOne(
+        { _id: convId },
+        { $set: { [`unreadCounts.${userId}`]: 0 } },
+      );
+      await PrivateMessageModel.updateMany(
+        {
+          conversationId: convId,
+          recipientId: userId,
+          readAt: { $exists: false },
+        },
+        { $set: { readAt: now } },
+      );
+    }
+    return now;
+  }
+
+  async clearConversationForUser(
+    userId: string,
+    peerId: string,
+  ): Promise<void> {
+    const convId = makeConversationId(userId, peerId);
+    const conv = this.conversations.get(convId);
+    if (!conv) return;
+    const now = new Date().toISOString();
+    conv.clearedBefore[userId] = now;
+    conv.unreadCounts[userId] = 0;
+    if (this.mode === 'mongodb') {
+      await PrivateConversationModel.updateOne(
+        { _id: convId },
+        {
+          $set: {
+            [`clearedBefore.${userId}`]: now,
+            [`unreadCounts.${userId}`]: 0,
+          },
+        },
+      );
+    }
+  }
+
+  getTotalUnreadPmCount(userId: string): number {
+    let total = 0;
+    for (const conv of this.conversations.values()) {
+      if (conv.participants.includes(userId)) {
+        total += conv.unreadCounts[userId] ?? 0;
+      }
+    }
+    return total;
+  }
+
+  // --- Media Metadata & BGM Pool ---
+  listMediaMetadata(): MediaMetadataItem[] {
+    return this.mediaItems.filter((m) => m.status === 'active');
+  }
+
+  getMediaMetadataById(id: string): MediaMetadataItem | undefined {
+    return this.mediaItems.find(
+      (item) => item.id === id && item.status === 'active',
+    );
+  }
+
+  listOwnerMediaMetadata(
+    ownerId: string,
+    mediaType: MediaMetadataItem['mediaType'],
+  ): MediaMetadataItem[] {
+    return this.mediaItems.filter(
+      (item) =>
+        item.ownerId === ownerId &&
+        item.mediaType === mediaType &&
+        item.status === 'active',
+    );
+  }
+
+  getBgmPoolUsageBytes(): number {
+    return this.mediaItems
+      .filter((m) => m.mediaType === 'bgm' && m.status === 'active')
+      .reduce((acc, item) => acc + item.sizeBytes, 0);
+  }
+
+  async registerMediaMetadata(
+    item: MediaMetadataItem,
+  ): Promise<MediaMetadataItem> {
+    if (
+      item.mediaType === 'avatar' ||
+      item.mediaType === 'bgm' ||
+      item.mediaType === 'profile_background'
+    ) {
+      for (const existing of this.mediaItems) {
+        if (
+          existing.ownerId === item.ownerId &&
+          existing.mediaType === item.mediaType &&
+          existing.status === 'active'
+        ) {
+          existing.status = 'removed';
+        }
+      }
+    }
+    this.mediaItems.unshift(item);
+    if (this.mode === 'mongodb') {
+      if (
+        item.mediaType === 'avatar' ||
+        item.mediaType === 'bgm' ||
+        item.mediaType === 'profile_background'
+      ) {
+        await MediaMetadataModel.updateMany(
+          {
+            ownerId: item.ownerId,
+            mediaType: item.mediaType,
+            status: 'active',
+          },
+          { $set: { status: 'removed' } },
+        );
+      }
+      await MediaMetadataModel.create({ ...item, _id: item.id });
+    }
+    return item;
+  }
+
+  async removeMediaMetadata(
+    id: string,
+    ownerId: string,
+  ): Promise<MediaMetadataItem | undefined> {
+    const item = this.mediaItems.find(
+      (media) =>
+        media.id === id &&
+        media.ownerId === ownerId &&
+        media.status === 'active',
+    );
+    if (!item) return undefined;
+
+    if (this.mode === 'mongodb') {
+      await MediaMetadataModel.updateOne(
+        { _id: id, ownerId, status: 'active' },
+        { $set: { status: 'removed' } },
+      );
+    }
+    item.status = 'removed';
+    return item;
+  }
+
+  async removeOwnerBgm(ownerId: string): Promise<void> {
+    for (const existing of this.mediaItems) {
+      if (existing.ownerId === ownerId && existing.mediaType === 'bgm') {
+        existing.status = 'removed';
+      }
+    }
+    if (this.mode === 'mongodb') {
+      await MediaMetadataModel.updateMany(
+        { ownerId, mediaType: 'bgm', status: 'active' },
+        { $set: { status: 'removed' } },
+      );
+    }
+  }
+
+  // --- Reports & Audit Trail ---
+  listReports(): ReportItem[] {
+    return this.reports;
+  }
+
+  async createReport(
+    report: Omit<ReportItem, 'id' | 'createdAt' | 'status'>,
+  ): Promise<ReportItem> {
+    const full: ReportItem = {
+      ...report,
+      actionHistory: report.actionHistory ?? [],
+      id: `rep_${randomUUID().slice(0, 8)}`,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    };
+    this.reports.unshift(full);
+    if (this.mode === 'mongodb') {
+      await ReportModel.create({ ...full, _id: full.id });
+    }
+    return full;
+  }
+
+  async addReportAction(
+    reportId: string,
+    action: Omit<ReportActionItem, 'createdAt'>,
+  ): Promise<ReportItem | null> {
+    const report = this.reports.find((item) => item.id === reportId);
+    if (!report) return null;
+
+    const fullAction: ReportActionItem = {
+      ...action,
+      createdAt: new Date().toISOString(),
+    };
+    report.actionHistory ??= [];
+    report.actionHistory.push(fullAction);
+    if (this.mode === 'mongodb') {
+      await ReportModel.updateOne(
+        { _id: reportId },
+        { $push: { actionHistory: fullAction } },
+      );
+    }
+    return report;
+  }
+
+  async resolveReport(
+    reportId: string,
+    status: 'resolved' | 'dismissed',
+    resolvedBy: string,
+    resolutionNote?: string,
+  ): Promise<ReportItem | null> {
+    const found = this.reports.find((r) => r.id === reportId);
+    if (!found) return null;
+    found.status = status;
+    found.resolvedBy = resolvedBy;
+    found.resolutionNote = resolutionNote;
+    found.resolvedAt = new Date().toISOString();
+    if (this.mode === 'mongodb') {
+      await ReportModel.updateOne(
+        { _id: reportId },
+        {
+          $set: {
+            status,
+            resolvedBy,
+            resolutionNote,
+            resolvedAt: found.resolvedAt,
+          },
+        },
+      );
+    }
+    return found;
+  }
+
+  listAuditEvents(limit = 100): AuditEventItem[] {
+    return this.auditEvents.slice(0, limit);
+  }
+
+  async recordAudit(
+    event: Omit<AuditEventItem, 'id' | 'createdAt'>,
+  ): Promise<AuditEventItem> {
+    const full: AuditEventItem = {
+      ...event,
+      id: `aud_${randomUUID().slice(0, 8)}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.auditEvents.unshift(full);
+    if (this.auditEvents.length > 500) {
+      this.auditEvents.length = 500;
+    }
+    if (this.mode === 'mongodb') {
+      await AuditEventModel.create({ ...full, _id: full.id });
+    }
+    return full;
+  }
+
+  private getDailyRankedScore(activity: RankedDailyActivityRecord): number {
+    const validMessages = Math.min(
+      100,
+      Math.max(0, activity.validPublicMessages),
+    );
+    return validMessages * 0.22;
+  }
+
+  private getRankedActivitiesForRange(
+    userId: string,
+    startDate: string,
+    endDate: string,
+  ): RankedDailyActivityRecord[] {
+    const activities = this.rankedActivityByUser.get(userId) ?? [];
+    let low = 0;
+    let high = activities.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (activities[middle]!.date < startDate) low = middle + 1;
+      else high = middle;
+    }
+    const startIndex = low;
+    while (low < activities.length && activities[low]!.date <= endDate) {
+      low += 1;
+    }
+    return activities.slice(startIndex, low);
+  }
+
+  private getRankedDailyScoreForRange(
+    user: UserRecord,
+    startDate: string,
+    endDate: string,
+  ): number {
+    let score = 0;
+    for (const activity of this.getRankedActivitiesForRange(
+      user.id,
+      startDate,
+      endDate,
+    )) {
+      score += this.getDailyRankedScore(activity);
+    }
+
+    const streakDates = new Set<string>();
+    const checkinDates = new Set(user.dailyCheckinDates ?? []);
+    if (user.dailyCheckinDate) checkinDates.add(user.dailyCheckinDate);
+    for (const checkinDate of checkinDates) {
+      if (!isUtcDateKey(checkinDate)) continue;
+      if (checkinDate >= startDate && checkinDate <= endDate) {
+        streakDates.add(checkinDate);
+      }
+      const followingDate = addUtcDays(checkinDate, 1);
+      if (followingDate >= startDate && followingDate <= endDate) {
+        streakDates.add(followingDate);
+      }
+    }
+    for (const date of streakDates) {
+      score += getStreakAtDate(user, date) * 0.55;
+    }
+    return score;
+  }
+
+  private getRankedGiftValueForRange(
+    userId: string,
+    startDate: string,
+    endDate: string,
+  ): number {
+    let giftValue = 0;
+    for (const activity of this.getRankedActivitiesForRange(
+      userId,
+      startDate,
+      endDate,
+    )) {
+      giftValue += activity.giftValueReceived;
+    }
+    return giftValue;
+  }
+
+  private getRankedActivitySum(
+    userId: string,
+    startDate: string,
+    endDate: string,
+    field: 'validPublicMessages' | 'xpMessages',
+  ): number {
+    let total = 0;
+    for (const activity of this.getRankedActivitiesForRange(
+      userId,
+      startDate,
+      endDate,
+    )) {
+      total += activity[field];
+    }
+    return total;
+  }
+
+  private getRankedSnapshotAtEnd(
+    userId: string,
+    endDate: string,
+  ): RankedDailyActivityRecord | undefined {
+    const activities = this.rankedActivityByUser.get(userId) ?? [];
+    let low = 0;
+    let high = activities.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (activities[middle]!.date <= endDate) low = middle + 1;
+      else high = middle;
+    }
+    return low === 0 ? undefined : activities[low - 1];
+  }
+
+  private async createRankedPeriodSettlement(
+    periodType: RankedPeriodSettlementRecord['periodType'],
+    periodStart: string,
+    periodEnd: string,
+  ): Promise<RankedPeriodSettlementRecord> {
+    const id = `ranked-${periodType}-${periodStart}`;
+    const existing = this.rankedPeriodSettlements.get(id);
+    if (existing) return existing;
+
+    const awardsByUser = new Map<string, number>();
+    const awardsPerPlace =
+      periodType === 'weekly' ? [100, 50, 25] : [500, 300, 150];
+    for (const category of RANKED_MEDAL_CATEGORIES) {
+      const rankedScores = this.listUsers()
+        .filter((user) => user.status !== 'banned')
+        .map((user) => {
+          const snapshot = this.getRankedSnapshotAtEnd(user.id, periodEnd);
+          let score = 0;
+          switch (category) {
+            case 'gold':
+              score = snapshot?.goldBalance ?? 0;
+              break;
+            case 'chatters':
+              score = this.getRankedActivitySum(
+                user.id,
+                periodStart,
+                periodEnd,
+                'validPublicMessages',
+              );
+              break;
+            case 'xp':
+              score = this.getRankedActivitySum(
+                user.id,
+                periodStart,
+                periodEnd,
+                'xpMessages',
+              );
+              break;
+            case 'level':
+              score = getLevelProgress(
+                snapshot?.experiencePointsTotal ?? 0,
+              ).level;
+              break;
+            case 'streak':
+              score = getPeriodLongestStreak(user, periodStart, periodEnd);
+              break;
+            case 'likes':
+              score = snapshot?.likesReceivedTotal ?? 0;
+              break;
+            case 'gifts':
+              score = snapshot?.giftsReceivedTotal ?? 0;
+              break;
+            default:
+              break;
+          }
+          return { user, score };
+        })
+        .filter((entry) => entry.score > 0)
+        .sort(
+          (a, b) => b.score - a.score || a.user.id.localeCompare(b.user.id),
+        );
+
+      rankedScores.slice(0, 3).forEach(({ user }, index) => {
+        awardsByUser.set(
+          user.id,
+          (awardsByUser.get(user.id) ?? 0) + awardsPerPlace[index]!,
+        );
+      });
+    }
+
+    const settlement: RankedPeriodSettlementRecord = {
+      id,
+      periodType,
+      periodStart,
+      periodEnd,
+      awards: Array.from(awardsByUser, ([userId, points]) => ({
+        userId,
+        points,
+      })),
+    };
+
+    if (this.mode === 'mongodb') {
+      try {
+        const stored = await RankedPeriodSettlementModel.findOneAndUpdate(
+          { _id: id },
+          {
+            $setOnInsert: {
+              periodType,
+              periodStart,
+              periodEnd,
+              awards: settlement.awards,
+            },
+          },
+          { upsert: true, new: true },
+        ).lean();
+        if (stored) settlement.awards = stored.awards;
+      } catch (error) {
+        if (
+          typeof error !== 'object' ||
+          error === null ||
+          !('code' in error) ||
+          error.code !== 11000
+        ) {
+          throw error;
+        }
+        const stored = await RankedPeriodSettlementModel.findById(id).lean();
+        if (!stored) throw error;
+        settlement.awards = stored.awards;
+      }
+    }
+    this.rankedPeriodSettlements.set(id, settlement);
+    return settlement;
+  }
+
+  private async settleCompletedRankedPeriods(today: string): Promise<void> {
+    if (!isUtcDateKey(this.rankedTrackingStartDate)) return;
+
+    const currentWeekStart = getUtcWeekStart(today);
+    let weekStart = getUtcWeekStart(this.rankedTrackingStartDate);
+    if (weekStart < this.rankedTrackingStartDate) {
+      weekStart = addUtcDays(weekStart, 7);
+    }
+    while (addUtcDays(weekStart, 7) <= currentWeekStart) {
+      await this.createRankedPeriodSettlement(
+        'weekly',
+        weekStart,
+        addUtcDays(weekStart, 6),
+      );
+      weekStart = addUtcDays(weekStart, 7);
+    }
+
+    const currentMonthStart = getUtcMonthStart(today);
+    let monthStart = getUtcMonthStart(this.rankedTrackingStartDate);
+    if (monthStart < this.rankedTrackingStartDate) {
+      const [year, month] = monthStart.split('-').map(Number);
+      monthStart = getUtcDateKey(new Date(Date.UTC(year!, month!, 1)));
+    }
+    while (monthStart < currentMonthStart) {
+      const monthEnd = getUtcMonthEnd(monthStart);
+      if (monthEnd < this.rankedTrackingStartDate) {
+        const [year, month] = monthStart.split('-').map(Number);
+        monthStart = getUtcDateKey(new Date(Date.UTC(year!, month!, 1)));
+        continue;
+      }
+      await this.createRankedPeriodSettlement('monthly', monthStart, monthEnd);
+      const [year, month] = monthStart.split('-').map(Number);
+      monthStart = getUtcDateKey(new Date(Date.UTC(year!, month!, 1)));
+    }
+  }
+
+  async getRankedLeaderboard(
+    period: LeaderboardPeriod,
+    referenceDate = new Date(),
+  ) {
+    const today = getUtcDateKey(referenceDate);
+    await this.settleCompletedRankedPeriods(today);
+
+    const currentWeekStart = getUtcWeekStart(today);
+    const currentMonthStart = getUtcMonthStart(today);
+    const previousWeekStart = addUtcDays(currentWeekStart, -7);
+    const previousWeekEnd = addUtcDays(currentWeekStart, -1);
+    const previousMonthEnd = addUtcDays(currentMonthStart, -1);
+    const previousMonthStart = getUtcMonthStart(previousMonthEnd);
+
+    const currentStart =
+      period === 'weekly'
+        ? currentWeekStart
+        : period === 'monthly'
+          ? currentMonthStart
+          : this.rankedTrackingStartDate;
+    const startDate =
+      currentStart < this.rankedTrackingStartDate
+        ? this.rankedTrackingStartDate
+        : currentStart;
+
+    return this.listUsers()
+      .filter((user) => user.status !== 'banned')
+      .map((user) => {
+        let score = this.getRankedDailyScoreForRange(user, startDate, today);
+        if (period === 'weekly') {
+          score +=
+            this.getRankedGiftValueForRange(
+              user.id,
+              previousWeekStart,
+              previousWeekEnd,
+            ) * 0.1;
+          score +=
+            this.rankedPeriodSettlements
+              .get(`ranked-weekly-${previousWeekStart}`)
+              ?.awards.find((award) => award.userId === user.id)?.points ?? 0;
+        } else if (period === 'monthly') {
+          score +=
+            this.getRankedGiftValueForRange(
+              user.id,
+              previousMonthStart,
+              previousMonthEnd,
+            ) * 0.1;
+          score +=
+            this.rankedPeriodSettlements
+              .get(`ranked-monthly-${previousMonthStart}`)
+              ?.awards.find((award) => award.userId === user.id)?.points ?? 0;
+        } else {
+          for (const settlement of this.rankedPeriodSettlements.values()) {
+            score +=
+              settlement.awards.find((award) => award.userId === user.id)
+                ?.points ?? 0;
+          }
+          for (const activity of this.rankedActivityByUser.get(user.id) ?? []) {
+            const activityWeekStart = getUtcWeekStart(activity.date);
+            const activityMonthStart = getUtcMonthStart(activity.date);
+            if (addUtcDays(activityWeekStart, 6) < currentWeekStart) {
+              score += activity.giftValueReceived * 0.1;
+            }
+            if (getUtcMonthEnd(activityMonthStart) < currentMonthStart) {
+              score += activity.giftValueReceived * 0.1;
+            }
+          }
+        }
+
+        return { user: toPublicUser(user), score: roundRankedScore(score) };
+      })
+      .sort((a, b) => b.score - a.score || a.user.id.localeCompare(b.user.id))
+      .map((entry, index) => ({ rank: index + 1, ...entry }));
+  }
+
+  private async getOverallLeaderboard(
+    period: LeaderboardPeriod,
+    referenceDate: Date,
+  ) {
+    const participants = this.listUsers().filter(
+      (user) => user.role !== 'GUEST' && user.status !== 'banned',
+    );
+    const participantIds = new Set(participants.map((user) => user.id));
+    const points = new Map(participants.map((user) => [user.id, 0]));
+    const categories: LeaderboardCategory[] =
+      period === 'all_time'
+        ? [
+            'likes',
+            'gifts',
+            'gold',
+            'chatters',
+            'xp',
+            'level',
+            'ranked',
+            'streak',
+          ]
+        : ['gold', 'chatters', 'xp', 'ranked', 'streak'];
+    const multiplier =
+      period === 'weekly' ? 0.4 : period === 'monthly' ? 0.6 : 0.8;
+
+    for (const category of categories) {
+      const entries =
+        category === 'ranked'
+          ? await this.getRankedLeaderboard(period, referenceDate)
+          : await this.getLeaderboard(category, period, referenceDate);
+      let eligibleRank = 0;
+      for (const entry of entries) {
+        if (!participantIds.has(entry.user.id)) continue;
+        eligibleRank += 1;
+        const reverseRank = participants.length - eligibleRank + 1;
+        points.set(
+          entry.user.id,
+          (points.get(entry.user.id) ?? 0) + reverseRank * multiplier,
+        );
+      }
+    }
+
+    return participants
+      .map((user) => ({
+        user: toPublicUser(user),
+        score: roundRankedScore(points.get(user.id) ?? 0),
+      }))
+      .sort((a, b) => b.score - a.score || a.user.id.localeCompare(b.user.id))
+      .map((entry, index) => ({ rank: index + 1, ...entry }));
+  }
+
+  // --- Leaderboards ---
+  async getLeaderboard(
+    category: LeaderboardCategory,
+    period: LeaderboardPeriod,
+    referenceDate = new Date(),
+  ) {
+    if (category === 'overall') {
+      return this.getOverallLeaderboard(period, referenceDate);
+    }
+    if (category === 'ranked') {
+      return this.getRankedLeaderboard(period, referenceDate);
+    }
+
+    const factor = period === 'weekly' ? 0.22 : period === 'monthly' ? 0.55 : 1;
+    const streakMetrics = new Map<
+      string,
+      ReturnType<typeof getStreakLeaderboardMetrics>
+    >();
+    if (category === 'streak') {
+      for (const user of this.users.values()) {
+        streakMetrics.set(
+          user.id,
+          getStreakLeaderboardMetrics(user, period, referenceDate),
+        );
+      }
+    }
+
+    const getRawMetric = (u: UserRecord): number => {
+      switch (category) {
+        case 'likes':
+          return u.likesReceived;
+        case 'gifts':
+          return this.giftsReceivedByUser.get(u.id) ?? 0;
+        case 'xp':
+          return u.experiencePoints ?? u.validMessages;
+        case 'gold':
+          return u.gold;
+        case 'level':
+          return getLevelProgress(u.experiencePoints ?? u.validMessages).level;
+        case 'chatters':
+          return u.validMessages;
+        case 'streak':
+          return streakMetrics.get(u.id)?.longestStreak ?? 0;
+        default:
+          return 0;
+      }
+    };
+
+    const rows = this.listUsers()
+      .filter((u) => u.status !== 'banned')
+      .map((u) => {
+        const base = getRawMetric(u);
+        const periodScore =
+          category === 'gifts' ||
+          category === 'streak' ||
+          category === 'gold' ||
+          category === 'level'
+            ? base
+            : Math.max(0, Math.round(base * factor));
+        return {
+          user: toPublicUser(u),
+          score: periodScore,
+          ...(category === 'gold'
+            ? {
+                currentGold: u.gold,
+                goldEarnedTotal: this.getGoldEarnedTotal(u),
+              }
+            : {}),
+          ...(category === 'streak'
+            ? {
+                currentStreak: streakMetrics.get(u.id)?.currentStreak ?? 0,
+              }
+            : {}),
+        };
+      })
+      .sort((a, b) => {
+        const scoreDifference = b.score - a.score;
+        if (scoreDifference !== 0 || category !== 'level') {
+          return scoreDifference;
+        }
+        return (
+          (b.user.experiencePoints ?? b.user.validMessages) -
+          (a.user.experiencePoints ?? a.user.validMessages)
+        );
+      })
+      .map((entry, idx) => ({
+        rank: idx + 1,
+        ...entry,
+      }));
+
+    return rows;
+  }
+}
+
+export const dataStore = new DataStore();

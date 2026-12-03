@@ -1,0 +1,663 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  DeleteObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import { config, isR2Configured } from '../config.js';
+
+export const MAX_PUBLIC_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_PUBLIC_AUDIO_BYTES = 5 * 1024 * 1024;
+export const MAX_PUBLIC_VIDEO_BYTES = 20 * 1024 * 1024;
+export const MAX_PUBLIC_CHAT_MEDIA_BYTES = MAX_PUBLIC_VIDEO_BYTES;
+export const MAX_PROFILE_AVATAR_BYTES = 500 * 1024;
+export const MAX_PROFILE_BACKGROUND_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_PROFILE_BACKGROUND_VIDEO_BYTES = 20 * 1024 * 1024;
+export const MAX_PROFILE_BGM_BYTES = 3 * 1024 * 1024;
+
+const imageExtensions = {
+  'image/avif': 'avif',
+  'image/gif': 'gif',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+} as const;
+
+export type PublicImageMimeType = keyof typeof imageExtensions;
+
+const publicChatMediaExtensions = {
+  ...imageExtensions,
+  'audio/aac': 'aac',
+  'audio/flac': 'flac',
+  'audio/mp4': 'm4a',
+  'audio/mpeg': 'mp3',
+  'audio/ogg': 'ogg',
+  'audio/wav': 'wav',
+  'audio/webm': 'webm',
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+} as const;
+
+export type PublicChatMediaMimeType = keyof typeof publicChatMediaExtensions;
+
+export function isPublicChatMediaMimeType(
+  value: string,
+): value is PublicChatMediaMimeType {
+  return Object.prototype.hasOwnProperty.call(publicChatMediaExtensions, value);
+}
+
+export function isPublicImageMimeType(
+  value: string,
+): value is PublicImageMimeType {
+  return Object.prototype.hasOwnProperty.call(imageExtensions, value);
+}
+
+const localImageDirectory = join(process.cwd(), 'uploads', 'public-chat');
+const localProfileBackgroundDirectory = join(
+  process.cwd(),
+  'uploads',
+  'profile-backgrounds',
+);
+const localProfileAvatarDirectory = join(
+  process.cwd(),
+  'uploads',
+  'profile-avatars',
+);
+const profileBgmExtensions = {
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/ogg': 'ogg',
+  'audio/wav': 'wav',
+  'audio/webm': 'webm',
+} as const;
+export type ProfileBgmMimeType = keyof typeof profileBgmExtensions;
+const localProfileBgmDirectory = join(process.cwd(), 'uploads', 'profile-bgm');
+
+export function normalizeProfileBgmMimeType(value: string): string {
+  const normalized = value.toLowerCase().split(';', 1)[0]?.trim() ?? '';
+  if (normalized === 'audio/mp3') return 'audio/mpeg';
+  if (normalized === 'audio/x-wav' || normalized === 'audio/wave') {
+    return 'audio/wav';
+  }
+  if (normalized === 'audio/x-m4a') return 'audio/mp4';
+  return normalized;
+}
+
+export function isProfileBgmMimeType(
+  value: string,
+): value is ProfileBgmMimeType {
+  return Object.prototype.hasOwnProperty.call(profileBgmExtensions, value);
+}
+
+export function detectProfileBgmMimeType(
+  buffer: Buffer,
+): ProfileBgmMimeType | null {
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).equals(Buffer.from('RIFF')) &&
+    buffer.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    return 'audio/wav';
+  }
+  if (
+    buffer.length >= 4 &&
+    buffer.subarray(0, 4).toString('ascii') === 'OggS'
+  ) {
+    return 'audio/ogg';
+  }
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(4, 8).toString('ascii') === 'ftyp'
+  ) {
+    return 'audio/mp4';
+  }
+  if (
+    buffer.length >= 4 &&
+    buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+  ) {
+    return 'audio/webm';
+  }
+  if (
+    (buffer.length >= 3 && buffer.subarray(0, 3).toString('ascii') === 'ID3') ||
+    (buffer.length >= 2 && buffer[0] === 0xff && (buffer[1]! & 0xe0) === 0xe0)
+  ) {
+    return 'audio/mpeg';
+  }
+  return null;
+}
+
+export async function storeProfileBgm(
+  buffer: Buffer,
+  mimeType: ProfileBgmMimeType,
+): Promise<{ id: string; objectKey: string; url: string }> {
+  const id = randomUUID();
+  const objectKey = `profile-bgm/${id}.${profileBgmExtensions[mimeType]}`;
+
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+        Body: buffer,
+        ContentType: mimeType,
+        CacheControl: 'public, max-age=31536000, immutable',
+      }),
+    );
+    return {
+      id,
+      objectKey,
+      url: `${config.R2_PUBLIC_BASE_URL.replace(/\/+$/, '')}/${objectKey}`,
+    };
+  }
+
+  if (config.NODE_ENV === 'production') {
+    throw new Error(
+      'Profile music uploads require Cloudflare R2 configuration in production',
+    );
+  }
+
+  await mkdir(localProfileBgmDirectory, { recursive: true });
+  await writeFile(
+    join(localProfileBgmDirectory, `${id}.${profileBgmExtensions[mimeType]}`),
+    buffer,
+    { flag: 'wx' },
+  );
+  return { id, objectKey, url: `/api/users/bgm/${id}` };
+}
+
+export async function readLocalProfileBgm(
+  id: string,
+  mimeType: ProfileBgmMimeType,
+): Promise<Buffer> {
+  return readFile(
+    join(localProfileBgmDirectory, `${id}.${profileBgmExtensions[mimeType]}`),
+  );
+}
+
+export async function deleteStoredProfileBgm(
+  id: string,
+  objectKey: string,
+  mimeType: ProfileBgmMimeType,
+): Promise<void> {
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new DeleteObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+      }),
+    );
+    return;
+  }
+  await unlink(
+    join(localProfileBgmDirectory, `${id}.${profileBgmExtensions[mimeType]}`),
+  );
+}
+
+const profileBackgroundExtensions = {
+  ...imageExtensions,
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+} as const;
+
+export type ProfileBackgroundMimeType =
+  keyof typeof profileBackgroundExtensions;
+
+export function isProfileBackgroundMimeType(
+  value: string,
+): value is ProfileBackgroundMimeType {
+  return Object.prototype.hasOwnProperty.call(
+    profileBackgroundExtensions,
+    value,
+  );
+}
+
+function createR2Client(): S3Client | null {
+  if (
+    !isR2Configured ||
+    !config.R2_ACCOUNT_ID ||
+    !config.R2_ACCESS_KEY_ID ||
+    !config.R2_SECRET_ACCESS_KEY
+  ) {
+    return null;
+  }
+
+  return new S3Client({
+    region: 'auto',
+    endpoint: `https://${config.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    credentials: {
+      accessKeyId: config.R2_ACCESS_KEY_ID,
+      secretAccessKey: config.R2_SECRET_ACCESS_KEY,
+    },
+  });
+}
+
+const r2Client = createR2Client();
+
+export function detectPublicImageMimeType(
+  buffer: Buffer,
+): PublicImageMimeType | null {
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).equals(Buffer.from('RIFF')) &&
+    buffer.subarray(8, 12).equals(Buffer.from('WEBP'))
+  ) {
+    return 'image/webp';
+  }
+
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(4, 8).equals(Buffer.from('ftyp')) &&
+    (buffer.subarray(8, 12).toString('ascii') === 'avif' ||
+      buffer.subarray(8, 12).toString('ascii') === 'avis')
+  ) {
+    return 'image/avif';
+  }
+
+  if (
+    buffer.length >= 8 &&
+    buffer.subarray(0, 6).toString('ascii').startsWith('GIF8')
+  ) {
+    return 'image/gif';
+  }
+
+  if (
+    buffer.length >= 8 &&
+    buffer
+      .subarray(0, 8)
+      .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return 'image/png';
+  }
+
+  if (
+    buffer.length >= 3 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff
+  ) {
+    return 'image/jpeg';
+  }
+
+  return null;
+}
+
+export function normalizePublicChatMediaMimeType(value: string): string {
+  const normalized = value.toLowerCase().split(';', 1)[0]?.trim() ?? '';
+  if (normalized === 'audio/mp3') return 'audio/mpeg';
+  if (normalized === 'audio/x-wav' || normalized === 'audio/wave') {
+    return 'audio/wav';
+  }
+  if (normalized === 'audio/x-m4a') return 'audio/mp4';
+  if (normalized === 'audio/x-flac') return 'audio/flac';
+  if (normalized === 'video/x-m4v') return 'video/mp4';
+  return normalized;
+}
+
+export function detectPublicChatMediaMimeType(
+  buffer: Buffer,
+  declaredMimeType: string,
+): PublicChatMediaMimeType | null {
+  const declared = normalizePublicChatMediaMimeType(declaredMimeType);
+  if (!isPublicChatMediaMimeType(declared)) return null;
+
+  const imageMimeType = detectPublicImageMimeType(buffer);
+  if (imageMimeType) return declared === imageMimeType ? imageMimeType : null;
+
+  if (declared.startsWith('audio/')) {
+    let detectedAudio: string | null = detectProfileBgmMimeType(buffer);
+    if (
+      !detectedAudio &&
+      buffer.length >= 4 &&
+      buffer.subarray(0, 4).toString('ascii') === 'fLaC'
+    ) {
+      detectedAudio = 'audio/flac';
+    }
+    if (
+      !detectedAudio &&
+      buffer.length >= 2 &&
+      buffer[0] === 0xff &&
+      (buffer[1]! & 0xf6) === 0xf0
+    ) {
+      detectedAudio = 'audio/aac';
+    }
+    return detectedAudio === declared ? declared : null;
+  }
+
+  if (
+    declared === 'video/webm' &&
+    buffer.length >= 4 &&
+    buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+  ) {
+    return declared;
+  }
+
+  if (
+    (declared === 'video/mp4' || declared === 'video/quicktime') &&
+    buffer.length >= 12 &&
+    buffer.subarray(4, 8).toString('ascii') === 'ftyp'
+  ) {
+    const brand = buffer.subarray(8, 12).toString('ascii');
+    if (declared === 'video/quicktime' && brand === 'qt  ') return declared;
+    if (
+      declared === 'video/mp4' &&
+      ['isom', 'iso2', 'mp41', 'mp42', 'avc1', 'M4V '].includes(brand)
+    ) {
+      return declared;
+    }
+  }
+
+  return null;
+}
+
+export async function storeProfileAvatar(
+  buffer: Buffer,
+  mimeType: PublicImageMimeType,
+): Promise<{ id: string; objectKey: string; url: string }> {
+  const id = randomUUID();
+  const objectKey = `profile-avatars/${id}.${imageExtensions[mimeType]}`;
+
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+        Body: buffer,
+        ContentType: mimeType,
+        CacheControl: 'public, max-age=31536000, immutable',
+      }),
+    );
+    return {
+      id,
+      objectKey,
+      url: `${config.R2_PUBLIC_BASE_URL.replace(/\/+$/, '')}/${objectKey}`,
+    };
+  }
+
+  if (config.NODE_ENV === 'production') {
+    throw new Error(
+      'Profile avatar uploads require Cloudflare R2 configuration in production',
+    );
+  }
+
+  await mkdir(localProfileAvatarDirectory, { recursive: true });
+  await writeFile(
+    join(localProfileAvatarDirectory, `${id}.${imageExtensions[mimeType]}`),
+    buffer,
+    { flag: 'wx' },
+  );
+  return { id, objectKey, url: `/api/users/avatar/${id}` };
+}
+
+export async function readLocalProfileAvatar(
+  id: string,
+  mimeType: PublicImageMimeType,
+): Promise<Buffer> {
+  return readFile(
+    join(localProfileAvatarDirectory, `${id}.${imageExtensions[mimeType]}`),
+  );
+}
+
+export async function deleteStoredProfileAvatar(
+  id: string,
+  objectKey: string,
+  mimeType: PublicImageMimeType,
+): Promise<void> {
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new DeleteObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+      }),
+    );
+    return;
+  }
+  await unlink(
+    join(localProfileAvatarDirectory, `${id}.${imageExtensions[mimeType]}`),
+  );
+}
+
+export function detectProfileBackgroundMimeType(
+  buffer: Buffer,
+): ProfileBackgroundMimeType | null {
+  const imageMimeType = detectPublicImageMimeType(buffer);
+  if (imageMimeType) return imageMimeType;
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(4, 8).toString('ascii') === 'ftyp' &&
+    ['isom', 'iso2', 'mp41', 'mp42', 'avc1', 'M4V '].includes(
+      buffer.subarray(8, 12).toString('ascii'),
+    )
+  ) {
+    return 'video/mp4';
+  }
+  if (
+    buffer.length >= 4 &&
+    buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+  ) {
+    return 'video/webm';
+  }
+  return null;
+}
+
+export async function storeProfileBackground(
+  buffer: Buffer,
+  mimeType: ProfileBackgroundMimeType,
+): Promise<{ id: string; objectKey: string; url: string }> {
+  const id = randomUUID();
+  const objectKey = `profile-backgrounds/${id}.${profileBackgroundExtensions[mimeType]}`;
+
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+        Body: buffer,
+        ContentType: mimeType,
+        CacheControl: 'public, max-age=31536000, immutable',
+      }),
+    );
+    return {
+      id,
+      objectKey,
+      url: `${config.R2_PUBLIC_BASE_URL.replace(/\/+$/, '')}/${objectKey}`,
+    };
+  }
+
+  if (config.NODE_ENV === 'production') {
+    throw new Error(
+      'Profile background uploads require Cloudflare R2 configuration in production',
+    );
+  }
+
+  await mkdir(localProfileBackgroundDirectory, { recursive: true });
+  await writeFile(
+    join(
+      localProfileBackgroundDirectory,
+      `${id}.${profileBackgroundExtensions[mimeType]}`,
+    ),
+    buffer,
+    { flag: 'wx' },
+  );
+  return { id, objectKey, url: `/api/users/background/${id}` };
+}
+
+export async function readLocalProfileBackground(
+  id: string,
+  mimeType: ProfileBackgroundMimeType,
+): Promise<Buffer> {
+  return readFile(
+    join(
+      localProfileBackgroundDirectory,
+      `${id}.${profileBackgroundExtensions[mimeType]}`,
+    ),
+  );
+}
+
+export async function deleteStoredProfileBackground(
+  id: string,
+  objectKey: string,
+  mimeType: ProfileBackgroundMimeType,
+): Promise<void> {
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new DeleteObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+      }),
+    );
+    return;
+  }
+  await unlink(
+    join(
+      localProfileBackgroundDirectory,
+      `${id}.${profileBackgroundExtensions[mimeType]}`,
+    ),
+  );
+}
+
+export async function storePublicImage(
+  buffer: Buffer,
+  mimeType: PublicImageMimeType,
+): Promise<{ id: string; objectKey: string; url: string }> {
+  const id = randomUUID();
+  const objectKey = `public-chat/${id}.${imageExtensions[mimeType]}`;
+
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+        Body: buffer,
+        ContentType: mimeType,
+        CacheControl: 'public, max-age=31536000, immutable',
+      }),
+    );
+    return {
+      id,
+      objectKey,
+      url: `${config.R2_PUBLIC_BASE_URL.replace(/\/+$/, '')}/${objectKey}`,
+    };
+  }
+
+  if (config.NODE_ENV === 'production') {
+    throw new Error(
+      'Public media uploads require Cloudflare R2 configuration in production',
+    );
+  }
+
+  await mkdir(localImageDirectory, { recursive: true });
+  await writeFile(
+    join(localImageDirectory, `${id}.${imageExtensions[mimeType]}`),
+    buffer,
+    {
+      flag: 'wx',
+    },
+  );
+
+  return {
+    id,
+    objectKey,
+    url: `/api/chat/media/${id}`,
+  };
+}
+
+export async function storePublicChatMedia(
+  buffer: Buffer,
+  mimeType: PublicChatMediaMimeType,
+): Promise<{ id: string; objectKey: string; url: string }> {
+  const id = randomUUID();
+  const objectKey = `public-chat/${id}.${publicChatMediaExtensions[mimeType]}`;
+
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+        Body: buffer,
+        ContentType: mimeType,
+        CacheControl: 'public, max-age=31536000, immutable',
+      }),
+    );
+    return {
+      id,
+      objectKey,
+      url: `${config.R2_PUBLIC_BASE_URL.replace(/\/+$/, '')}/${objectKey}`,
+    };
+  }
+
+  if (config.NODE_ENV === 'production') {
+    throw new Error(
+      'Public media uploads require Cloudflare R2 configuration in production',
+    );
+  }
+
+  await mkdir(localImageDirectory, { recursive: true });
+  await writeFile(
+    join(localImageDirectory, `${id}.${publicChatMediaExtensions[mimeType]}`),
+    buffer,
+    { flag: 'wx' },
+  );
+  return {
+    id,
+    objectKey,
+    url: `/api/chat/media/${id}`,
+  };
+}
+
+export async function readLocalPublicChatMedia(
+  id: string,
+  mimeType: PublicChatMediaMimeType,
+): Promise<Buffer> {
+  return readFile(
+    join(localImageDirectory, `${id}.${publicChatMediaExtensions[mimeType]}`),
+  );
+}
+
+export async function deleteStoredPublicChatMedia(
+  id: string,
+  objectKey: string,
+  mimeType: PublicChatMediaMimeType,
+): Promise<void> {
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new DeleteObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+      }),
+    );
+    return;
+  }
+  await unlink(
+    join(localImageDirectory, `${id}.${publicChatMediaExtensions[mimeType]}`),
+  );
+}
+
+export async function readLocalPublicImage(
+  id: string,
+  mimeType: PublicImageMimeType,
+): Promise<Buffer> {
+  return readFile(
+    join(localImageDirectory, `${id}.${imageExtensions[mimeType]}`),
+  );
+}
+
+export async function deleteStoredPublicImage(
+  id: string,
+  objectKey: string,
+  mimeType: PublicImageMimeType,
+): Promise<void> {
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new DeleteObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+      }),
+    );
+    return;
+  }
+
+  await unlink(join(localImageDirectory, `${id}.${imageExtensions[mimeType]}`));
+}

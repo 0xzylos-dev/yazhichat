@@ -1,0 +1,354 @@
+import { Router } from 'express';
+import type { Server } from 'socket.io';
+import { z } from 'zod';
+import { isUserMuted, isUserRestricted } from '../domain/permissions.js';
+import {
+  isSafeGiphyMediaUrl,
+  isSafeHttpUrl,
+  parseSafeAttachmentsFromText,
+  SlidingWindowLimiter,
+} from '../domain/security.js';
+import type { MessageAttachment } from '../domain/types.js';
+import {
+  requireAuth,
+  requirePermission,
+  type AuthenticatedRequest,
+} from '../middleware/auth.js';
+import {
+  dataStore,
+  MAX_PM_MESSAGES_PER_CONVERSATION,
+  toPublicUser,
+} from '../store/dataStore.js';
+
+const pmLimiter = new SlidingWindowLimiter();
+
+const pmAttachmentSchema = z
+  .object({
+    kind: z.enum([
+      'sticker',
+      'gif',
+      'image',
+      'audio',
+      'video',
+      'youtube',
+      'link',
+    ]),
+    url: z.string().max(2048).default(''),
+    title: z.string().max(120).optional(),
+    provider: z.literal('giphy').optional(),
+    providerId: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,64}$/)
+      .optional(),
+    attribution: z.string().max(120).optional(),
+    attributionUrl: z.string().url().max(2048).optional(),
+    mimeType: z.string().max(80).optional(),
+    stickerId: z.string().max(64).optional(),
+    position: z.number().int().min(0).max(1000).optional(),
+    youtubeId: z.string().max(20).optional(),
+    previewUrl: z
+      .string()
+      .max(2048)
+      .optional(),
+  })
+  .superRefine((attachment, context) => {
+    if (attachment.provider === 'giphy') {
+      if (
+        !['gif', 'sticker'].includes(attachment.kind) ||
+        !attachment.providerId ||
+        attachment.url
+      ) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Invalid GIPHY attachment',
+          path: ['providerId'],
+        });
+      }
+      if (
+        attachment.attributionUrl &&
+        (!isSafeHttpUrl(attachment.attributionUrl) ||
+          new URL(attachment.attributionUrl).protocol !== 'https:')
+      ) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Invalid GIPHY attribution URL',
+          path: ['attributionUrl'],
+        });
+      }
+      if (
+        attachment.previewUrl &&
+        !isSafeGiphyMediaUrl(attachment.previewUrl)
+      ) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Invalid GIPHY preview URL',
+          path: ['previewUrl'],
+        });
+      }
+      return;
+    }
+
+    if (
+      !attachment.url ||
+      attachment.providerId ||
+      attachment.attribution ||
+      attachment.attributionUrl
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Attachment URL is required',
+        path: ['url'],
+      });
+    }
+  });
+
+const pmStickerSchema = pmAttachmentSchema.refine(
+  (attachment) => attachment.kind === 'sticker',
+  'Sticker attachment required',
+);
+
+const sendPmSchema = z
+  .object({
+    text: z.string().trim().max(1000).default(''),
+    attachment: pmAttachmentSchema.optional(),
+    stickers: z.array(pmStickerSchema).max(10).optional(),
+  })
+  .superRefine((payload, context) => {
+    if (
+      payload.attachment?.kind === 'sticker' &&
+      (payload.stickers?.length ?? 0) >= 10
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Up to 10 stickers are allowed per message',
+        path: ['stickers'],
+      });
+    }
+  });
+
+export function createPmRouter(io: Server): Router {
+  const router = Router();
+
+  router.use(requireAuth, requirePermission('pm:access'));
+
+  router.get('/conversations', (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const conversations = dataStore.listConversationsForUser(auth.sub);
+    const directory = dataStore
+      .listUsers()
+      .filter(
+        (u) =>
+          u.id !== auth.sub &&
+          u.status !== 'banned' &&
+          !dataStore.areUsersIgnoring(auth.sub, u.id),
+      )
+      .map((u) => toPublicUser(u));
+
+    res.json({
+      conversations,
+      directory,
+      maxMessagesPerConversation: MAX_PM_MESSAGES_PER_CONVERSATION,
+      totalUnread: dataStore.getTotalUnreadPmCount(auth.sub),
+    });
+  });
+
+  router.get(
+    '/conversations/:peerId/messages',
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const peerId = String(req.params.peerId);
+      const peer = dataStore.getUserById(peerId);
+      if (!peer) {
+        res.status(404).json({ error: 'Recipient not found' });
+        return;
+      }
+      if (dataStore.areUsersIgnoring(auth.sub, peerId)) {
+        res.status(404).json({ error: 'Conversation unavailable' });
+        return;
+      }
+      if (
+        !dataStore.getUserById(auth.sub)?.preferences.privateChatEnabled ||
+        !peer.preferences.privateChatEnabled
+      ) {
+        res
+          .status(403)
+          .json({ error: 'Private chat is disabled for this account' });
+        return;
+      }
+
+      const readAt = await dataStore.markConversationRead(auth.sub, peerId);
+      if (readAt) {
+        io.to(`user:${peerId}`).emit('pm:read', {
+          readerId: auth.sub,
+          readAt,
+        });
+      }
+      const messages = dataStore.getConversationMessages(auth.sub, peerId);
+
+      res.json({
+        peer: toPublicUser(peer),
+        messages,
+        maxMessagesPerConversation: MAX_PM_MESSAGES_PER_CONVERSATION,
+        totalUnread: dataStore.getTotalUnreadPmCount(auth.sub),
+      });
+    },
+  );
+
+  router.post(
+    '/conversations/:peerId/read',
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const peerId = String(req.params.peerId);
+      const readAt = await dataStore.markConversationRead(auth.sub, peerId);
+      if (readAt) {
+        io.to(`user:${peerId}`).emit('pm:read', {
+          readerId: auth.sub,
+          readAt,
+        });
+      }
+      res.json({
+        ok: true,
+        totalUnread: dataStore.getTotalUnreadPmCount(auth.sub),
+      });
+    },
+  );
+
+  router.post(
+    '/conversations/:peerId/clear',
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const peerId = String(req.params.peerId);
+      await dataStore.clearConversationForUser(auth.sub, peerId);
+      res.json({
+        ok: true,
+        totalUnread: dataStore.getTotalUnreadPmCount(auth.sub),
+      });
+    },
+  );
+
+  router.post(
+    '/conversations/:peerId/messages',
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const sender = dataStore.getUserById(auth.sub);
+      if (!sender) {
+        res.status(401).json({ error: 'Account not found' });
+        return;
+      }
+
+      if (isUserMuted(sender)) {
+        res.status(403).json({
+          error:
+            sender.restrictionReason || 'Your account is temporarily muted',
+        });
+        return;
+      }
+
+      if (isUserRestricted(sender)) {
+        res.status(403).json({
+          error:
+            sender.restrictionReason ||
+            'Your account is temporarily restricted',
+        });
+        return;
+      }
+
+      if (!pmLimiter.consume(`pm:${sender.id}`, 12, 15_000)) {
+        res
+          .status(429)
+          .json({ error: 'Slow down — private message rate limit reached' });
+        return;
+      }
+
+      const peerId = String(req.params.peerId);
+      if (peerId === sender.id) {
+        res
+          .status(400)
+          .json({ error: 'Cannot start a private conversation with yourself' });
+        return;
+      }
+
+      const peer = dataStore.getUserById(peerId);
+      if (!peer || peer.status === 'banned') {
+        res.status(404).json({ error: 'Recipient unavailable' });
+        return;
+      }
+      if (dataStore.areUsersIgnoring(sender.id, peer.id)) {
+        res.status(404).json({ error: 'Recipient unavailable' });
+        return;
+      }
+      if (
+        !sender.preferences.privateChatEnabled ||
+        !peer.preferences.privateChatEnabled
+      ) {
+        res
+          .status(403)
+          .json({ error: 'Private chat is disabled for this account' });
+        return;
+      }
+      if (
+        (sender.childSafety?.privateMessagesFromFriendsOnly ||
+          peer.childSafety?.privateMessagesFromFriendsOnly) &&
+        !dataStore.areFriends(sender.id, peer.id)
+      ) {
+        res.status(403).json({
+          error:
+            'Private messages are limited to accepted friends for this account',
+        });
+        return;
+      }
+
+      const parsed = sendPmSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid private message payload' });
+        return;
+      }
+
+      if (
+        !parsed.data.text &&
+        !parsed.data.attachment &&
+        !parsed.data.stickers?.length
+      ) {
+        res
+          .status(400)
+          .json({ error: 'Message text or attachment is required' });
+        return;
+      }
+
+      const siteSettings = dataStore.getSiteSettings();
+      const attachments: MessageAttachment[] = [];
+      if (parsed.data.attachment) {
+        attachments.push(parsed.data.attachment);
+      }
+      attachments.push(...(parsed.data.stickers ?? []));
+      const autoAttachments = parseSafeAttachmentsFromText(parsed.data.text, {
+        allowExternalMediaUrls: siteSettings.allowExternalMediaUrls,
+        allowYouTubeEmbeds: siteSettings.allowYouTubeEmbeds,
+      });
+      for (const item of autoAttachments) {
+        if (!attachments.some((a) => a.url === item.url)) {
+          attachments.push(item);
+        }
+      }
+
+      const { message } = await dataStore.addPrivateMessage(
+        sender.id,
+        peer.id,
+        parsed.data.text,
+        attachments,
+      );
+
+      const payload = {
+        message,
+        sender: toPublicUser(sender),
+      };
+
+      io.to(`user:${peer.id}`).emit('pm:receive', payload);
+      io.to(`user:${sender.id}`).emit('pm:sent', payload);
+
+      res.status(201).json({ message });
+    },
+  );
+
+  return router;
+}
