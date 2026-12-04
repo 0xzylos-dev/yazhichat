@@ -11,11 +11,14 @@ YazhiChat is a TypeScript pnpm workspace based on the architecture in
 - Cloudflare R2: production object storage for chat uploads; local development uses disk
 - Public chat history, presence and typing state: in-memory state in the single API process
 
-Public and private chat uploads support JPEG, PNG, GIF, WebP, or AVIF photos (up to 10 MB),
-MP3, M4A, OGG, WAV, FLAC, AAC, or WebM audio (up to 5 MB), and MP4, MOV, or WebM video
-(up to 20 MB). Public messages allow up to four uploaded media files. The API validates file
+Public and private chat uploads support JPEG, PNG, GIF, WebP, or AVIF images up to 1.5 MB,
+MP3, M4A, OGG, WAV, FLAC, AAC, or WebM audio up to 3.5 MB, and MP4, MOV, or WebM video up to
+5 MB. Public messages allow up to four uploaded media files. Profile pictures are limited to
+1 MB, profile music to 1.5 MB, and profile backgrounds to 2.5 MB. The API validates file
 signatures and stores binaries outside MongoDB. Global playback continues when navigating between
 the lounge, private messages, and other pages.
+Underage blocks use a signed HttpOnly device cookie instead of a client-provided identifier.
+Clearing browser cookies can reset that device identity; this is not formal age verification.
 The YouTube picker uses the YouTube Data API; set `YOUTUBE_KEY` in the API environment to enable
 searches. The key stays server-side. `YOUTUBE_API_KEY` remains supported as a legacy fallback.
 The GIF picker calls GIPHY directly from the browser. Set separate web keys for the public and
@@ -86,6 +89,9 @@ deployed web origin, `MONGODB_URI` to the database connection string, and
 to match the trusted proxy chain provided by the selected host. For production media uploads,
 configure `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, and
 `R2_PUBLIC_BASE_URL` to use Cloudflare R2. Local development uses `apps/api/uploads/` instead.
+Set `SESSION_SECRET` to a unique random value of at least 32 characters; production startup fails
+when it is missing or uses the development fallback. Generate one with
+`node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`.
 Set `YOUTUBE_KEY` to enable video search in the chat composer. `YOUTUBE_API_KEY` remains supported
 as a legacy fallback.
 

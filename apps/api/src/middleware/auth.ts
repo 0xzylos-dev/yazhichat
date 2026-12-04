@@ -8,10 +8,7 @@ import {
   verifySessionToken,
   type SessionTokenPayload,
 } from '../domain/security.js';
-import {
-  hashDeviceIdentifier,
-  UNDERAGE_BLOCK_REASON,
-} from '../domain/underage.js';
+import { UNDERAGE_BLOCK_REASON } from '../domain/underage.js';
 import type { PermissionKey } from '../domain/types.js';
 import { dataStore } from '../store/dataStore.js';
 
@@ -19,9 +16,12 @@ export interface AuthenticatedRequest extends Request {
   auth?: SessionTokenPayload;
 }
 
-function denyUnderageDevice(req: Request, res: Response): boolean {
-  const deviceHash = hashDeviceIdentifier(req.get('x-device-id'));
-  if (!deviceHash || !dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
+function denyUnderageDevice(res: Response): boolean {
+  const deviceHash = res.locals.underageDeviceHash;
+  if (
+    typeof deviceHash !== 'string' ||
+    !dataStore.getActiveUnderageDeviceBlock(deviceHash)
+  ) {
     return false;
   }
   res.status(403).json({
@@ -45,7 +45,7 @@ export function requireAuth(
   res: Response,
   next: NextFunction,
 ): void {
-  if (denyUnderageDevice(req, res)) return;
+  if (denyUnderageDevice(res)) return;
   const token = extractTokenFromHeader(req.headers.authorization);
   if (!token) {
     res.status(401).json({ error: 'Authentication required' });
@@ -123,7 +123,7 @@ export function optionalAuth(
   res: Response,
   next: NextFunction,
 ): void {
-  if (denyUnderageDevice(req, res)) return;
+  if (denyUnderageDevice(res)) return;
   const token = extractTokenFromHeader(req.headers.authorization);
   if (token) {
     const payload = verifySessionToken(token);

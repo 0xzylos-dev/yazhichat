@@ -22,6 +22,20 @@ import {
 
 const pmLimiter = new SlidingWindowLimiter();
 
+function isSafePmAttachmentUrl(value: string): boolean {
+  const isSameOriginPath =
+    value.startsWith('/') &&
+    !value.startsWith('//') &&
+    !value.includes('\\') &&
+    !value.includes('#') &&
+    ![...value].some((character) => {
+      const codePoint = character.codePointAt(0) ?? 0;
+      return codePoint < 32 || codePoint === 127;
+    });
+
+  return isSafeHttpUrl(value) || isSameOriginPath;
+}
+
 const pmAttachmentSchema = z
   .object({
     kind: z.enum([
@@ -77,7 +91,8 @@ const pmAttachmentSchema = z
       }
       if (
         attachment.previewUrl &&
-        !isSafeGiphyMediaUrl(attachment.previewUrl)
+        (!isSafeGiphyMediaUrl(attachment.previewUrl) ||
+          !isSafePmAttachmentUrl(attachment.previewUrl))
       ) {
         context.addIssue({
           code: 'custom',
@@ -98,6 +113,26 @@ const pmAttachmentSchema = z
         code: 'custom',
         message: 'Attachment URL is required',
         path: ['url'],
+      });
+    }
+
+    if (attachment.url && !isSafePmAttachmentUrl(attachment.url)) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Attachment URL must use HTTP(S) or a same-origin path',
+        path: ['url'],
+      });
+    }
+
+    if (
+      attachment.previewUrl &&
+      !isSafePmAttachmentUrl(attachment.previewUrl)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message:
+          'Attachment preview URL must use HTTP(S) or a same-origin path',
+        path: ['previewUrl'],
       });
     }
   });

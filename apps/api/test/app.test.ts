@@ -11,7 +11,7 @@ describe('avatar ring verification seed data', () => {
   it('creates users and lounge messages for each ring color group', () => {
     const users = createSeedUsers();
     const demoUsers = users.filter((user) =>
-      user.id.startsWith('usr_avatar_test_'),
+      user.id.startsWith('usr_avatar_test_') && !user.id.includes('_vip_'),
     );
     const messages = createSeedPublicMessages(users).filter((message) =>
       message.id.startsWith('pub_seed_avatar_ring_'),

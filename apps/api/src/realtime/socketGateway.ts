@@ -1,4 +1,5 @@
 import type { Server, Socket } from 'socket.io';
+import { config } from '../config.js';
 import {
   canActOnTarget,
   hasPermission,
@@ -15,6 +16,7 @@ import {
 import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
 import {
   hashDeviceIdentifier,
+  readSignedDeviceCookie,
   UNDERAGE_BLOCK_REASON,
 } from '../domain/underage.js';
 import { getPublicChatDisplayPreferences } from '../domain/types.js';
@@ -40,16 +42,21 @@ interface AuthedSocket extends Socket {
 
 export function attachSocketGateway(io: Server): void {
   io.use((socket: AuthedSocket, next) => {
-    const deviceHash = hashDeviceIdentifier(
-      typeof socket.handshake.auth?.deviceId === 'string'
-        ? socket.handshake.auth.deviceId
-        : undefined,
+    const cookieHeader = socket.handshake.headers.cookie;
+    const deviceId = readSignedDeviceCookie(
+      typeof cookieHeader === 'string' ? cookieHeader : undefined,
+      config.SESSION_SECRET,
     );
-    if (deviceHash && dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
+    const deviceHash = hashDeviceIdentifier(deviceId ?? undefined);
+    if (!deviceHash) {
+      next(new Error('Signed device cookie required'));
+      return;
+    }
+    if (dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
       next(new Error(UNDERAGE_BLOCK_REASON));
       return;
     }
-    socket.data.deviceHash = deviceHash ?? undefined;
+    socket.data.deviceHash = deviceHash;
 
     const token =
       typeof socket.handshake.auth?.token === 'string'
@@ -58,23 +65,26 @@ export function attachSocketGateway(io: Server): void {
 
     if (token) {
       const payload = verifySessionToken(token);
-      if (payload) {
-        if (!payload.isGuest) {
-          const user = dataStore.getUserById(payload.sub);
-          if (
-            user &&
-            user.status !== 'banned' &&
-            !isUserKicked(user) &&
-            !isUserRestricted(user)
-          ) {
-            payload.role = user.role;
-            payload.username = user.username;
-            socket.data.session = payload;
-          }
-        } else {
-          socket.data.session = payload;
-        }
+      if (!payload) {
+        next(new Error('Invalid or revoked session'));
+        return;
       }
+      if (!payload.isGuest) {
+        const user = dataStore.getUserById(payload.sub);
+        if (
+          !user ||
+          payload.authVersion !== (user.authVersion ?? 0) ||
+          user.status === 'banned' ||
+          isUserKicked(user) ||
+          isUserRestricted(user)
+        ) {
+          next(new Error('Invalid or revoked session'));
+          return;
+        }
+        payload.role = user.role;
+        payload.username = user.username;
+      }
+      socket.data.session = payload;
     }
     next();
   });
@@ -88,6 +98,7 @@ export function attachSocketGateway(io: Server): void {
     }
 
     if (session) {
+      void socket.join(`auth-user:${session.sub}`);
       const staffRoomAllowed = canAccessStaffRoom(session);
       if (!maintenanceMode || staffRoomAllowed) {
         void socket.join(`user:${session.sub}`);

@@ -2,10 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { getPublicChatDisplayPreferences } from '../domain/types.js';
 import type {
   MentionRef,
-  MessageAttachment,
   OnlineUserPresence,
   PublicMessage,
-  ReplyRef,
   UserRecord,
 } from '../domain/types.js';
 import { createSeedPublicMessages } from '../store/seedData.js';

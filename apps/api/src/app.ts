@@ -7,7 +7,9 @@ import mongoose from 'mongoose';
 import type { Server } from 'socket.io';
 import { config } from './config.js';
 import {
+  createSignedDeviceCookie,
   hashDeviceIdentifier,
+  readSignedDeviceCookie,
   UNDERAGE_BLOCK_REASON,
 } from './domain/underage.js';
 import { publicRoom } from './realtime/publicRoom.js';
@@ -80,6 +82,7 @@ export function createApp(io?: Server): Application {
     cors({
       origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      credentials: true,
     }),
   );
   app.use(express.json({ limit: '512kb' }));
@@ -90,11 +93,31 @@ export function createApp(io?: Server): Application {
       limit: 240,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
+      skip: () => config.NODE_ENV === 'test',
     }),
   );
   app.use('/api', (req, res, next) => {
-    const deviceHash = hashDeviceIdentifier(req.get('x-device-id'));
-    if (deviceHash && dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
+    let deviceId = readSignedDeviceCookie(
+      req.get('cookie'),
+      config.SESSION_SECRET,
+    );
+    if (!deviceId) {
+      const issued = createSignedDeviceCookie(config.SESSION_SECRET);
+      deviceId = issued.deviceId;
+      const sameSite = config.NODE_ENV === 'production' ? 'None' : 'Lax';
+      const secure = config.NODE_ENV === 'production' ? '; Secure' : '';
+      res.append(
+        'Set-Cookie',
+        `yazhichat_device=${issued.cookieValue}; Path=/; Max-Age=315360000; HttpOnly; SameSite=${sameSite}${secure}`,
+      );
+    }
+
+    const deviceHash = hashDeviceIdentifier(deviceId);
+    if (!deviceHash) {
+      throw new Error('Could not establish a valid underage-device identity');
+    }
+    res.locals.underageDeviceHash = deviceHash;
+    if (dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
       res.status(403).json({
         error: UNDERAGE_BLOCK_REASON,
         status: 'underage_banned',

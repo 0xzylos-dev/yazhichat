@@ -49,7 +49,6 @@ import { StaffLoungeView } from './components/StaffLoungeView';
 import { TemporaryAccessScreen } from './components/TemporaryAccessScreen';
 import {
   apiRequest,
-  getBrowserDeviceId,
   getSocketBaseUrl,
   getTemporaryAccessInfo,
   persistTemporaryAccessInfo,
@@ -1093,7 +1092,8 @@ export function App() {
     if (!session) return;
 
     const nextSocket = io(getSocketBaseUrl(), {
-      auth: { token: session.token, deviceId: getBrowserDeviceId() },
+      withCredentials: true,
+      auth: { token: session.token },
     });
     let kickNoticeShown = false;
     setSocket(nextSocket);

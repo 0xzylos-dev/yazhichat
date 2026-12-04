@@ -12,48 +12,6 @@ export interface ApiErrorData {
 }
 
 const TEMPORARY_ACCESS_STORAGE_KEY = 'yazhichat_temporary_access_v1';
-const DEVICE_ID_STORAGE_KEY = 'yazhichat_device_id_v1';
-
-function createBrowserDeviceId(): string {
-  const browserCrypto = globalThis.crypto;
-  if (!browserCrypto) {
-    throw new Error('Secure browser ID generation is unavailable.');
-  }
-  if (typeof browserCrypto.randomUUID === 'function') {
-    return browserCrypto.randomUUID();
-  }
-  if (typeof browserCrypto.getRandomValues !== 'function') {
-    throw new Error('Secure browser ID generation is unavailable.');
-  }
-
-  const bytes = browserCrypto.getRandomValues(new Uint8Array(16));
-  const versionByte = bytes[6];
-  const variantByte = bytes[8];
-  if (versionByte === undefined || variantByte === undefined) {
-    throw new Error('Secure browser ID generation failed.');
-  }
-  bytes[6] = (versionByte & 0x0f) | 0x40;
-  bytes[8] = (variantByte & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-export function getBrowserDeviceId(): string {
-  const saved = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
-  if (
-    saved &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      saved,
-    )
-  ) {
-    return saved;
-  }
-  const deviceId = createBrowserDeviceId();
-  localStorage.setItem(DEVICE_ID_STORAGE_KEY, deviceId);
-  return deviceId;
-}
 
 export class ApiError extends Error {
   status: number;
@@ -146,13 +104,10 @@ export async function apiRequest<T>(
   if (options.token) {
     headers['Authorization'] = `Bearer ${options.token}`;
   }
-  if (typeof window !== 'undefined') {
-    headers['X-Device-ID'] = getBrowserDeviceId();
-  }
-
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method: options.method ?? 'GET',
     headers,
+    credentials: 'include',
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     signal: options.signal,
   });
@@ -178,12 +133,12 @@ export async function apiUpload<T>(
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
-      'X-Device-ID': getBrowserDeviceId(),
       'Content-Type': 'application/octet-stream',
       'X-File-Name': encodeURIComponent(file.name),
       'X-File-Type': file.type,
       ...extraHeaders,
     },
+    credentials: 'include',
     body: file,
   });
 

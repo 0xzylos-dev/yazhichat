@@ -20,6 +20,7 @@ const io = new Server(httpServer, {
   path: SOCKET_IO_PATH,
   cors: {
     origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
+    credentials: true,
   },
   maxHttpBufferSize: 1_000_000,
 });

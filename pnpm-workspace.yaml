@@ -1,4 +1,6 @@
 packages:
   - apps/*
+overrides:
+  ws: 8.23.0
 allowBuilds:
   esbuild: true

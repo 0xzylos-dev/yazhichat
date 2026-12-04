@@ -1,6 +1,10 @@
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
+import {
+  createSignedDeviceCookie,
+  readSignedDeviceCookie,
+} from './domain/underage.js';
 import { dataStore } from './store/dataStore.js';
 
 const app = createApp();
@@ -53,20 +57,41 @@ describe('Underage access controls', () => {
     expect(guestMe.body.user.gender).toBe('PREFER_NOT_TO_SAY');
   });
 
+  it('rejects tampered signed device cookies', () => {
+    const secret = 'test-secret-for-underage-cookie';
+    const issued = createSignedDeviceCookie(secret);
+    const signature = issued.cookieValue.slice(issued.deviceId.length + 1);
+    const tamperedSignature = `${signature.startsWith('a') ? 'b' : 'a'}${signature.slice(1)}`;
+
+    expect(
+      readSignedDeviceCookie(
+        `yazhichat_device=${issued.cookieValue}`,
+        secret,
+      ),
+    ).toBe(issued.deviceId);
+    expect(
+      readSignedDeviceCookie(
+        `yazhichat_device=${issued.deviceId}.${tamperedSignature}`,
+        secret,
+      ),
+    ).toBeNull();
+  });
+
   it('permanently blocks a confirmed underage device until owner restoration', async () => {
-    const deviceId = '11111111-1111-4111-8111-111111111111';
-    const confirmation = await request(app)
+    const underageAgent = request.agent(app);
+    const ownerAgent = request.agent(app);
+    const confirmation = await underageAgent
       .post('/api/auth/underage-block')
-      .set('X-Device-ID', deviceId)
       .send({ source: 'guest', confirmed: true });
 
     expect(confirmation.status).toBe(403);
     expect(confirmation.body.status).toBe('underage_banned');
     expect(confirmation.body.permanent).toBe(true);
+    expect(confirmation.headers['set-cookie']?.[0]).toContain('HttpOnly');
 
-    const blockedGuest = await request(app)
+    const blockedGuest = await underageAgent
       .post('/api/auth/guest')
-      .set('X-Device-ID', deviceId)
+      .set('X-Device-ID', '22222222-2222-4222-8222-222222222222')
       .send({
         nickname: 'Underage guest',
         ageRange: '18-24',
@@ -75,9 +100,8 @@ describe('Underage access controls', () => {
     expect(blockedGuest.status).toBe(403);
     expect(blockedGuest.body.status).toBe('underage_banned');
 
-    const blockedRegistration = await request(app)
+    const blockedRegistration = await underageAgent
       .post('/api/auth/register')
-      .set('X-Device-ID', deviceId)
       .send({
         username: 'blockedadult',
         email: 'blockedadult@example.test',
@@ -88,18 +112,16 @@ describe('Underage access controls', () => {
     expect(blockedRegistration.status).toBe(403);
     expect(blockedRegistration.body.status).toBe('underage_banned');
 
-    const blockedApi = await request(app)
-      .get('/api/health/live')
-      .set('X-Device-ID', deviceId);
+    const blockedApi = await underageAgent.get('/api/health/live');
     expect(blockedApi.status).toBe(403);
     expect(blockedApi.body.status).toBe('underage_banned');
 
-    const ownerLogin = await request(app)
+    const ownerLogin = await ownerAgent
       .post('/api/auth/login')
       .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
     expect(ownerLogin.status).toBe(200);
     const ownerToken = ownerLogin.body.token as string;
-    const blocks = await request(app)
+    const blocks = await ownerAgent
       .get('/api/moderation/underage-blocks')
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(blocks.status).toBe(200);
@@ -111,20 +133,17 @@ describe('Underage access controls', () => {
     expect(block.source).toBe('guest');
     expect(blocks.body.blocks[0]).not.toHaveProperty('deviceHash');
 
-    const restored = await request(app)
+    const restored = await ownerAgent
       .post(`/api/moderation/underage-blocks/${block.id}/restore`)
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(restored.status).toBe(200);
 
-    const accessCheck = await request(app)
-      .get('/api/auth/access-check')
-      .set('X-Device-ID', deviceId);
+    const accessCheck = await underageAgent.get('/api/auth/access-check');
     expect(accessCheck.status).toBe(200);
     expect(accessCheck.body.access).toBe('allowed');
 
-    const restoredGuest = await request(app)
+    const restoredGuest = await underageAgent
       .post('/api/auth/guest')
-      .set('X-Device-ID', deviceId)
       .send({
         nickname: 'Restored guest',
         ageRange: '18-24',

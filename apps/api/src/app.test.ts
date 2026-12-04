@@ -550,6 +550,23 @@ describe('YazhiChat API architecture & permissions', () => {
     }
   });
 
+  it('rate limits repeated login failures by IP and account identifier', async () => {
+    const loginApp = createApp();
+    const identifier = `login-limit-${Date.now()}`;
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const response = await request(loginApp)
+        .post('/api/auth/login')
+        .send({ identifier, password: 'incorrect-password' });
+      expect(response.status).toBe(401);
+    }
+
+    const limited = await request(loginApp)
+      .post('/api/auth/login')
+      .send({ identifier, password: 'incorrect-password' });
+    expect(limited.status).toBe(429);
+  });
+
   it('stores GIPHY message metadata and cached media previews', async () => {
     const login = await request(app)
       .post('/api/auth/login')
@@ -669,6 +686,28 @@ describe('YazhiChat API architecture & permissions', () => {
       previewUrl: 'https://media.giphy.com/media/privateGif789/giphy.gif',
       attribution: 'GIPHY Artist',
     });
+
+    const unsafePrivateAttachment = await request(app)
+      .post('/api/pm/conversations/usr_reg_1/messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        text: '',
+        attachment: { kind: 'link', url: 'javascript:alert(1)' },
+      });
+    expect(unsafePrivateAttachment.status).toBe(400);
+
+    const unsafePrivatePreview = await request(app)
+      .post('/api/pm/conversations/usr_reg_1/messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        text: '',
+        attachment: {
+          kind: 'link',
+          url: 'https://example.com/',
+          previewUrl: 'data:text/html,<script>alert(1)</script>',
+        },
+      });
+    expect(unsafePrivatePreview.status).toBe(400);
 
     const privateStickerSent = await request(app)
       .post('/api/pm/conversations/usr_reg_1/messages')

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Router, type Request, type Response } from 'express';
+import { Router, type Response } from 'express';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
 import {
@@ -15,10 +16,7 @@ import {
   signSessionToken,
   verifyPassword,
 } from '../domain/security.js';
-import {
-  hashDeviceIdentifier,
-  UNDERAGE_BLOCK_REASON,
-} from '../domain/underage.js';
+import { UNDERAGE_BLOCK_REASON } from '../domain/underage.js';
 import type { PublicUserSummary, UserRecord } from '../domain/types.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
@@ -92,8 +90,9 @@ const underageBlockSchema = z.object({
   confirmed: z.literal(true),
 });
 
-function getDeviceHash(req: Request): string | null {
-  return hashDeviceIdentifier(req.get('x-device-id'));
+function getDeviceHash(res: Response): string | null {
+  const deviceHash = res.locals.underageDeviceHash;
+  return typeof deviceHash === 'string' ? deviceHash : null;
 }
 
 function sendUnderageBlock(res: Response): void {
@@ -106,10 +105,9 @@ function sendUnderageBlock(res: Response): void {
 }
 
 async function denyBlockedDevice(
-  req: Request,
   res: Response,
 ): Promise<boolean> {
-  const deviceHash = getDeviceHash(req);
+  const deviceHash = getDeviceHash(res);
   if (!deviceHash || !dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
     return false;
   }
@@ -129,6 +127,39 @@ const changePasswordSchema = z.object({
 
 const staffRoomLoginLimiter = new SlidingWindowLimiter();
 const dummyAccountPasswordHash = hashPassword('invalid-account-password');
+
+const loginIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 100,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  handler: (_req, res) => {
+    res
+      .status(429)
+      .json({ error: 'Too many sign-in attempts. Try again later.' });
+  },
+});
+
+const loginAccountIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => {
+    const body = req.body as Record<string, unknown> | undefined;
+    const identifier = [body?.identifier, body?.email, body?.username].find(
+      (value): value is string => typeof value === 'string',
+    );
+    return `${ipKeyGenerator(req.ip ?? '127.0.0.1')}:${(identifier ?? 'invalid').trim().toLowerCase().slice(0, 100)}`;
+  },
+  handler: (_req, res) => {
+    res
+      .status(429)
+      .json({ error: 'Too many sign-in attempts. Try again later.' });
+  },
+});
 
 function buildSessionPayload(
   user: PublicUserSummary,
@@ -158,7 +189,7 @@ export function createAuthRouter(io: Server): Router {
   const router = Router();
 
   router.get('/access-check', async (req, res) => {
-    if (await denyBlockedDevice(req, res)) return;
+    if (await denyBlockedDevice(res)) return;
     res.json({ access: 'allowed' });
   });
 
@@ -169,11 +200,11 @@ export function createAuthRouter(io: Server): Router {
       return;
     }
 
-    const deviceHash = getDeviceHash(req);
+    const deviceHash = getDeviceHash(res);
     if (!deviceHash) {
       res
         .status(400)
-        .json({ error: 'A browser device identifier is required' });
+        .json({ error: 'A signed device cookie is required' });
       return;
     }
 
@@ -183,7 +214,7 @@ export function createAuthRouter(io: Server): Router {
   });
 
   router.post('/register', async (req, res) => {
-    if (await denyBlockedDevice(req, res)) return;
+    if (await denyBlockedDevice(res)) return;
     if (dataStore.getSiteSettings().maintenanceMode) {
       res.status(503).json({
         error: 'Registration is paused while the site is under maintenance',
@@ -293,8 +324,10 @@ export function createAuthRouter(io: Server): Router {
       .json(buildSessionPayload(toPublicUser(user, user.id), false, token));
   });
 
+  router.all('/login', loginIpLimiter, loginAccountIpLimiter);
+
   router.post('/login', async (req, res) => {
-    if (await denyBlockedDevice(req, res)) return;
+    if (await denyBlockedDevice(res)) return;
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
       res
@@ -314,11 +347,11 @@ export function createAuthRouter(io: Server): Router {
         user.username.toLowerCase() === identifier.toLowerCase()) ||
       (loginMethod === 'EMAIL' &&
         user.email.toLowerCase() === identifier.toLowerCase());
-    if (
-      !user ||
-      !loginMethodAllowed ||
-      !verifyPassword(parsed.data.password, user.passwordHash)
-    ) {
+    const passwordValid = verifyPassword(
+      parsed.data.password,
+      user?.passwordHash ?? dummyAccountPasswordHash,
+    );
+    if (!user || !loginMethodAllowed || !passwordValid) {
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
@@ -378,7 +411,7 @@ export function createAuthRouter(io: Server): Router {
   });
 
   router.post('/staff-room-login', async (req, res) => {
-    if (await denyBlockedDevice(req, res)) return;
+    if (await denyBlockedDevice(res)) return;
     const parsed = staffRoomLoginSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -570,6 +603,8 @@ export function createAuthRouter(io: Server): Router {
         res.status(404).json({ error: 'Account not found' });
         return;
       }
+      io.in(`auth-user:${user.id}`).disconnectSockets(true);
+      io.in(`user:${user.id}`).disconnectSockets(true);
       res.json({ status: 'password_changed' });
     },
   );
@@ -591,13 +626,14 @@ export function createAuthRouter(io: Server): Router {
         res.status(404).json({ error: 'Account not found' });
         return;
       }
+      io.in(`auth-user:${req.auth!.sub}`).disconnectSockets(true);
       io.in(`user:${req.auth!.sub}`).disconnectSockets(true);
       res.json({ status: 'sessions_revoked' });
     },
   );
 
   router.post('/guest', async (req, res) => {
-    if (await denyBlockedDevice(req, res)) return;
+    if (await denyBlockedDevice(res)) return;
 
     const siteSettings = dataStore.getSiteSettings();
     if (siteSettings.maintenanceMode) {

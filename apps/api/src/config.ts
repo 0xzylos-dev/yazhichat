@@ -71,6 +71,18 @@ if (!result.success) {
   throw new Error('API environment configuration is invalid');
 }
 
+if (
+  result.data.NODE_ENV === 'production' &&
+  (!process.env.SESSION_SECRET?.trim() ||
+    result.data.SESSION_SECRET ===
+      'yazhichat-dev-session-secret-change-in-prod' ||
+    result.data.SESSION_SECRET.length < 32)
+) {
+  throw new Error(
+    'SESSION_SECRET must be explicitly configured with at least 32 characters in production',
+  );
+}
+
 export const config = result.data;
 
 export const isR2Configured = Boolean(
