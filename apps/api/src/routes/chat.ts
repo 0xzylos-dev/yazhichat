@@ -189,7 +189,6 @@ export function createChatRouter(io: Server): Router {
       const message = staffRoom.appendMessage({
         senderId: user.id,
         senderUsername: user.username,
-        senderDisplayName: user.displayName,
         senderRole: user.role,
         text: parsed.data.text,
       });
@@ -208,7 +207,6 @@ export function createChatRouter(io: Server): Router {
         {
           userId: auth.sub,
           username: auth.username,
-          displayName: auth.displayName,
           role: auth.role,
           isGuest: auth.isGuest,
         },
@@ -272,8 +270,13 @@ export function createChatRouter(io: Server): Router {
           ? MAX_PUBLIC_AUDIO_BYTES
           : MAX_PUBLIC_VIDEO_BYTES;
       if (req.body.length > maxBytes) {
+        const maxMegabytes = mimeType.startsWith('image/')
+          ? '1.5'
+          : mimeType.startsWith('audio/')
+            ? '3.5'
+            : '5';
         res.status(413).json({
-          error: `${mimeType.startsWith('image/') ? 'Photos' : mimeType.startsWith('audio/') ? 'Audio' : 'Video'} must be ${Math.round(maxBytes / 1024 / 1024)} MB or smaller`,
+          error: `${mimeType.startsWith('image/') ? 'Photos' : mimeType.startsWith('audio/') ? 'Audio' : 'Video'} must be ${maxMegabytes} MB or smaller`,
         });
         return;
       }

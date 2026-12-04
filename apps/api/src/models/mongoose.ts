@@ -17,7 +17,6 @@ const UserSchema = new Schema(
       lowercase: true,
       trim: true,
     },
-    displayName: { type: String, required: true, trim: true },
     passwordHash: { type: String, required: true },
     role: {
       type: String,
@@ -37,6 +36,24 @@ const UserSchema = new Schema(
         'GUEST',
       ],
       default: 'REGISTERED',
+    },
+    previousNonStaffRole: {
+      type: String,
+      enum: [
+        'OWNER',
+        'ADMIN',
+        'MODERATOR',
+        'PATROL',
+        'RJ',
+        'DJ',
+        'PREMIUM',
+        'YAZHI_SHARKS',
+        'YAZHI_QUEENS',
+        'VIP',
+        'RANKED',
+        'REGISTERED',
+        'GUEST',
+      ],
     },
     status: {
       type: String,
@@ -140,6 +157,7 @@ const UserSchema = new Schema(
       notificationSounds: { type: Boolean, default: undefined },
       usernameSounds: { type: Boolean, default: undefined },
       callSounds: { type: Boolean, default: undefined },
+      mainLoungeReplySounds: { type: Boolean, default: undefined },
       autoPlayProfileBgm: { type: Boolean, default: false },
       compactChat: { type: Boolean, default: false },
       showGiftsOnProfile: { type: Boolean, default: true },
@@ -150,6 +168,46 @@ const UserSchema = new Schema(
         type: String,
         enum: ['USERNAME_OR_EMAIL', 'USERNAME', 'EMAIL'],
         default: 'USERNAME_OR_EMAIL',
+      },
+      loungeUsernameColor: { type: String, default: '#182b43' },
+      loungeUsernameFont: {
+        type: String,
+        enum: [
+          'default',
+          'sans',
+          'rounded',
+          'serif',
+          'elegant',
+          'book',
+          'monospace',
+          'typewriter',
+          'display',
+          'condensed',
+          'handwritten',
+          'bold',
+          'humanist',
+        ],
+        default: 'default',
+      },
+      loungeMessageColor: { type: String, default: '#182b43' },
+      loungeMessageFont: {
+        type: String,
+        enum: [
+          'default',
+          'sans',
+          'rounded',
+          'serif',
+          'elegant',
+          'book',
+          'monospace',
+          'typewriter',
+          'display',
+          'condensed',
+          'handwritten',
+          'bold',
+          'humanist',
+        ],
+        default: 'default',
       },
     },
     profilePrivacy: {
@@ -206,7 +264,6 @@ const PublicMessageSchema = new Schema(
     loungeDate: { type: String, required: true },
     senderId: { type: String, required: true, index: true },
     senderUsername: { type: String, required: true },
-    senderDisplayName: { type: String, required: true },
     senderRole: {
       type: String,
       enum: [
@@ -278,7 +335,6 @@ const CommunityFeedPostSchema = new Schema(
     },
     authorId: { type: String, required: true, index: true },
     authorUsername: { type: String, required: true },
-    authorDisplayName: { type: String, required: true },
     authorRole: {
       type: String,
       enum: [
@@ -333,7 +389,6 @@ const CommunityFeedPostSchema = new Schema(
           {
             userId: { type: String, required: true },
             username: { type: String, required: true },
-            displayName: { type: String, required: true },
             role: { type: String, required: true },
             avatarUrl: { type: String },
             reaction: {
@@ -355,7 +410,6 @@ const CommunityFeedPostSchema = new Schema(
             id: { type: String, required: true },
             userId: { type: String, required: true },
             username: { type: String, required: true },
-            displayName: { type: String, required: true },
             role: { type: String, required: true },
             avatarUrl: { type: String },
             content: { type: String, required: true },
@@ -370,6 +424,44 @@ const CommunityFeedPostSchema = new Schema(
   },
   { versionKey: false },
 );
+
+const SupportQuerySchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    senderId: { type: String, required: true, index: true },
+    senderUsername: { type: String, required: true },
+    subject: { type: String, required: true },
+    message: { type: String, required: true },
+    status: {
+      type: String,
+      enum: ['open', 'answered'],
+      required: true,
+      default: 'open',
+      index: true,
+    },
+    replies: {
+      type: [
+        new Schema(
+          {
+            id: { type: String, required: true },
+            authorId: { type: String, required: true },
+            authorUsername: { type: String, required: true },
+            authorRole: { type: String, required: true },
+            content: { type: String, required: true },
+            createdAt: { type: String, required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
+    createdAt: { type: String, required: true },
+    updatedAt: { type: String, required: true, index: true },
+    senderLastViewedAt: { type: String },
+  },
+  { versionKey: false },
+);
+SupportQuerySchema.index({ senderId: 1, updatedAt: -1 });
 
 const ConfigSingletonSchema = new Schema(
   {
@@ -411,7 +503,6 @@ const ReportProfileSchema = new Schema(
   {
     userId: { type: String, required: true },
     username: { type: String, required: true },
-    displayName: { type: String, required: true },
     role: {
       type: String,
       enum: [
@@ -520,7 +611,6 @@ const GiftSchema = new Schema(
     _id: { type: String, required: true },
     senderId: { type: String, required: true, index: true },
     senderUsername: { type: String, required: true },
-    senderDisplayName: { type: String, required: true },
     recipientId: { type: String, required: true, index: true },
     giftId: { type: String, required: true },
     giftName: { type: String, required: true },
@@ -593,6 +683,10 @@ export const FriendshipModel = mongoose.model('Friendship', FriendshipSchema);
 export const CommunityFeedPostModel = mongoose.model(
   'CommunityFeedPost',
   CommunityFeedPostSchema,
+);
+export const SupportQueryModel = mongoose.model(
+  'SupportQuery',
+  SupportQuerySchema,
 );
 export const ConfigSingletonModel = mongoose.model(
   'ConfigSingleton',

@@ -2,7 +2,11 @@ import { useState } from 'react';
 import { Flag, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { apiRequest } from '../lib/api';
-import type { PublicMessage, SessionState } from '../types';
+import type {
+  PublicMessage,
+  PublicUserSummary,
+  SessionState,
+} from '../types';
 
 const REPORT_CATEGORIES = [
   ['spam', 'Spam / Flood'],
@@ -14,17 +18,25 @@ const REPORT_CATEGORIES = [
 
 type ReportCategory = (typeof REPORT_CATEGORIES)[number][0];
 
+type ReportModalProps = {
+  session: SessionState;
+  onClose: () => void;
+  onSubmitted: (msg: string) => void;
+} & (
+  | { message: PublicMessage; targetUser?: never }
+  | {
+      message?: never;
+      targetUser: Pick<PublicUserSummary, 'id' | 'username'>;
+    }
+);
+
 export function ReportModal({
   session,
   message,
+  targetUser,
   onClose,
   onSubmitted,
-}: {
-  session: SessionState;
-  message: PublicMessage;
-  onClose: () => void;
-  onSubmitted: (msg: string) => void;
-}) {
+}: ReportModalProps) {
   const [category, setCategory] = useState<ReportCategory>('spam');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -37,9 +49,13 @@ export function ReportModal({
         method: 'POST',
         token: session.token,
         body: {
-          targetUserId: message.senderId,
-          messageId: message.id,
-          messageExcerpt: message.text.slice(0, 180),
+          targetUserId: message ? message.senderId : targetUser.id,
+          ...(message
+            ? {
+                messageId: message.id,
+                messageExcerpt: message.text.slice(0, 180),
+              }
+            : {}),
           category,
           reason,
         },
@@ -60,7 +76,7 @@ export function ReportModal({
       className="sheet-backdrop report-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Report message"
+      aria-label={message ? 'Report message' : 'Report user'}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -68,7 +84,8 @@ export function ReportModal({
       <form onSubmit={handleSubmit} className="sheet-panel report-modal-panel">
         <div className="sheet-header">
           <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Flag size={16} color="#f87185" /> Report {message.senderUsername}
+            <Flag size={16} color="#f87185" /> Report{' '}
+            {message ? message.senderUsername : targetUser.username}
           </h3>
           <button type="button" className="mini-action-btn" onClick={onClose}>
             <X size={18} />

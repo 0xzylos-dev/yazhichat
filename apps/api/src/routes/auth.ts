@@ -34,7 +34,6 @@ const registerSchema = z.object({
       'Username may contain letters, numbers, and underscores',
     ),
   email: z.email('Please enter a valid email address').trim().toLowerCase(),
-  displayName: z.string().trim().min(2).max(32),
   password: z.string().min(6).max(128),
   ageRange: z.enum(['18-24', '25-34', '35-44', '45-49', '50+']),
   gender: z.enum([
@@ -151,7 +150,7 @@ function buildSessionPayload(
     preferences: dataStore.getUserById(user.id)?.preferences,
     permissions: getPermissionsForRole(user.role, matrix),
     tierAllowance,
-    unreadPmCount: isGuest ? 0 : dataStore.getTotalUnreadPmCount(user.id),
+    unreadPmCount: dataStore.getTotalUnreadPmCount(user.id),
   };
 }
 
@@ -214,11 +213,11 @@ export function createAuthRouter(io: Server): Router {
 
     const now = new Date().toISOString();
     const today = now.slice(0, 10);
-    const initials = parsed.data.displayName
-      .split(' ')
+    const initials = uname
+      .split(/[\s_]+/)
       .map((w) => w[0] ?? '')
-      .join('')
       .slice(0, 2)
+      .join('')
       .toUpperCase();
     const avatarSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect width="128" height="128" rx="36" fill="#7654e8"/><text x="64" y="76" text-anchor="middle" fill="#fff" font-family="Inter,sans-serif" font-size="44" font-weight="700">${initials || 'YZ'}</text></svg>`;
 
@@ -226,7 +225,6 @@ export function createAuthRouter(io: Server): Router {
       id: `usr_${randomUUID().slice(0, 10)}`,
       username: uname,
       email,
-      displayName: parsed.data.displayName,
       passwordHash: hashPassword(parsed.data.password),
       role: 'REGISTERED',
       status: 'active',
@@ -285,7 +283,6 @@ export function createAuthRouter(io: Server): Router {
     const token = signSessionToken({
       sub: user.id,
       username: user.username,
-      displayName: user.displayName,
       role: user.role,
       isGuest: false,
       authVersion: user.authVersion ?? 0,
@@ -372,7 +369,6 @@ export function createAuthRouter(io: Server): Router {
     const token = signSessionToken({
       sub: user.id,
       username: user.username,
-      displayName: user.displayName,
       role: user.role,
       isGuest: false,
       authVersion: user.authVersion ?? 0,
@@ -475,7 +471,6 @@ export function createAuthRouter(io: Server): Router {
     const token = signSessionToken({
       sub: user.id,
       username: user.username,
-      displayName: user.displayName,
       role: user.role,
       isGuest: false,
       authVersion: user.authVersion ?? 0,
@@ -626,13 +621,8 @@ export function createAuthRouter(io: Server): Router {
       return;
     }
 
-    const cleanSlug = parsed.data.nickname
-      .toLowerCase()
-      .replace(/[^a-z0-9_]/g, '_')
-      .slice(0, 14);
-    const suffix = randomUUID().slice(0, 4);
     const guestId = `guest_${randomUUID().slice(0, 8)}`;
-    const guestUsername = `guest_${cleanSlug}_${suffix}`;
+    const guestUsername = parsed.data.nickname;
     const now = new Date().toISOString();
 
     const guestSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect width="128" height="128" rx="36" fill="#323548"/><text x="64" y="76" text-anchor="middle" fill="#c3c0d8" font-family="Inter,sans-serif" font-size="40" font-weight="700">G</text></svg>`;
@@ -640,11 +630,10 @@ export function createAuthRouter(io: Server): Router {
     const guestSummary: PublicUserSummary = {
       id: guestId,
       username: guestUsername,
-      displayName: `${parsed.data.nickname} (Guest)`,
       role: 'GUEST',
       status: 'active',
       avatarUrl: `data:image/svg+xml;utf8,${encodeURIComponent(guestSvg)}`,
-      bio: 'Temporary guest session — sign up for a durable profile, private messaging, and rewards.',
+      bio: 'Temporary guest session — sign up for a durable profile and rewards.',
       tagline: 'Guest Session',
       ageRange: parsed.data.ageRange,
       gender: parsed.data.gender,
@@ -662,12 +651,12 @@ export function createAuthRouter(io: Server): Router {
       createdAt: now,
       lastActiveAt: now,
     };
+    dataStore.registerGuestSession(guestSummary);
 
     const token = signSessionToken(
       {
         sub: guestId,
         username: guestUsername,
-        displayName: guestSummary.displayName,
         role: 'GUEST',
         isGuest: true,
         ageRange: parsed.data.ageRange,
@@ -686,7 +675,6 @@ export function createAuthRouter(io: Server): Router {
       const guestSummary: PublicUserSummary = {
         id: auth.sub,
         username: auth.username,
-        displayName: auth.displayName,
         role: 'GUEST',
         status: 'active',
         avatarUrl: '',
@@ -708,6 +696,7 @@ export function createAuthRouter(io: Server): Router {
         createdAt: now,
         lastActiveAt: now,
       };
+      dataStore.registerGuestSession(guestSummary);
       res.json(buildSessionPayload(guestSummary, true, ''));
       return;
     }

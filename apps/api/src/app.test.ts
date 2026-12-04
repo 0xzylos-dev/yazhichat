@@ -129,21 +129,14 @@ describe('YazhiChat API architecture & permissions', () => {
     );
     expect(AUTHORITY_LEVEL.YAZHI_QUEENS).toBeGreaterThan(AUTHORITY_LEVEL.VIP);
     expect(AUTHORITY_LEVEL.VIP).toBeGreaterThan(AUTHORITY_LEVEL.RANKED);
-    expect(AUTHORITY_LEVEL.RANKED).toBeGreaterThan(
-      AUTHORITY_LEVEL.REGISTERED,
-    );
+    expect(AUTHORITY_LEVEL.RANKED).toBeGreaterThan(AUTHORITY_LEVEL.REGISTERED);
     expect(AUTHORITY_LEVEL.REGISTERED).toBeGreaterThan(AUTHORITY_LEVEL.GUEST);
 
     const savedMatrix = DEFAULT_PERMISSION_MATRIX.map((entry) => ({
       ...entry,
       allowedRoles: entry.allowedRoles.filter(
         (role) =>
-          ![
-            'PREMIUM',
-            'YAZHI_SHARKS',
-            'YAZHI_QUEENS',
-            'VIP',
-          ].includes(role),
+          !['PREMIUM', 'YAZHI_SHARKS', 'YAZHI_QUEENS', 'VIP'].includes(role),
       ),
     }));
     const merged = mergePermissionMatrixWithDefaults(savedMatrix);
@@ -200,9 +193,9 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(messages).toHaveLength(roles.length * 3);
     for (const role of roles) {
       expect(users.some((user) => user.role === role)).toBe(true);
-      expect(messages.filter((message) => message.senderRole === role)).toHaveLength(
-        3,
-      );
+      expect(
+        messages.filter((message) => message.senderRole === role),
+      ).toHaveLength(3);
     }
     expect(
       messages.every((message) =>
@@ -219,7 +212,6 @@ describe('YazhiChat API architecture & permissions', () => {
 
     expect(rjUser).toMatchObject({
       username: 'rj_jacky',
-      displayName: 'Radio Jacky',
       role: 'RJ',
     });
   });
@@ -232,7 +224,6 @@ describe('YazhiChat API architecture & permissions', () => {
 
     expect(djUser).toMatchObject({
       username: 'dj_test',
-      displayName: 'DJ',
       role: 'DJ',
     });
     expect(djMessages).toHaveLength(3);
@@ -438,7 +429,6 @@ describe('YazhiChat API architecture & permissions', () => {
     const message = room.appendMessage({
       senderId: 'sender',
       senderUsername: 'sender',
-      senderDisplayName: 'Sender',
       senderRole: 'REGISTERED',
       senderTier: 'BRONZE',
       senderAvatarUrl: '',
@@ -449,7 +439,6 @@ describe('YazhiChat API architecture & permissions', () => {
     const textMessage = room.appendMessage({
       senderId: 'sender',
       senderUsername: 'sender',
-      senderDisplayName: 'Sender',
       senderRole: 'REGISTERED',
       senderTier: 'BRONZE',
       senderAvatarUrl: '',
@@ -476,9 +465,9 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(Array.isArray(boot.body.messages)).toBe(true);
     expect(boot.body.messages.length).toBeGreaterThan(0);
     const nocturneStickerUrl = boot.body.stickers[0].url as string;
-    expect(decodeURIComponent(nocturneStickerUrl.split(',')[1] ?? '')).toContain(
-      'fill="#29243a"',
-    );
+    expect(
+      decodeURIComponent(nocturneStickerUrl.split(',')[1] ?? ''),
+    ).toContain('fill="#29243a"');
   });
 
   it('enforces rolling 500-message RAM buffer limit', () => {
@@ -486,7 +475,6 @@ describe('YazhiChat API architecture & permissions', () => {
       publicRoom.appendMessage({
         senderId: 'usr_reg_1',
         senderUsername: 'mira',
-        senderDisplayName: 'Mira Kapoor',
         senderRole: 'REGISTERED',
         senderTier: 'SILVER',
         senderAvatarUrl: '',
@@ -503,7 +491,6 @@ describe('YazhiChat API architecture & permissions', () => {
     room.appendMessage({
       senderId: 'sender',
       senderUsername: 'sender',
-      senderDisplayName: 'Sender',
       senderRole: 'REGISTERED',
       senderTier: 'BRONZE',
       senderAvatarUrl: '',
@@ -586,8 +573,7 @@ describe('YazhiChat API architecture & permissions', () => {
       url: '',
       provider: 'giphy',
       providerId: 'yazhichatGif123',
-      previewUrl:
-        'https://media.giphy.com/media/yazhichatGif123/giphy.gif',
+      previewUrl: 'https://media.giphy.com/media/yazhichatGif123/giphy.gif',
       title: 'A friendly wave',
       attribution: 'GIPHY Artist',
       attributionUrl: 'https://giphy.com/channel/test-artist',
@@ -612,8 +598,7 @@ describe('YazhiChat API architecture & permissions', () => {
       url: '',
       provider: 'giphy',
       providerId: 'yazhichatSticker123',
-      previewUrl:
-        'https://media.giphy.com/media/yazhichatSticker123/giphy.gif',
+      previewUrl: 'https://media.giphy.com/media/yazhichatSticker123/giphy.gif',
       title: 'A friendly sticker',
       attribution: 'GIPHY Artist',
       attributionUrl: 'https://giphy.com/channel/test-artist',
@@ -670,8 +655,7 @@ describe('YazhiChat API architecture & permissions', () => {
           url: '',
           provider: 'giphy',
           providerId: 'privateGif789',
-          previewUrl:
-            'https://media.giphy.com/media/privateGif789/giphy.gif',
+          previewUrl: 'https://media.giphy.com/media/privateGif789/giphy.gif',
           title: 'A private hello',
           attribution: 'GIPHY Artist',
         },
@@ -682,8 +666,7 @@ describe('YazhiChat API architecture & permissions', () => {
       url: '',
       provider: 'giphy',
       providerId: 'privateGif789',
-      previewUrl:
-        'https://media.giphy.com/media/privateGif789/giphy.gif',
+      previewUrl: 'https://media.giphy.com/media/privateGif789/giphy.gif',
       attribution: 'GIPHY Artist',
     });
 
@@ -710,8 +693,7 @@ describe('YazhiChat API architecture & permissions', () => {
       url: '',
       provider: 'giphy',
       providerId: 'privateSticker789',
-      previewUrl:
-        'https://media.giphy.com/media/privateSticker789/giphy.gif',
+      previewUrl: 'https://media.giphy.com/media/privateSticker789/giphy.gif',
       attribution: 'GIPHY Artist',
       position: 5,
     });
@@ -784,7 +766,6 @@ describe('YazhiChat API architecture & permissions', () => {
         loungeDate: '2026-12-02',
         senderId: 'usr_reg_1',
         senderUsername: 'mira',
-        senderDisplayName: 'Mira',
         senderRole: 'REGISTERED',
         senderTier: 'BRONZE',
         text: '',
@@ -807,7 +788,6 @@ describe('YazhiChat API architecture & permissions', () => {
         loungeDate: '2026-12-02',
         senderId: 'usr_reg_1',
         senderUsername: 'mira',
-        senderDisplayName: 'Mira',
         senderRole: 'REGISTERED',
         senderTier: 'BRONZE',
         text: '',
@@ -898,7 +878,6 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(emit).toHaveBeenCalledWith(
       'friend:accepted',
       expect.objectContaining({
-        displayName: memberLogin.body.user.displayName,
         username: memberLogin.body.user.username,
         profile: expect.objectContaining({ id: memberId }),
       }),
@@ -917,7 +896,6 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(emit).toHaveBeenCalledWith(
       'friend:rejected',
       expect.objectContaining({
-        displayName: memberLogin.body.user.displayName,
         username: memberLogin.body.user.username,
         profile: expect.objectContaining({ id: memberId }),
       }),
@@ -997,6 +975,7 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(ownerLogin.body.preferences.loginMethod).toBe('USERNAME_OR_EMAIL');
     expect(ownerLogin.body.preferences.chatSounds).toBe(true);
     expect(ownerLogin.body.preferences.usernameSounds).toBe(true);
+    expect(ownerLogin.body.preferences.mainLoungeReplySounds).toBe(true);
 
     const emailOnly = await request(app)
       .patch('/api/users/me/profile')
@@ -1023,10 +1002,14 @@ describe('YazhiChat API architecture & permissions', () => {
           notificationSounds: false,
           usernameSounds: false,
           callSounds: false,
+          mainLoungeReplySounds: false,
         },
       });
     expect(privateChatDisabled.status).toBe(200);
     expect(privateChatDisabled.body.preferences.callSounds).toBe(false);
+    expect(privateChatDisabled.body.preferences.mainLoungeReplySounds).toBe(
+      false,
+    );
     const blockedPrivateMessage = await request(app)
       .post(`/api/pm/conversations/${memberId}/messages`)
       .set('Authorization', `Bearer ${ownerToken}`)
@@ -1045,9 +1028,84 @@ describe('YazhiChat API architecture & permissions', () => {
           notificationSounds: true,
           usernameSounds: true,
           callSounds: true,
+          mainLoungeReplySounds: true,
         },
       });
     expect(restoredPreferences.status).toBe(200);
+    expect(restoredPreferences.body.preferences.mainLoungeReplySounds).toBe(
+      true,
+    );
+
+    const chatDisplayPreferences = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        preferences: {
+          loungeUsernameColor: 'gradient:candy',
+          loungeUsernameFont: 'rounded',
+          loungeMessageColor: 'neon:cyan',
+          loungeMessageFont: 'typewriter',
+        },
+      });
+    expect(chatDisplayPreferences.status).toBe(200);
+    expect(chatDisplayPreferences.body.preferences).toMatchObject({
+      loungeUsernameColor: 'gradient:candy',
+      loungeUsernameFont: 'rounded',
+      loungeMessageColor: 'neon:cyan',
+      loungeMessageFont: 'typewriter',
+    });
+    const publicUsers = await request(app).get('/api/users');
+    const publicOwner = publicUsers.body.users.find(
+      (user: { id: string }) => user.id === ownerId,
+    );
+    expect(publicOwner.chatDisplay).toEqual({
+      usernameColor: 'gradient:candy',
+      usernameFont: 'rounded',
+      messageColor: 'neon:cyan',
+      messageFont: 'typewriter',
+    });
+    expect(publicOwner.preferences).toBeUndefined();
+    const refreshedOwnerSession = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(refreshedOwnerSession.body.preferences).toMatchObject({
+      loungeUsernameColor: 'gradient:candy',
+      loungeUsernameFont: 'rounded',
+      loungeMessageColor: 'neon:cyan',
+      loungeMessageFont: 'typewriter',
+    });
+    expect(refreshedOwnerSession.body.user.chatDisplay).toEqual(
+      publicOwner.chatDisplay,
+    );
+
+    const invalidChatDisplayPreferences = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ preferences: { loungeUsernameColor: 'blue' } });
+    expect(invalidChatDisplayPreferences.status).toBe(400);
+
+    const invalidChatDisplayGradient = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        preferences: {
+          loungeUsernameColor: 'gradient:untrusted',
+        },
+      });
+    expect(invalidChatDisplayGradient.status).toBe(400);
+
+    const resetChatDisplayPreferences = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        preferences: {
+          loungeUsernameColor: '#182b43',
+          loungeUsernameFont: 'default',
+          loungeMessageColor: '#182b43',
+          loungeMessageFont: 'default',
+        },
+      });
+    expect(resetChatDisplayPreferences.status).toBe(200);
 
     const friendsOnly = await request(app)
       .patch('/api/users/me/profile')
@@ -1345,6 +1403,75 @@ describe('YazhiChat API architecture & permissions', () => {
       .set('Authorization', `Bearer ${moderator.token}`)
       .send({ reason: 'Authority cap verification' });
     expect(moderatorBan.status).toBe(403);
+
+    const roleTarget = dataStore.getUserById(member.user.id);
+    if (!roleTarget) throw new Error('Expected the registered test user');
+    const originalRole = roleTarget.role;
+    const originalGender = roleTarget.gender;
+    const previousNonStaffRole = roleTarget.previousNonStaffRole;
+    try {
+      await dataStore.updateUser(roleTarget.id, (user) => {
+        user.gender = 'WOMAN';
+        user.role = 'REGISTERED';
+      });
+
+      const adminRoleChange = await request(app)
+        .post(`/api/moderation/users/${roleTarget.id}/role`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ role: 'PATROL' });
+      expect(adminRoleChange.status).toBe(403);
+
+      const sharksForWoman = await request(app)
+        .post(`/api/moderation/users/${roleTarget.id}/role`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ role: 'YAZHI_SHARKS' });
+      expect(sharksForWoman.status).toBe(400);
+
+      const assignQueens = await request(app)
+        .post(`/api/moderation/users/${roleTarget.id}/role`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ role: 'YAZHI_QUEENS' });
+      expect(assignQueens.status).toBe(200);
+
+      const changeGender = await request(app)
+        .patch('/api/users/me/profile')
+        .set('Authorization', `Bearer ${member.token}`)
+        .send({ gender: 'MAN' });
+      expect(changeGender.status).toBe(200);
+      expect(changeGender.body.user).toMatchObject({
+        gender: 'MAN',
+        role: 'REGISTERED',
+      });
+
+      await dataStore.updateUser(roleTarget.id, (user) => {
+        user.gender = 'MAN';
+        user.role = 'PREMIUM';
+        delete user.previousNonStaffRole;
+      });
+      const queensForMan = await request(app)
+        .post(`/api/moderation/users/${roleTarget.id}/role`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ role: 'YAZHI_QUEENS' });
+      expect(queensForMan.status).toBe(400);
+
+      const assignSharks = await request(app)
+        .post(`/api/moderation/users/${roleTarget.id}/role`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ role: 'YAZHI_SHARKS' });
+      expect(assignSharks.status).toBe(200);
+    } finally {
+      const restored = await dataStore.updateUser(roleTarget.id, (user) => {
+        user.role = originalRole;
+        if (previousNonStaffRole === undefined) {
+          delete user.previousNonStaffRole;
+        } else {
+          user.previousNonStaffRole = previousNonStaffRole;
+        }
+        if (originalGender === undefined) delete user.gender;
+        else user.gender = originalGender;
+      });
+      if (restored) publicRoom.updatePresenceUser(restored);
+    }
 
     const makeMemberPatrol = await request(app)
       .post(`/api/moderation/users/${member.user.id}/role`)
@@ -2320,6 +2447,12 @@ describe('YazhiChat API architecture & permissions', () => {
       });
     expect(missingBgmUrl.status).toBe(400);
 
+    const themeBeforeUpload = await request(app)
+      .patch('/api/users/me/background')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ theme: 'ocean' });
+    expect(themeBeforeUpload.status).toBe(200);
+
     const mismatch = await request(app)
       .post('/api/users/me/background/upload')
       .set('Authorization', `Bearer ${token}`)
@@ -2327,6 +2460,15 @@ describe('YazhiChat API architecture & permissions', () => {
       .set('X-File-Type', 'image/jpeg')
       .send(png);
     expect(mismatch.status).toBe(415);
+
+    const oversizedUpload = await request(app)
+      .post('/api/users/me/background/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'image/png')
+      .send(Buffer.alloc(2.5 * 1024 * 1024 + 1));
+    expect(oversizedUpload.status).toBe(413);
+    expect(oversizedUpload.body.error).toContain('2.5 MB');
 
     const upload = await request(app)
       .post('/api/users/me/background/upload')
@@ -2336,6 +2478,7 @@ describe('YazhiChat API architecture & permissions', () => {
       .send(png);
     expect(upload.status).toBe(200);
     expect(upload.body.user.profileBackgroundType).toBe('image');
+    expect(upload.body.user.profileBackgroundTheme).toBeUndefined();
     const uploadedBackgroundUrl = upload.body.user
       .profileBackgroundUrl as string;
     const storedBackground = await request(app).get(uploadedBackgroundUrl);
@@ -2379,6 +2522,17 @@ describe('YazhiChat API architecture & permissions', () => {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=',
       'base64',
     );
+
+    const oversizedAvatar = Buffer.alloc(1024 * 1024 + 1);
+    png.copy(oversizedAvatar);
+    const tooLarge = await request(app)
+      .post('/api/users/me/avatar/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'image/png')
+      .send(oversizedAvatar);
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.body.error).toContain('1 MB');
 
     const uploaded = await request(app)
       .post('/api/users/me/avatar/upload')
@@ -2438,6 +2592,17 @@ describe('YazhiChat API architecture & permissions', () => {
     let messageId: string | undefined;
 
     try {
+      const oversizedImage = Buffer.alloc(1.5 * 1024 * 1024 + 1);
+      png.copy(oversizedImage);
+      const tooLargeImage = await request(app)
+        .post('/api/chat/media')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'image/png')
+        .send(oversizedImage);
+      expect(tooLargeImage.status).toBe(413);
+      expect(tooLargeImage.body.error).toContain('1.5 MB');
+
       const unauthenticatedUpload = await request(app)
         .post('/api/chat/media')
         .set('Content-Type', 'application/octet-stream')
@@ -2520,7 +2685,7 @@ describe('YazhiChat API architecture & permissions', () => {
     let messageId: string | undefined;
 
     try {
-      const oversizedAudio = Buffer.alloc(5 * 1024 * 1024 + 1);
+      const oversizedAudio = Buffer.alloc(3.5 * 1024 * 1024 + 1);
       audio.copy(oversizedAudio);
       const tooLargeAudio = await request(app)
         .post('/api/chat/media')
@@ -2529,9 +2694,9 @@ describe('YazhiChat API architecture & permissions', () => {
         .set('X-File-Type', 'audio/mpeg')
         .send(oversizedAudio);
       expect(tooLargeAudio.status).toBe(413);
-      expect(tooLargeAudio.body.error).toContain('5 MB');
+      expect(tooLargeAudio.body.error).toContain('3.5 MB');
 
-      const oversizedVideo = Buffer.alloc(20 * 1024 * 1024 + 1);
+      const oversizedVideo = Buffer.alloc(5 * 1024 * 1024 + 1);
       const tooLargeVideo = await request(app)
         .post('/api/chat/media')
         .set('Authorization', `Bearer ${token}`)
@@ -2783,11 +2948,11 @@ describe('YazhiChat API architecture & permissions', () => {
       expect(news.status).toBe(201);
       expect(news.body.post.isOfficial).toBe(isOfficial);
       if (isOfficial) {
-        expect(news.body.post.authorDisplayName).toBe('YazhiChat Team');
+        expect(news.body.post.authorUsername).toBe('yazhichat');
         expect(news.body.post.authorId).toBe('yazhichat-team');
         expect(news.body.post.authorAvatarUrl).toBeUndefined();
       } else {
-        expect(news.body.post.authorDisplayName).not.toBe('YazhiChat Team');
+        expect(news.body.post.authorUsername).not.toBe('yazhichat');
       }
       publishedNewsIds.push(news.body.post.id as string);
     }
@@ -3181,6 +3346,20 @@ describe('YazhiChat API architecture & permissions', () => {
       .send(mp3Header);
     expect(invalidType.status).toBe(415);
 
+    const oversizedAudio = Buffer.alloc(1.5 * 1024 * 1024 + 1);
+    mp3Header.copy(oversizedAudio);
+    const tooLarge = await request(app)
+      .post('/api/users/me/bgm/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'audio/mpeg')
+      .set('X-BGM-Title', 'Local%20Track')
+      .set('X-BGM-Artist', 'Test%20Artist')
+      .set('X-BGM-Duration', '15')
+      .send(oversizedAudio);
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.body.error).toContain('1.5 MB');
+
     const uploaded = await request(app)
       .post('/api/users/me/bgm/upload')
       .set('Authorization', `Bearer ${token}`)
@@ -3364,5 +3543,68 @@ describe('YazhiChat API architecture & permissions', () => {
     } finally {
       await dataStore.updateSiteSettings(originalSettings);
     }
+  });
+
+  it('deletes a private conversation and its messages for both participants', async () => {
+    const [senderLogin, peerLogin] = await Promise.all([
+      request(app)
+        .post('/api/auth/login')
+        .send({ username: 'kaito', password: 'YazhiDemo!2026' }),
+      request(app)
+        .post('/api/auth/login')
+        .send({ username: 'mira', password: 'YazhiDemo!2026' }),
+    ]);
+    expect(senderLogin.status).toBe(200);
+    expect(peerLogin.status).toBe(200);
+    const senderToken = senderLogin.body.token as string;
+    const peerToken = peerLogin.body.token as string;
+
+    const senderInboxBefore = await request(app)
+      .get('/api/pm/conversations')
+      .set('Authorization', `Bearer ${senderToken}`);
+    const peerInboxBefore = await request(app)
+      .get('/api/pm/conversations')
+      .set('Authorization', `Bearer ${peerToken}`);
+    expect(
+      senderInboxBefore.body.conversations.some(
+        (conversation: { peer: { id: string } }) =>
+          conversation.peer.id === 'usr_reg_1',
+      ),
+    ).toBe(true);
+    expect(
+      peerInboxBefore.body.conversations.some(
+        (conversation: { peer: { id: string } }) =>
+          conversation.peer.id === 'usr_ranked',
+      ),
+    ).toBe(true);
+
+    const deleted = await request(app)
+      .delete('/api/pm/conversations/usr_reg_1')
+      .set('Authorization', `Bearer ${senderToken}`);
+    expect(deleted.status).toBe(200);
+    expect(
+      dataStore.getConversationMessages('usr_ranked', 'usr_reg_1'),
+    ).toEqual([]);
+
+    const [senderInboxAfter, peerInboxAfter] = await Promise.all([
+      request(app)
+        .get('/api/pm/conversations')
+        .set('Authorization', `Bearer ${senderToken}`),
+      request(app)
+        .get('/api/pm/conversations')
+        .set('Authorization', `Bearer ${peerToken}`),
+    ]);
+    expect(
+      senderInboxAfter.body.conversations.some(
+        (conversation: { peer: { id: string } }) =>
+          conversation.peer.id === 'usr_reg_1',
+      ),
+    ).toBe(false);
+    expect(
+      peerInboxAfter.body.conversations.some(
+        (conversation: { peer: { id: string } }) =>
+          conversation.peer.id === 'usr_ranked',
+      ),
+    ).toBe(false);
   });
 });

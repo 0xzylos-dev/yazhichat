@@ -8,6 +8,7 @@ import {
   isUserRestricted,
   mergePermissionMatrixWithDefaults,
 } from '../domain/permissions.js';
+import { getPublicChatDisplayPreferences } from '../domain/types.js';
 import type {
   AchievementDef,
   AuditEventItem,
@@ -38,6 +39,8 @@ import type {
   RewardConfigData,
   RewardTier,
   SiteSettingsData,
+  SupportQueryItem,
+  SupportQueryReply,
   TierAllowance,
   UnderageDeviceBlock,
   UserRecord,
@@ -56,6 +59,7 @@ import {
   RankedDailyActivityModel,
   RankedPeriodSettlementModel,
   ReportModel,
+  SupportQueryModel,
   UserModel,
 } from '../models/mongoose.js';
 
@@ -81,6 +85,8 @@ const UNIGNORABLE_ROLES: ReadonlySet<UserRecord['role']> = new Set([
 ]);
 
 export const MAX_PM_MESSAGES_PER_CONVERSATION = 100;
+const GUEST_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const MAX_CACHED_GUEST_SESSIONS = 10_000;
 const UTC_DAY_MS = 24 * 60 * 60 * 1000;
 const RANKED_MEDAL_CATEGORIES: LeaderboardCategory[] = [
   'gold',
@@ -315,6 +321,10 @@ function normalizeUser(user: UserRecord): UserRecord {
       memberTextColors: true,
       friendRequestsEnabled: true,
       loginMethod: 'USERNAME_OR_EMAIL',
+      loungeUsernameColor: '#182b43',
+      loungeUsernameFont: 'default',
+      loungeMessageColor: '#182b43',
+      loungeMessageFont: 'default',
     },
     ...user.preferences,
     chatSounds: user.preferences.chatSounds ?? legacySoundEnabled,
@@ -325,6 +335,8 @@ function normalizeUser(user: UserRecord): UserRecord {
       user.preferences.usernameSounds ??
       ((user.preferences.mentionAlerts ?? true) && legacySoundEnabled),
     callSounds: user.preferences.callSounds ?? legacySoundEnabled,
+    mainLoungeReplySounds:
+      user.preferences.mainLoungeReplySounds ?? legacySoundEnabled,
   };
   return {
     ...user,
@@ -364,7 +376,6 @@ export function toPublicUser(
   return {
     id: user.id,
     username: user.username,
-    displayName: user.displayName,
     role: user.role,
     status:
       user.status === 'banned'
@@ -393,6 +404,7 @@ export function toPublicUser(
     language: isOwner || privacy.showLocation ? user.language : undefined,
     profilePrivacy: privacy,
     childSafety: isOwner ? user.childSafety : undefined,
+    chatDisplay: getPublicChatDisplayPreferences(user.preferences),
     email: isOwner ? user.email : undefined,
     accentColor: user.accentColor,
     rewardTier: user.rewardTier,
@@ -466,6 +478,10 @@ export function createUserPersistenceUpdate(user: UserRecord): {
 export class DataStore {
   private mode: 'memory' | 'mongodb' = 'memory';
   private users = new Map<string, UserRecord>();
+  private guestSessions = new Map<
+    string,
+    { summary: PublicUserSummary; expiresAt: number }
+  >();
   private conversations = new Map<string, PrivateConversationRecord>();
   private pmMessages = new Map<string, PrivateMessageItem[]>();
   private reports: ReportItem[] = [];
@@ -473,6 +489,7 @@ export class DataStore {
   private underageDeviceBlocks: UnderageDeviceBlock[] = [];
   private mediaItems: MediaMetadataItem[] = [];
   private communityFeedPosts: CommunityFeedPost[] = [];
+  private supportQueries = new Map<string, SupportQueryItem>();
   private gifts: GiftRecord[] = [];
   private goldSpentByUser = new Map<string, number>();
   private giftsReceivedByUser = new Map<string, number>();
@@ -524,15 +541,13 @@ export class DataStore {
       .sort({ createdAt: -1 })
       .limit(500)
       .lean();
-    return docs
-      .reverse()
-      .map(
-        (doc) =>
-          ({
-            ...doc,
-            id: String(doc._id),
-          }) as unknown as PublicMessage,
-      );
+    return docs.reverse().map(
+      (doc) =>
+        ({
+          ...doc,
+          id: String(doc._id),
+        }) as unknown as PublicMessage,
+    );
   }
 
   async archivePublicMessage(message: PublicMessage): Promise<void> {
@@ -554,9 +569,7 @@ export class DataStore {
             $setOnInsert: {
               ...message,
               _id: message.id,
-              loungeDate: getPublicLoungeDateKey(
-                new Date(message.createdAt),
-              ),
+              loungeDate: getPublicLoungeDateKey(new Date(message.createdAt)),
             },
           },
           upsert: true,
@@ -576,6 +589,7 @@ export class DataStore {
     this.users = new Map(
       seedUsers.map((user) => [user.id, normalizeUser(user)]),
     );
+    this.guestSessions.clear();
     this.friendRequests = new Map();
     this.friendships = new Map();
     const { conversations, messages } = createSeedPrivateData();
@@ -591,6 +605,7 @@ export class DataStore {
     this.underageDeviceBlocks = [];
     this.mediaItems = createSeedMediaMetadata(seedUsers);
     this.communityFeedPosts = [];
+    this.supportQueries.clear();
     this.gifts = [];
     this.goldSpentByUser = new Map();
     this.giftsReceivedByUser = new Map();
@@ -609,6 +624,60 @@ export class DataStore {
 
   private async seedMongoIfEmpty(): Promise<void> {
     await Promise.all([
+      UserModel.collection.updateMany(
+        { displayName: { $exists: true } },
+        { $unset: { displayName: '' } },
+      ),
+      PublicMessageModel.collection.updateMany(
+        {
+          $or: [
+            { senderDisplayName: { $exists: true } },
+            { 'mentions.displayName': { $exists: true } },
+            { 'replyTo.senderDisplayName': { $exists: true } },
+          ],
+        },
+        {
+          $unset: {
+            senderDisplayName: '',
+            'mentions.displayName': '',
+            'replyTo.senderDisplayName': '',
+          },
+        },
+      ),
+      GiftModel.collection.updateMany(
+        { senderDisplayName: { $exists: true } },
+        { $unset: { senderDisplayName: '' } },
+      ),
+      CommunityFeedPostModel.collection.updateMany(
+        {
+          $or: [
+            { authorDisplayName: { $exists: true } },
+            { 'reactions.displayName': { $exists: true } },
+            { 'comments.displayName': { $exists: true } },
+          ],
+        },
+        {
+          $unset: {
+            authorDisplayName: '',
+            'reactions.displayName': '',
+            'comments.displayName': '',
+          },
+        },
+      ),
+      ReportModel.collection.updateMany(
+        {
+          $or: [
+            { 'reporterProfile.displayName': { $exists: true } },
+            { 'targetProfile.displayName': { $exists: true } },
+          ],
+        },
+        {
+          $unset: {
+            'reporterProfile.displayName': '',
+            'targetProfile.displayName': '',
+          },
+        },
+      ),
       UserModel.collection.updateMany(
         { role: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
         { $set: { role: 'YAZHI_SHARKS' } },
@@ -840,6 +909,21 @@ export class DataStore {
         }) as unknown as CommunityFeedPost,
     );
 
+    const supportQueryDocs = await SupportQueryModel.find()
+      .sort({ updatedAt: -1 })
+      .lean();
+    this.supportQueries = new Map(
+      supportQueryDocs.map((doc) => {
+        const query = {
+          ...doc,
+          id: String(doc._id),
+          replies: doc.replies ?? [],
+          senderLastViewedAt: doc.senderLastViewedAt ?? doc.createdAt,
+        } as unknown as SupportQueryItem;
+        return [query.id, query];
+      }),
+    );
+
     const reportDocs = await ReportModel.find().sort({ createdAt: -1 }).lean();
     this.reports = reportDocs.map(
       (d) =>
@@ -905,7 +989,8 @@ export class DataStore {
     if (rc?.payload) this.rewardConfig = rc.payload as RewardConfigData;
     const ss = await ConfigSingletonModel.findById('siteSettings').lean();
     if (ss?.payload) this.siteSettings = ss.payload as SiteSettingsData;
-    const fmRadio = await ConfigSingletonModel.findById('fmRadioStation').lean();
+    const fmRadio =
+      await ConfigSingletonModel.findById('fmRadioStation').lean();
     if (fmRadio?.payload) {
       this.fmRadioStation = fmRadio.payload as FmRadioStation;
     }
@@ -964,8 +1049,7 @@ export class DataStore {
     }
     const pm = await ConfigSingletonModel.findById('permissionMatrix').lean();
     if (pm?.payload) {
-      const savedPermissionMatrix =
-        pm.payload as PermissionMatrixEntry[];
+      const savedPermissionMatrix = pm.payload as PermissionMatrixEntry[];
       this.permissionMatrix = mergePermissionMatrixWithDefaults(
         savedPermissionMatrix,
       );
@@ -1166,6 +1250,43 @@ export class DataStore {
   // --- Users ---
   getUserById(id: string): UserRecord | undefined {
     return this.users.get(id);
+  }
+
+  registerGuestSession(guest: PublicUserSummary): void {
+    if (guest.role !== 'GUEST') {
+      throw new Error('Guest session summary must have the GUEST role');
+    }
+    const now = Date.now();
+    if (this.guestSessions.size >= MAX_CACHED_GUEST_SESSIONS) {
+      for (const [id, session] of this.guestSessions) {
+        if (session.expiresAt <= now) this.guestSessions.delete(id);
+      }
+      while (this.guestSessions.size >= MAX_CACHED_GUEST_SESSIONS) {
+        const oldestId = this.guestSessions.keys().next().value;
+        if (!oldestId) break;
+        this.guestSessions.delete(oldestId);
+      }
+    }
+    this.guestSessions.set(guest.id, {
+      summary: structuredClone(guest),
+      expiresAt: now + GUEST_SESSION_TTL_MS,
+    });
+  }
+
+  getGuestSummaryById(id: string): PublicUserSummary | undefined {
+    const guestSession = this.guestSessions.get(id);
+    if (!guestSession) return undefined;
+    if (guestSession.expiresAt <= Date.now()) {
+      this.guestSessions.delete(id);
+      return undefined;
+    }
+    return structuredClone(guestSession.summary);
+  }
+
+  getPublicUserSummaryById(id: string): PublicUserSummary | undefined {
+    const user = this.users.get(id);
+    if (user) return toPublicUser(user, id);
+    return this.getGuestSummaryById(id);
   }
 
   getUserByUsername(username: string): UserRecord | undefined {
@@ -1585,7 +1706,6 @@ export class DataStore {
       id: `gift_${randomUUID()}`,
       senderId,
       senderUsername: sender.username,
-      senderDisplayName: sender.displayName,
       recipientId,
       giftId: item.id,
       giftName: item.name,
@@ -1839,6 +1959,126 @@ export class DataStore {
     };
   }
 
+  listSupportQueriesForSender(senderId: string): SupportQueryItem[] {
+    return [...this.supportQueries.values()]
+      .filter((query) => query.senderId === senderId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((query) => structuredClone(query));
+  }
+
+  listSupportQueries(): SupportQueryItem[] {
+    return [...this.supportQueries.values()]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((query) => structuredClone(query));
+  }
+
+  getOpenSupportQueryCount(): number {
+    return [...this.supportQueries.values()].filter(
+      (query) => query.status === 'open',
+    ).length;
+  }
+
+  getUnreadSupportQueryCount(senderId: string): number {
+    return [...this.supportQueries.values()].filter(
+      (query) =>
+        query.senderId === senderId &&
+        query.replies.some(
+          (reply) =>
+            reply.createdAt > (query.senderLastViewedAt ?? query.createdAt),
+        ),
+    ).length;
+  }
+
+  async markSupportQueriesRead(senderId: string): Promise<void> {
+    const now = new Date().toISOString();
+    if (this.mode === 'mongodb') {
+      await SupportQueryModel.updateMany(
+        { senderId },
+        { $set: { senderLastViewedAt: now } },
+      );
+    }
+    for (const query of this.supportQueries.values()) {
+      if (query.senderId === senderId) query.senderLastViewedAt = now;
+    }
+  }
+
+  async createSupportQuery(
+    sender: UserRecord,
+    subject: string,
+    message: string,
+  ): Promise<SupportQueryItem> {
+    const now = new Date().toISOString();
+    const query: SupportQueryItem = {
+      id: `query_${randomUUID().replace(/-/g, '')}`,
+      senderId: sender.id,
+      senderUsername: sender.username,
+      subject,
+      message,
+      status: 'open',
+      replies: [],
+      createdAt: now,
+      updatedAt: now,
+      senderLastViewedAt: now,
+    };
+
+    if (this.mode === 'mongodb') {
+      await SupportQueryModel.create({ ...query, _id: query.id });
+    }
+    this.supportQueries.set(query.id, query);
+    return structuredClone(query);
+  }
+
+  async replyToSupportQuery(
+    queryId: string,
+    author: UserRecord,
+    content: string,
+  ): Promise<SupportQueryItem | undefined> {
+    const existing = this.supportQueries.get(queryId);
+    if (!existing) return undefined;
+
+    const reply: SupportQueryReply = {
+      id: `reply_${randomUUID().replace(/-/g, '')}`,
+      authorId: author.id,
+      authorUsername: author.username,
+      authorRole: author.role,
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    const updatedAt = reply.createdAt;
+
+    if (this.mode === 'mongodb') {
+      const persisted = await SupportQueryModel.findOneAndUpdate(
+        { _id: queryId },
+        {
+          $push: { replies: reply },
+          $set: { status: 'answered', updatedAt },
+        },
+        { new: true },
+      ).lean();
+      if (!persisted) return undefined;
+      const updated = {
+        ...persisted,
+        id: String(persisted._id),
+        replies: persisted.replies ?? [],
+        senderLastViewedAt:
+          persisted.senderLastViewedAt ??
+          existing.senderLastViewedAt ??
+          existing.createdAt,
+      } as unknown as SupportQueryItem;
+      this.supportQueries.set(queryId, updated);
+      return structuredClone(updated);
+    }
+
+    const updated: SupportQueryItem = {
+      ...existing,
+      status: 'answered',
+      replies: [...existing.replies, reply],
+      updatedAt,
+    };
+    this.supportQueries.set(queryId, updated);
+    return structuredClone(updated);
+  }
+
   async createCommunityFeedPost(
     feed: CommunityFeedKind,
     author: UserRecord,
@@ -1856,7 +2096,6 @@ export class DataStore {
       feed,
       authorId: author.id,
       authorUsername: author.username,
-      authorDisplayName: author.displayName,
       authorRole: author.role,
       authorGender: author.gender,
       isOfficial: options.isOfficial ?? false,
@@ -1887,7 +2126,6 @@ export class DataStore {
     user: {
       userId: string;
       username: string;
-      displayName: string;
       role: CommunityFeedReaction['role'];
       avatarUrl?: CommunityFeedReaction['avatarUrl'];
     },
@@ -1926,7 +2164,6 @@ export class DataStore {
     user: {
       userId: string;
       username: string;
-      displayName: string;
       role: CommunityFeedComment['role'];
       avatarUrl?: CommunityFeedComment['avatarUrl'];
     },
@@ -2372,7 +2609,9 @@ export class DataStore {
       const peerId = conv.participants.find((p) => p !== userId);
       if (!peerId) continue;
       const peer = this.users.get(peerId);
-      if (!peer) continue;
+      const guestPeer = peer ? undefined : this.getGuestSummaryById(peerId);
+      const peerSummary = peer ? toPublicUser(peer, peerId) : guestPeer;
+      if (!peerSummary) continue;
 
       const clearedAt = conv.clearedBefore[userId];
       const msgs = (this.pmMessages.get(conv.id) ?? []).filter(
@@ -2382,7 +2621,7 @@ export class DataStore {
 
       results.push({
         conversationId: conv.id,
-        peer: toPublicUser(peer),
+        peer: structuredClone(peerSummary),
         unreadCount: conv.unreadCounts[userId] ?? 0,
         lastMessageText: lastMsg ? lastMsg.text : 'No messages yet',
         lastMessageAt: lastMsg ? lastMsg.createdAt : conv.updatedAt,
@@ -2537,6 +2776,30 @@ export class DataStore {
         },
       );
     }
+  }
+
+  async deleteConversationForParticipants(
+    userId: string,
+    peerId: string,
+  ): Promise<boolean> {
+    const convId = makeConversationId(userId, peerId);
+    const conversation = this.conversations.get(convId);
+    if (
+      !conversation ||
+      !conversation.participants.includes(userId) ||
+      !conversation.participants.includes(peerId)
+    ) {
+      return false;
+    }
+
+    if (this.mode === 'mongodb') {
+      await PrivateMessageModel.deleteMany({ conversationId: convId });
+      await PrivateConversationModel.deleteOne({ _id: convId });
+    }
+
+    this.pmMessages.delete(convId);
+    this.conversations.delete(convId);
+    return true;
   }
 
   getTotalUnreadPmCount(userId: string): number {

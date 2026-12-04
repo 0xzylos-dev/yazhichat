@@ -188,7 +188,6 @@ export async function processPublicMessageSend(
   sender: {
     userId: string;
     username: string;
-    displayName: string;
     role: Role;
     isGuest: boolean;
   },
@@ -454,7 +453,6 @@ export async function processPublicMessageSend(
       replyTo = {
         messageId: targetMsg.id,
         senderUsername: targetMsg.senderUsername,
-        senderDisplayName: targetMsg.senderDisplayName,
         excerpt: targetMsg.text.slice(0, 80) || '[Media]',
       };
     }
@@ -463,7 +461,6 @@ export async function processPublicMessageSend(
   const msg = publicRoom.createMessage({
     senderId: sender.userId,
     senderUsername: sender.username,
-    senderDisplayName: durableUser?.displayName ?? sender.displayName,
     senderRole: effectiveRole,
     senderGender: durableUser?.gender,
     senderTier: durableUser?.rewardTier ?? 'BRONZE',
@@ -488,7 +485,6 @@ export async function processPublicMessageSend(
   publicRoom.setTyping(
     sender.userId,
     sender.username,
-    sender.displayName,
     false,
   );
   io.to('public').emit('typing:update', publicRoom.listTypingUsers());
@@ -509,13 +505,11 @@ export async function processPublicMessageSend(
       messageId: msg.id,
       fromUserId: sender.userId,
       fromUsername: msg.senderUsername,
-      fromDisplayName: msg.senderDisplayName,
       ...(durableUser
         ? {
             fromProfile: {
               userId: durableUser.id,
               username: durableUser.username,
-              displayName: durableUser.displayName,
               role: durableUser.role,
               avatarUrl: durableUser.avatarUrl || undefined,
               gender: durableUser.gender,

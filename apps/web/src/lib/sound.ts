@@ -28,6 +28,7 @@ function playToneSequence(
     offset: number;
     duration: number;
     volume: number;
+    type?: OscillatorType;
   }>,
   type: OscillatorType = 'sine',
 ): void {
@@ -39,7 +40,7 @@ function playToneSequence(
     const start = now + note.offset;
     const oscillator = ctx.createOscillator();
     const gain = ctx.createGain();
-    oscillator.type = type;
+    oscillator.type = note.type ?? type;
     oscillator.frequency.setValueAtTime(note.frequency, start);
     gain.gain.setValueAtTime(0.001, start);
     gain.gain.exponentialRampToValueAtTime(note.volume, start + 0.02);
@@ -59,8 +60,10 @@ export function playChatChime(): void {
 
 export function playNotificationChime(): void {
   playToneSequence([
-    { frequency: 659.25, offset: 0, duration: 0.16, volume: 0.06 },
-    { frequency: 880, offset: 0.1, duration: 0.22, volume: 0.055 },
+    { frequency: 587.33, offset: 0, duration: 0.2, volume: 0.045 },
+    { frequency: 739.99, offset: 0.12, duration: 0.23, volume: 0.042 },
+    { frequency: 880, offset: 0.25, duration: 0.34, volume: 0.038 },
+    { frequency: 1174.66, offset: 0.32, duration: 0.28, volume: 0.025 },
   ]);
 }
 
@@ -75,31 +78,13 @@ export function playCallChime(): void {
 }
 
 export function playMentionChime(): void {
-  const ctx = ensureContext();
-  if (!ctx) return;
-  const now = ctx.currentTime;
-
-  const playNote = (
-    freq: number,
-    start: number,
-    duration: number,
-    gainPeak: number,
-  ) => {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, start);
-    gain.gain.setValueAtTime(0.001, start);
-    gain.gain.exponentialRampToValueAtTime(gainPeak, start + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(start);
-    osc.stop(start + duration);
-  };
-
-  playNote(659.25, now, 0.22, 0.12); // E5
-  playNote(987.77, now + 0.09, 0.34, 0.1); // B5
+  playToneSequence(
+    [
+      { frequency: 220, offset: 0, duration: 0.22, volume: 0.055 },
+      { frequency: 293.66, offset: 0.1, duration: 0.32, volume: 0.05 },
+    ],
+    'triangle',
+  );
 }
 
 export function playPmChime(): void {
@@ -118,6 +103,36 @@ export function playPmChime(): void {
   gain.connect(ctx.destination);
   osc.start(now);
   osc.stop(now + 0.25);
+}
+
+export function playLoungeReplyChime(): void {
+  playToneSequence([
+    {
+      frequency: 261.63,
+      offset: 0,
+      duration: 0.31,
+      volume: 0.05,
+      type: 'triangle',
+    },
+    {
+      frequency: 523.25,
+      offset: 0.07,
+      duration: 0.25,
+      volume: 0.035,
+    },
+    {
+      frequency: 659.25,
+      offset: 0.21,
+      duration: 0.3,
+      volume: 0.035,
+    },
+    {
+      frequency: 783.99,
+      offset: 0.33,
+      duration: 0.34,
+      volume: 0.03,
+    },
+  ]);
 }
 
 export function stopBgmPlayback(): void {

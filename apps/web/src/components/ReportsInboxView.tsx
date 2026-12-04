@@ -31,7 +31,6 @@ function getTargetProfile(report: ReportItem): ReportProfile {
     report.targetProfile ?? {
       userId: report.targetUserId,
       username: report.targetUsername,
-      displayName: report.targetUsername,
       role: report.targetRole,
       isProfileAvailable: report.targetRole !== 'GUEST',
     }
@@ -43,7 +42,6 @@ function getReporterProfile(report: ReportItem): ReportProfile {
     report.reporterProfile ?? {
       userId: report.reporterId,
       username: report.reporterUsername,
-      displayName: report.reporterUsername,
       role: 'REGISTERED',
       isProfileAvailable: true,
     }

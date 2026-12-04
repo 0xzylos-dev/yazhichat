@@ -16,6 +16,7 @@ import {
   Crown,
   Database,
   Flag,
+  Info,
   Lock,
   MessageSquareWarning,
   Search,
@@ -39,6 +40,7 @@ import {
 import {
   AUTHORITY_LEVEL,
   type AuditEventItem,
+  type GenderIdentity,
   type MediaMetadataItem,
   type OnlineUserPresence,
   type PermissionMatrixEntry,
@@ -46,6 +48,7 @@ import {
   type PublicUserSummary,
   type ReportItem,
   type ReportProfile,
+  type RewardTier,
   type RewardConfigData,
   type Role,
   type SessionState,
@@ -58,6 +61,7 @@ import {
   TierBadge,
   UserAvatar,
 } from './RoleBadge';
+import { UserRankBadge } from './UserRankBadge';
 
 type StaffTab =
   | 'reports'
@@ -101,6 +105,14 @@ const STAFF_KICK_UNITS: Array<{ value: StaffKickUnit; label: string }> = [
   { value: 'days', label: 'Days' },
 ];
 
+const REVERTABLE_STAFF_ROLES: ReadonlySet<Role> = new Set([
+  'ADMIN',
+  'MODERATOR',
+  'PATROL',
+  'RJ',
+  'DJ',
+]);
+
 interface StaffUserFilters {
   query: string;
   ageRange: string;
@@ -119,7 +131,7 @@ const EMPTY_STAFF_USER_FILTERS: StaffUserFilters = {
   onlineOnly: false,
 };
 
-const STAFF_USER_REWARD_TIERS = [
+const STAFF_USER_REWARD_TIERS: RewardTier[] = [
   'BRONZE',
   'SILVER',
   'GOLD',
@@ -127,18 +139,140 @@ const STAFF_USER_REWARD_TIERS = [
   'DIAMOND',
 ];
 
+const STAFF_USER_ROLE_BADGE_ORDER: Role[] = [
+  'OWNER',
+  'ADMIN',
+  'MODERATOR',
+  'PATROL',
+  'RJ',
+  'DJ',
+  'PREMIUM',
+  'YAZHI_SHARKS',
+  'YAZHI_QUEENS',
+  'VIP',
+  'REGISTERED',
+  'GUEST',
+];
+
+function getRoleBadgeLegendLabel(role: Role): string {
+  switch (role) {
+    case 'REGISTERED':
+      return 'Verified User';
+    case 'RJ':
+      return 'RJ (Radio Jacky)';
+    case 'DJ':
+      return 'DJ (Disc Jockey)';
+    case 'YAZHI_SHARKS':
+      return 'Yazhi Sharks';
+    case 'YAZHI_QUEENS':
+      return 'Yazhi Queens';
+    default:
+      return role.charAt(0) + role.slice(1).toLowerCase();
+  }
+}
+
+function StaffBadgeLegend({ kind }: { kind: 'role' | 'tier' }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !triggerRef.current?.contains(event.target) &&
+        !dialogRef.current?.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  const title = kind === 'role' ? 'Role badge key' : 'Reward tier key';
+  const items =
+    kind === 'role' ? STAFF_USER_ROLE_BADGE_ORDER : STAFF_USER_REWARD_TIERS;
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="staff-badge-legend-trigger"
+        aria-label={`Show ${title.toLowerCase()}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <Info size={13} aria-hidden="true" />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={dialogRef}
+            className={`staff-badge-legend ${kind === 'role' ? 'staff-badge-legend-roles' : ''}`}
+            role="dialog"
+            aria-label={title}
+          >
+            <div className="staff-badge-legend-heading">{title}</div>
+            <div className="staff-badge-legend-items">
+              {items.map((item) => {
+                if (kind === 'role') {
+                  const role = item as Role;
+                  const label = getRoleBadgeLegendLabel(role);
+                  return (
+                    <div className="staff-badge-legend-item" key={role}>
+                      <UserRankBadge
+                        role={role}
+                        size={24}
+                        className="staff-badge-legend-rank"
+                      />
+                      <span>{label}</span>
+                    </div>
+                  );
+                }
+                const tier = item as RewardTier;
+                return (
+                  <div className="staff-badge-legend-item" key={tier}>
+                    <TierBadge tier={tier} iconOnly />
+                    <span>{tier} tier</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
 function StaffRoleDropdown({
   userId,
-  displayName,
+  username,
   value,
-  canManageAdmins,
+  gender,
+  previousNonStaffRole,
   onChange,
 }: {
   userId: string;
-  displayName: string;
+  username: string;
   value: Role;
-  canManageAdmins: boolean;
-  onChange: (role: Role) => void;
+  gender?: GenderIdentity;
+  previousNonStaffRole?: Role;
+  onChange: (role: Role | 'REVERT') => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -155,7 +289,25 @@ function StaffRoleDropdown({
     'DJ',
     'MODERATOR',
   ];
-  if (canManageAdmins) options.push('ADMIN');
+  options.push('ADMIN');
+  const canRevertToPrevious =
+    previousNonStaffRole !== undefined &&
+    previousNonStaffRole !== 'OWNER' &&
+    !REVERTABLE_STAFF_ROLES.has(previousNonStaffRole) &&
+    (previousNonStaffRole !== 'YAZHI_QUEENS' || gender === 'WOMAN') &&
+    (previousNonStaffRole !== 'YAZHI_SHARKS' || gender === 'MAN');
+  const revertTargetRole: Role =
+    canRevertToPrevious && previousNonStaffRole
+      ? previousNonStaffRole
+      : 'REGISTERED';
+  const eligibleOptions: Array<Role | 'REVERT'> = options.filter(
+    (role) =>
+      (role !== 'YAZHI_QUEENS' || gender === 'WOMAN') &&
+      (role !== 'YAZHI_SHARKS' || gender === 'MAN'),
+  );
+  if (REVERTABLE_STAFF_ROLES.has(value)) {
+    eligibleOptions.unshift('REVERT');
+  }
   const listboxId = `staff-role-options-${userId}`;
 
   useEffect(() => {
@@ -188,7 +340,8 @@ function StaffRoleDropdown({
         type="button"
         ref={triggerRef}
         className="staff-role-dropdown-trigger"
-        aria-label={`Change role for ${displayName}`}
+        aria-label={`Change role for ${username}`}
+        title="Yazhi Queens is available only for women; Yazhi Sharks only for men."
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
@@ -202,9 +355,9 @@ function StaffRoleDropdown({
           id={listboxId}
           className="staff-role-dropdown-options"
           role="listbox"
-          aria-label={`Role options for ${displayName}`}
+          aria-label={`Role options for ${username}`}
         >
-          {options.map((role) => (
+          {eligibleOptions.map((role) => (
             <button
               key={role}
               type="button"
@@ -217,7 +370,11 @@ function StaffRoleDropdown({
                 triggerRef.current?.focus();
               }}
             >
-              <span>{roleDisplayName(role)}</span>
+              <span>
+                {role === 'REVERT'
+                  ? `Revert to ${roleDisplayName(revertTargetRole)}`
+                  : roleDisplayName(role)}
+              </span>
               {role === value && <Check size={13} aria-hidden="true" />}
             </button>
           ))}
@@ -230,7 +387,7 @@ function StaffRoleDropdown({
 interface ModerationOverview {
   reports: ReportItem[];
   auditEvents: AuditEventItem[];
-  users: PublicUserSummary[];
+  users: Array<PublicUserSummary & { previousNonStaffRole?: Role }>;
   onlineUsers: OnlineUserPresence[];
   recentPublicMessages: PublicMessage[];
   siteSettings: SiteSettingsData;
@@ -330,7 +487,6 @@ export function StaffConsoleView({
   const isOwner = session.user.role === 'OWNER';
   const canBan = session.permissions.includes('moderation:ban');
   const canManageMods = session.permissions.includes('staff:manage_moderators');
-  const canManageAdmins = session.permissions.includes('staff:manage_admins');
   const canConfigRewards = session.permissions.includes('rewards:configure');
   const canSiteSettings = session.permissions.includes('site:settings');
   const canSecurity = session.permissions.includes('site:security');
@@ -353,7 +509,6 @@ export function StaffConsoleView({
       .filter((user) => {
         if (
           query &&
-          !user.displayName.toLowerCase().includes(query) &&
           !user.username.toLowerCase().includes(query)
         ) {
           return false;
@@ -599,14 +754,21 @@ export function StaffConsoleView({
     }
   }
 
-  async function handleRoleChange(userId: string, role: Role) {
+  async function handleRoleChange(userId: string, role: Role | 'REVERT') {
     try {
-      await apiRequest(`/api/moderation/users/${userId}/role`, {
+      const response = await apiRequest<{ user: PublicUserSummary | null }>(
+        `/api/moderation/users/${userId}/role`,
+        {
         method: 'POST',
         token: session.token,
         body: { role, reason: `Updated via ${session.user.role} Console` },
-      });
-      onNotify(`Updated role to ${role}`);
+        },
+      );
+      onNotify(
+        role === 'REVERT'
+          ? `Reverted role to ${response.user?.role ?? 'REGISTERED'}`
+          : `Updated role to ${role}`,
+      );
       void loadOverview();
     } catch (err) {
       onNotify(
@@ -736,77 +898,66 @@ export function StaffConsoleView({
   const tabs: Array<{
     id: StaffTab;
     label: string;
-    description: string;
     icon: React.ReactNode;
     show: boolean;
   }> = [
     {
       id: 'reports',
       label: `Reports (${data.reports.filter((r) => r.status === 'open').length})`,
-      description: 'Review and resolve community reports',
       icon: <Flag size={14} />,
       show: true,
     },
     {
       id: 'chat',
       label: 'Chat Moderation',
-      description: 'Review recent public messages',
       icon: <MessageSquareWarning size={14} />,
       show: true,
     },
     {
       id: 'restrictions',
       label: 'Mutes & Restrictions',
-      description: 'Manage temporary access limits',
       icon: <VolumeX size={14} />,
       show: true,
     },
     {
       id: 'users',
       label: canManageMods ? 'Users & Staff' : 'Active Users',
-      description: 'Browse members and staff roles',
       icon: <Users size={14} />,
       show: true,
     },
     {
       id: 'underage',
       label: `Underage Blocks (${underageBlocks.length})`,
-      description: 'Review protected-device blocks',
       icon: <ShieldAlert size={14} />,
       show: isOwner,
     },
     {
       id: 'rewards',
       label: 'Rewards Config',
-      description: 'Set bounded reward allowances',
       icon: <Coins size={14} />,
       show: canConfigRewards,
     },
     {
       id: 'media',
       label: 'Media / BGM Pool',
-      description: 'Manage uploaded audio and media',
       icon: <Database size={14} />,
       show: canMediaPool,
     },
     {
       id: 'settings',
       label: 'Site Settings',
-      description: 'Configure lounge-wide behavior',
       icon: <Settings size={14} />,
       show: canSiteSettings,
     },
     {
       id: 'security',
       label: 'Security & Matrix',
-      description: 'Manage sensitive permissions',
       icon: <Crown size={14} />,
       show: canSecurity,
     },
     {
       id: 'audit',
       label: 'Audit Log',
-      description: 'Trace recent staff actions',
       icon: <Activity size={14} />,
       show: true,
     },
@@ -834,7 +985,7 @@ export function StaffConsoleView({
   };
 
   const renderUserAuthorityActions = (
-    user: PublicUserSummary,
+    user: PublicUserSummary & { previousNonStaffRole?: Role },
     canAct: boolean,
     hasMute: boolean,
     hasRestriction: boolean,
@@ -866,18 +1017,19 @@ export function StaffConsoleView({
     return (
       <div className="staff-user-action-panel">
         <div className="staff-user-actions-toolbar">
-          {!isBanned && canManageMods && (
+          {isOwner && (
             <StaffRoleDropdown
               userId={user.id}
-              displayName={user.displayName}
+              username={user.username}
               value={user.role}
-              canManageAdmins={canManageAdmins}
+              gender={user.gender}
+              previousNonStaffRole={user.previousNonStaffRole}
               onChange={(role) => void handleRoleChange(user.id, role)}
             />
           )}
           <div
             className={`staff-user-moderation-actions ${isBanned ? 'is-banned' : ''}`}
-            aria-label={`Moderation actions for ${user.displayName}`}
+            aria-label={`Moderation actions for ${user.username}`}
           >
             {canMute && (
               <button
@@ -962,7 +1114,7 @@ export function StaffConsoleView({
             <div
               className="staff-user-kick-options"
               role="group"
-              aria-label={`Kick duration for ${user.displayName}`}
+              aria-label={`Kick duration for ${user.username}`}
             >
               {STAFF_KICK_PRESETS.map(({ minutes, label }) => (
                 <button
@@ -1051,17 +1203,21 @@ export function StaffConsoleView({
             <div className="staff-console-hero-meta">
               <RoleBadge role={session.user.role} />
               <span className="staff-console-verified">
-                Progressive Panel Degradation · Backend-Verified
+                Backend verified
               </span>
             </div>
             <h2 className="staff-console-title">
               {isOwner
                 ? 'Owner Command Center'
                 : session.user.role === 'ADMIN'
-                  ? 'Administrator Control Panel'
+                  ? 'Admin Command Center'
                   : session.user.role === 'PATROL'
-                    ? 'Patrol Response Panel'
-                    : 'Moderator Operations Panel'}
+                    ? 'Patrol Command Center'
+                    : session.user.role === 'RJ'
+                      ? 'RJ Command Center'
+                      : session.user.role === 'DJ'
+                        ? 'DJ Command Center'
+                        : 'Moderator Command Center'}
             </h2>
           </div>
 
@@ -1093,9 +1249,6 @@ export function StaffConsoleView({
                 <span className="staff-console-tab-icon">{t.icon}</span>
                 <span className="staff-console-tab-copy">
                   <span className="staff-console-tab-label">{t.label}</span>
-                  <span className="staff-console-tab-description">
-                    {t.description}
-                  </span>
                 </span>
               </button>
             ))}
@@ -1116,14 +1269,12 @@ export function StaffConsoleView({
               const targetProfile: ReportProfile = rep.targetProfile ?? {
                 userId: rep.targetUserId,
                 username: rep.targetUsername,
-                displayName: rep.targetUsername,
                 role: rep.targetRole,
                 isProfileAvailable: rep.targetRole !== 'GUEST',
               };
               const reporterProfile: ReportProfile = rep.reporterProfile ?? {
                 userId: rep.reporterId,
                 username: rep.reporterUsername,
-                displayName: rep.reporterUsername,
                 role: 'REGISTERED',
                 isProfileAvailable: true,
               };
@@ -1289,7 +1440,7 @@ export function StaffConsoleView({
                   <div className="staff-restriction-identity">
                     <UserAvatar
                       src={u.avatarUrl}
-                      name={u.displayName}
+                      name={u.username}
                       size={34}
                       role={u.role}
                       gender={u.gender}
@@ -1480,10 +1631,13 @@ export function StaffConsoleView({
                 <div
                   ref={userTableHeadingsRef}
                   className="staff-users-sticky-columns"
-                  aria-hidden="true"
                 >
-                  <span>Role</span>
-                  <span>Tier</span>
+                  <span className="staff-users-heading-with-info">
+                    Role <StaffBadgeLegend kind="role" />
+                  </span>
+                  <span className="staff-users-heading-with-info">
+                    Tier <StaffBadgeLegend kind="tier" />
+                  </span>
                   <span>Age</span>
                   <span>Gender</span>
                   <span>Status</span>
@@ -1510,8 +1664,8 @@ export function StaffConsoleView({
                               query: event.target.value,
                             }))
                           }
-                          placeholder="Search any part of a name"
-                          aria-label="Search users by name"
+                          placeholder="Search by username"
+                          aria-label="Search users by username"
                         />
                       </label>
                       <div className="member-directory-filters">
@@ -1713,7 +1867,7 @@ export function StaffConsoleView({
                                 <button
                                   type="button"
                                   className={`staff-users-actions-toggle ${isExpanded ? 'is-expanded' : ''}`}
-                                  aria-label={`${isExpanded ? 'Hide' : 'Show'} authority-checked actions for ${u.displayName}`}
+                                  aria-label={`${isExpanded ? 'Hide' : 'Show'} authority-checked actions for ${u.username}`}
                                   aria-expanded={isExpanded}
                                   aria-controls={
                                     isExpanded ? actionRowId : undefined
@@ -1731,26 +1885,27 @@ export function StaffConsoleView({
                                 </button>
                                 <UserAvatar
                                   src={u.avatarUrl}
-                                  name={u.displayName}
+                                  name={u.username}
                                   size={32}
                                   role={u.role}
                                   gender={u.gender}
                                 />
                                 <div className="staff-users-user-copy">
-                                  <div className="staff-users-display-name">
-                                    {u.displayName}
-                                  </div>
-                                  <div className="staff-users-username">
+                                  <div className="staff-users-name">
                                     {u.username}
                                   </div>
                                 </div>
                               </div>
                             </td>
                             <td>
-                              <RoleBadge role={u.role} />
+                              <UserRankBadge
+                                role={u.role}
+                                size={24}
+                                className="staff-users-role-badge"
+                              />
                             </td>
                             <td>
-                              <TierBadge tier={u.rewardTier} />
+                              <TierBadge tier={u.rewardTier} iconOnly />
                             </td>
                             <td>
                               <span className="staff-users-demographic">

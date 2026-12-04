@@ -17,6 +17,7 @@ import {
   hashDeviceIdentifier,
   UNDERAGE_BLOCK_REASON,
 } from '../domain/underage.js';
+import { getPublicChatDisplayPreferences } from '../domain/types.js';
 import type { OnlineUserPresence } from '../domain/types.js';
 import { isLikeEligibleMessage, publicRoom } from '../realtime/publicRoom.js';
 import { staffRoom } from '../realtime/staffRoom.js';
@@ -67,7 +68,7 @@ export function attachSocketGateway(io: Server): void {
             !isUserRestricted(user)
           ) {
             payload.role = user.role;
-            payload.displayName = user.displayName;
+            payload.username = user.username;
             socket.data.session = payload;
           }
         } else {
@@ -98,8 +99,7 @@ export function attachSocketGateway(io: Server): void {
       if (!maintenanceMode) {
         const presence: OnlineUserPresence = {
           userId: session.sub,
-          username: session.username,
-          displayName: durableUser?.displayName ?? session.displayName,
+          username: durableUser?.username ?? session.username,
           role: durableUser?.role ?? session.role,
           gender: durableUser?.gender ?? session.gender,
           rewardTier: durableUser?.rewardTier ?? 'BRONZE',
@@ -107,6 +107,9 @@ export function attachSocketGateway(io: Server): void {
           tagline:
             durableUser?.tagline ?? (session.isGuest ? 'Guest visitor' : ''),
           status: durableUser?.status ?? 'active',
+          chatDisplay: getPublicChatDisplayPreferences(
+            durableUser?.preferences,
+          ),
           isGuest: session.isGuest,
           connectedAt: new Date().toISOString(),
         };
@@ -141,8 +144,7 @@ export function attachSocketGateway(io: Server): void {
           : dataStore.getUserById(session.sub);
         const presence: OnlineUserPresence = {
           userId: session.sub,
-          username: session.username,
-          displayName: durableUser?.displayName ?? session.displayName,
+          username: durableUser?.username ?? session.username,
           role: durableUser?.role ?? session.role,
           gender: durableUser?.gender ?? session.gender,
           rewardTier: durableUser?.rewardTier ?? 'BRONZE',
@@ -150,6 +152,9 @@ export function attachSocketGateway(io: Server): void {
           tagline:
             durableUser?.tagline ?? (session.isGuest ? 'Guest visitor' : ''),
           status: durableUser?.status ?? 'active',
+          chatDisplay: getPublicChatDisplayPreferences(
+            durableUser?.preferences,
+          ),
           isGuest: session.isGuest,
           connectedAt: new Date().toISOString(),
         };
@@ -210,7 +215,6 @@ export function attachSocketGateway(io: Server): void {
         const message = staffRoom.appendMessage({
           senderId: user.id,
           senderUsername: user.username,
-          senderDisplayName: user.displayName,
           senderRole: user.role,
           text,
         });
@@ -224,7 +228,6 @@ export function attachSocketGateway(io: Server): void {
       publicRoom.setTyping(
         session.sub,
         session.username,
-        session.displayName,
         Boolean(isTyping),
       );
       io.to('public').emit('typing:update', publicRoom.listTypingUsers());
@@ -253,7 +256,6 @@ export function attachSocketGateway(io: Server): void {
           {
             userId: session.sub,
             username: session.username,
-            displayName: session.displayName,
             role: session.role,
             isGuest: session.isGuest,
           },
@@ -419,9 +421,19 @@ export function attachSocketGateway(io: Server): void {
       'pm:typing',
       (payload: { peerId?: string; isTyping?: boolean }) => {
         if (dataStore.getSiteSettings().maintenanceMode) return;
-        if (!session || session.isGuest || !payload?.peerId) return;
+        if (!session || !payload?.peerId) return;
         const sender = dataStore.getUserById(session.sub);
-        if (!sender || isUserMuted(sender) || isUserRestricted(sender)) return;
+        const role = sender?.role ?? session.role;
+        if (!hasPermission(role, 'pm:access', dataStore.getPermissionMatrix())) {
+          return;
+        }
+        if (
+          sender &&
+          (isUserMuted(sender) || isUserRestricted(sender))
+        ) {
+          return;
+        }
+        if (!sender && !dataStore.getGuestSummaryById(session.sub)) return;
         io.to(`user:${payload.peerId}`).emit('pm:typing', {
           fromUserId: session.sub,
           isTyping: Boolean(payload.isTyping),
@@ -442,10 +454,17 @@ export function attachSocketGateway(io: Server): void {
           });
           return;
         }
-        if (!session || session.isGuest) {
+        if (
+          !session ||
+          !hasPermission(
+            dataStore.getUserById(session.sub)?.role ?? session.role,
+            'pm:access',
+            dataStore.getPermissionMatrix(),
+          )
+        ) {
           ack?.({
             ok: false,
-            error: 'Registered account required for private messages',
+            error: 'Forbidden: missing permission "pm:access"',
           });
           return;
         }
@@ -453,26 +472,59 @@ export function attachSocketGateway(io: Server): void {
           ack?.({ ok: false, error: 'Recipient and message are required' });
           return;
         }
-        const peer = dataStore.getUserById(raw.peerId);
+        const peerAccount = dataStore.getUserById(raw.peerId);
+        const peer = dataStore.getPublicUserSummaryById(raw.peerId);
         if (!peer || peer.status === 'banned') {
           ack?.({ ok: false, error: 'Recipient unavailable' });
           return;
         }
-        const sender = dataStore.getUserById(session.sub);
+        const senderAccount = dataStore.getUserById(session.sub);
+        const sender = senderAccount
+          ? toPublicUser(senderAccount)
+          : dataStore.getGuestSummaryById(session.sub);
         if (!sender) {
           ack?.({ ok: false, error: 'Sender not found' });
           return;
         }
-        if (isUserMuted(sender)) {
+        if (senderAccount && isUserMuted(senderAccount)) {
           ack?.({
             ok: false,
             error:
-              sender.restrictionReason || 'Your account is temporarily muted',
+              senderAccount.restrictionReason ||
+              'Your account is temporarily muted',
           });
           return;
         }
-        if (isUserRestricted(sender)) {
-          ack?.({ ok: false, error: 'Your account is temporarily restricted' });
+        if (senderAccount && isUserRestricted(senderAccount)) {
+          ack?.({
+            ok: false,
+            error:
+              senderAccount.restrictionReason ||
+              'Your account is temporarily restricted',
+          });
+          return;
+        }
+        if (
+          (senderAccount &&
+            !senderAccount.preferences.privateChatEnabled) ||
+          (peerAccount && !peerAccount.preferences.privateChatEnabled)
+        ) {
+          ack?.({
+            ok: false,
+            error: 'Private chat is disabled for this account',
+          });
+          return;
+        }
+        if (
+          (senderAccount?.childSafety?.privateMessagesFromFriendsOnly ||
+            peerAccount?.childSafety?.privateMessagesFromFriendsOnly) &&
+          !dataStore.areFriends(sender.id, peer.id)
+        ) {
+          ack?.({
+            ok: false,
+            error:
+              'Private messages are limited to accepted friends for this account',
+          });
           return;
         }
         const siteSettings = dataStore.getSiteSettings();
@@ -488,7 +540,7 @@ export function attachSocketGateway(io: Server): void {
         );
         io.to(`user:${peer.id}`).emit('pm:receive', {
           message,
-          sender: toPublicUser(sender),
+          sender,
         });
         io.to(`user:${sender.id}`).emit('pm:sent', { message });
         ack?.({ ok: true });

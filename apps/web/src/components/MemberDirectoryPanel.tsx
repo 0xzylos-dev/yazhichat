@@ -14,6 +14,9 @@ import {
 import { apiRequest } from '../lib/api';
 import {
   AUTHORITY_LEVEL,
+  CHAT_TEXT_FONT_FAMILIES,
+  DEFAULT_CHAT_DISPLAY_PREFERENCES,
+  getChatTextColorStyle,
   type FriendDirectoryResponse,
   type OnlineUserPresence,
   type PublicUserSummary,
@@ -28,12 +31,12 @@ type DirectoryTab = 'online' | 'friends' | 'staff' | 'search';
 export interface MemberDirectoryUser {
   id: string;
   username: string;
-  displayName: string;
   role: Role;
   rewardTier: PublicUserSummary['rewardTier'];
   avatarUrl: string;
   tagline: string;
   status: PublicUserSummary['status'];
+  chatDisplay?: PublicUserSummary['chatDisplay'];
   rankingPoints: number;
   ageRange?: PublicUserSummary['ageRange'];
   gender?: PublicUserSummary['gender'];
@@ -128,12 +131,12 @@ function toMember(
   return {
     id: user.id,
     username: user.username,
-    displayName: user.displayName,
     role: user.role,
     rewardTier: user.rewardTier,
     avatarUrl: user.avatarUrl,
     tagline: user.tagline,
     status: user.status,
+    chatDisplay: user.chatDisplay,
     rankingPoints: user.rankingPoints,
     ageRange: user.ageRange,
     gender: user.gender,
@@ -299,17 +302,22 @@ export function MemberDirectoryPanel({
         .filter((presence) => !(hideGuests && presence.isGuest))
         .map((presence) => {
           const fullProfile = membersById.get(presence.userId);
-          if (fullProfile) return toMember(fullProfile, true);
+          if (fullProfile) {
+            return {
+              ...toMember(fullProfile, true),
+              chatDisplay: presence.chatDisplay ?? fullProfile.chatDisplay,
+            };
+          }
           return {
             id: presence.userId,
             username: presence.username,
-            displayName: presence.displayName,
             role: presence.role,
             gender: presence.gender,
             rewardTier: presence.rewardTier,
             avatarUrl: presence.avatarUrl,
             tagline: presence.tagline,
             status: presence.status,
+            chatDisplay: presence.chatDisplay,
             rankingPoints: 0,
             isGuest: presence.isGuest,
             isOnline: true,
@@ -328,7 +336,6 @@ export function MemberDirectoryPanel({
       .filter((user) => {
         if (
           normalizedQuery &&
-          !user.displayName.toLowerCase().includes(normalizedQuery) &&
           !user.username.toLowerCase().includes(normalizedQuery)
         ) {
           return false;
@@ -469,7 +476,7 @@ export function MemberDirectoryPanel({
 
     if (
       action === 'ban' &&
-      !window.confirm(`Ban ${member.displayName}'s account?`)
+      !window.confirm(`Ban ${member.username}'s account?`)
     ) {
       return;
     }
@@ -563,7 +570,21 @@ export function MemberDirectoryPanel({
             gender={member.gender}
           />
           <span className="member-directory-meta">
-            <strong>{member.username}</strong>
+            <strong
+              style={{
+                ...getChatTextColorStyle(
+                  member.chatDisplay?.usernameColor ??
+                    DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameColor,
+                ),
+                fontFamily:
+                  CHAT_TEXT_FONT_FAMILIES[
+                    member.chatDisplay?.usernameFont ??
+                      DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameFont
+                  ],
+              }}
+            >
+              {member.username}
+            </strong>
             {member.tagline && <small>{member.tagline}</small>}
           </span>
         </button>
@@ -678,7 +699,7 @@ export function MemberDirectoryPanel({
         <div className="member-directory-actions">
           {!member.isGuest &&
             member.id !== session.user.id &&
-            !session.isGuest && (
+            session.permissions.includes('pm:access') && (
               <button
                 type="button"
                 className="member-directory-action"
@@ -889,8 +910,8 @@ export function MemberDirectoryPanel({
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search any part of a name"
-                aria-label="Search users by name"
+                placeholder="Search by username"
+                aria-label="Search users by username"
               />
             </label>
             <div className="member-directory-filters">

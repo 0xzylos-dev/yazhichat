@@ -2,11 +2,14 @@ import { useState } from 'react';
 import {
   Crown,
   Disc3,
+  Gem,
+  Medal,
   Radio,
   Shield,
   ShieldCheck,
   Sparkles,
   Star,
+  Trophy,
   User,
 } from 'lucide-react';
 import { resolveAssetUrl } from '../lib/api';
@@ -58,11 +61,36 @@ export function RoleBadge({ role }: { role: Role }) {
   );
 }
 
-export function TierBadge({ tier }: { tier: RewardTier }) {
+export function TierBadge({
+  tier,
+  iconOnly = false,
+}: {
+  tier: RewardTier;
+  iconOnly?: boolean;
+}) {
+  const icon = (() => {
+    switch (tier) {
+      case 'BRONZE':
+        return <Medal size={iconOnly ? 17 : 10} />;
+      case 'SILVER':
+        return <ShieldCheck size={iconOnly ? 17 : 10} />;
+      case 'GOLD':
+        return <Crown size={iconOnly ? 17 : 10} />;
+      case 'PLATINUM':
+        return <Trophy size={iconOnly ? 17 : 10} />;
+      case 'DIAMOND':
+        return <Gem size={iconOnly ? 17 : 10} />;
+    }
+  })();
+
   return (
-    <span className={`tier-badge ${tier}`} title={`Reward Tier: ${tier}`}>
-      <Sparkles size={10} />
-      {tier}
+    <span
+      className={`tier-badge ${tier} ${iconOnly ? 'tier-badge-icon-only' : ''}`}
+      title={`Reward Tier: ${tier}`}
+      aria-label={iconOnly ? `${tier} reward tier` : undefined}
+    >
+      {icon}
+      {!iconOnly && tier}
     </span>
   );
 }

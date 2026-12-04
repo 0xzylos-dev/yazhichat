@@ -17,7 +17,6 @@ describe('Underage access controls', () => {
       .send({
         username: `age${suffix}`,
         email: `agecheck${suffix}@example.test`,
-        displayName: 'Age Check',
         password: 'StrongPass123',
         ageRange: '25-34',
         gender: 'NON_BINARY',
@@ -26,6 +25,8 @@ describe('Underage access controls', () => {
     expect(registration.status).toBe(201);
     expect(registration.body.user.ageRange).toBe('25-34');
     expect(registration.body.user.gender).toBe('NON_BINARY');
+    expect(registration.body.user.username).toBe(`age${suffix}`);
+    expect(registration.body.user).not.toHaveProperty('displayName');
 
     const missingDemographics = await request(app)
       .post('/api/auth/guest')
@@ -40,6 +41,8 @@ describe('Underage access controls', () => {
         gender: 'PREFER_NOT_TO_SAY',
       });
     expect(guest.status).toBe(200);
+    expect(guest.body.user.username).toBe('Adult guest');
+    expect(guest.body.user).not.toHaveProperty('displayName');
     expect(guest.body.user.ageRange).toBe('18-24');
     expect(guest.body.user.gender).toBe('PREFER_NOT_TO_SAY');
 
@@ -78,7 +81,6 @@ describe('Underage access controls', () => {
       .send({
         username: 'blockedadult',
         email: 'blockedadult@example.test',
-        displayName: 'Blocked Adult',
         password: 'StrongPass123',
         ageRange: '18-24',
         gender: 'WOMAN',

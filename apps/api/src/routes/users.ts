@@ -4,8 +4,12 @@ import type { NextFunction, Request, Response } from 'express';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
 import { isR2Configured } from '../config.js';
-import { PROFILE_BACKGROUND_THEMES } from '../domain/types.js';
+import { PROFILE_BACKGROUND_THEMES, type Role } from '../domain/types.js';
 import { isUserRestricted } from '../domain/permissions.js';
+import {
+  isManagedStaffRole,
+  isRoleEligibleForGender,
+} from '../domain/roleEligibility.js';
 import {
   isSafeHttpsUrl,
   SlidingWindowLimiter,
@@ -44,7 +48,6 @@ import {
 } from '../storage/mediaStorage.js';
 
 const updateProfileSchema = z.object({
-  displayName: z.string().trim().min(2).max(32).optional(),
   bio: z.string().trim().max(1000).optional(),
   tagline: z.string().trim().max(60).optional(),
   ageRange: z
@@ -93,6 +96,7 @@ const updateProfileSchema = z.object({
       notificationSounds: z.boolean().optional(),
       usernameSounds: z.boolean().optional(),
       callSounds: z.boolean().optional(),
+      mainLoungeReplySounds: z.boolean().optional(),
       autoPlayProfileBgm: z.boolean().optional(),
       compactChat: z.boolean().optional(),
       showGiftsOnProfile: z.boolean().optional(),
@@ -101,6 +105,52 @@ const updateProfileSchema = z.object({
       friendRequestsEnabled: z.boolean().optional(),
       loginMethod: z
         .enum(['USERNAME_OR_EMAIL', 'USERNAME', 'EMAIL'])
+        .optional(),
+      loungeUsernameColor: z
+        .string()
+        .regex(
+          /^(#[0-9a-fA-F]{6}|gradient:(sunset|ocean|aurora|candy|fire|gold|ice|berry|lime|twilight|lagoon|rainbow)|neon:(red|orange|amber|yellow|lime|green|mint|cyan|sky|blue|indigo|violet|purple|pink|rose))$/,
+        )
+        .optional(),
+      loungeUsernameFont: z
+        .enum([
+          'default',
+          'sans',
+          'rounded',
+          'serif',
+          'elegant',
+          'book',
+          'monospace',
+          'typewriter',
+          'display',
+          'condensed',
+          'handwritten',
+          'bold',
+          'humanist',
+        ])
+        .optional(),
+      loungeMessageColor: z
+        .string()
+        .regex(
+          /^(#[0-9a-fA-F]{6}|gradient:(sunset|ocean|aurora|candy|fire|gold|ice|berry|lime|twilight|lagoon|rainbow)|neon:(red|orange|amber|yellow|lime|green|mint|cyan|sky|blue|indigo|violet|purple|pink|rose))$/,
+        )
+        .optional(),
+      loungeMessageFont: z
+        .enum([
+          'default',
+          'sans',
+          'rounded',
+          'serif',
+          'elegant',
+          'book',
+          'monospace',
+          'typewriter',
+          'display',
+          'condensed',
+          'handwritten',
+          'bold',
+          'humanist',
+        ])
         .optional(),
     })
     .optional(),
@@ -153,7 +203,7 @@ function parseProfileBackgroundBody(
       error.type === 'entity.too.large'
     ) {
       res.status(413).json({
-        error: 'Profile background video exceeds the 20 MB limit',
+        error: 'Profile background file exceeds the 2.5 MB limit',
       });
       return;
     }
@@ -180,7 +230,7 @@ function parseProfileBgmBody(
       'type' in error &&
       error.type === 'entity.too.large'
     ) {
-      res.status(413).json({ error: 'Profile music exceeds the 3 MB limit' });
+      res.status(413).json({ error: 'Profile music exceeds the 1.5 MB limit' });
       return;
     }
     if (error) {
@@ -206,9 +256,7 @@ function parseProfileAvatarBody(
       'type' in error &&
       error.type === 'entity.too.large'
     ) {
-      res
-        .status(413)
-        .json({ error: 'Profile avatar exceeds the 500 KB limit' });
+      res.status(413).json({ error: 'Profile avatar exceeds the 1 MB limit' });
       return;
     }
     if (error) {
@@ -326,7 +374,6 @@ export function createUsersRouter(io: Server): Router {
       if (result === 'accepted') {
         const accepter = dataStore.getUserById(auth.sub);
         io.to(`user:${targetId}`).emit('friend:accepted', {
-          displayName: accepter?.displayName ?? auth.username,
           username: accepter?.username ?? auth.username,
           ...(accepter ? { profile: toPublicUser(accepter) } : {}),
         });
@@ -521,7 +568,6 @@ export function createUsersRouter(io: Server): Router {
       const accepter = dataStore.getUserById(auth.sub);
       emitFriendRequestsUpdated(io, auth.sub, requesterId);
       io.to(`user:${requesterId}`).emit('friend:accepted', {
-        displayName: accepter?.displayName ?? auth.username,
         username: accepter?.username ?? auth.username,
         ...(accepter ? { profile: toPublicUser(accepter) } : {}),
       });
@@ -557,7 +603,6 @@ export function createUsersRouter(io: Server): Router {
       if (incomingRequest) {
         const remover = dataStore.getUserById(auth.sub);
         io.to(`user:${incomingRequest.requesterId}`).emit('friend:rejected', {
-          displayName: remover?.displayName ?? auth.username,
           username: remover?.username ?? auth.username,
           ...(remover ? { profile: toPublicUser(remover) } : {}),
         });
@@ -911,9 +956,8 @@ export function createUsersRouter(io: Server): Router {
         return;
       }
 
+      let roleDowngradedFrom: Role | undefined;
       const updated = await dataStore.updateUser(auth.sub, (u) => {
-        if (parsed.data.displayName !== undefined)
-          u.displayName = parsed.data.displayName;
         if (parsed.data.bio !== undefined) u.bio = parsed.data.bio;
         if (parsed.data.tagline !== undefined) u.tagline = parsed.data.tagline;
         if (parsed.data.ageRange !== undefined) {
@@ -921,8 +965,24 @@ export function createUsersRouter(io: Server): Router {
           else u.ageRange = parsed.data.ageRange;
         }
         if (parsed.data.gender !== undefined) {
+          const previousGender = u.gender;
           if (parsed.data.gender === null) delete u.gender;
           else u.gender = parsed.data.gender;
+          if (
+            previousGender !== u.gender &&
+            !isRoleEligibleForGender(u.role, u.gender)
+          ) {
+            roleDowngradedFrom = u.role;
+            u.role = 'REGISTERED';
+            delete u.previousNonStaffRole;
+          } else if (
+            previousGender !== u.gender &&
+            isManagedStaffRole(u.role) &&
+            u.previousNonStaffRole &&
+            !isRoleEligibleForGender(u.previousNonStaffRole, u.gender)
+          ) {
+            u.previousNonStaffRole = 'REGISTERED';
+          }
         }
         if (parsed.data.relationship !== undefined) {
           if (parsed.data.relationship === null) delete u.relationship;
@@ -982,6 +1042,21 @@ export function createUsersRouter(io: Server): Router {
 
       publicRoom.updatePresenceUser(updated);
       io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      if (roleDowngradedFrom) {
+        io.to(`user:${updated.id}`).emit('account:role', {
+          role: updated.role,
+        });
+        await dataStore.recordAudit({
+          actorId: auth.sub,
+          actorUsername: auth.username,
+          actorRole: roleDowngradedFrom,
+          targetId: updated.id,
+          targetUsername: updated.username,
+          action: 'ROLE_UPDATED',
+          details: `Automatically changed ${updated.username} from ${roleDowngradedFrom} to REGISTERED after a gender change`,
+          reason: 'Gender-specific role no longer matched the profile gender.',
+        });
+      }
 
       res.json({
         user: toPublicUser(updated, updated.id),
@@ -1087,9 +1162,7 @@ export function createUsersRouter(io: Server): Router {
         : MAX_PROFILE_BACKGROUND_IMAGE_BYTES;
       if (req.body.length > maxBytes) {
         res.status(413).json({
-          error: isVideo
-            ? 'Profile background video exceeds the 20 MB limit'
-            : 'Profile background image exceeds the 10 MB limit',
+          error: 'Profile background file exceeds the 2.5 MB limit',
         });
         return;
       }
@@ -1107,6 +1180,7 @@ export function createUsersRouter(io: Server): Router {
       const updated = await dataStore.updateUser(req.auth!.sub, (user) => {
         user.profileBackgroundUrl = stored.url;
         user.profileBackgroundType = isVideo ? 'video' : 'image';
+        delete user.profileBackgroundTheme;
       });
       if (!updated) {
         await deleteStoredProfileBackground(
@@ -1135,6 +1209,11 @@ export function createUsersRouter(io: Server): Router {
         await dataStore.updateUser(req.auth!.sub, (user) => {
           user.profileBackgroundUrl = current.profileBackgroundUrl;
           user.profileBackgroundType = current.profileBackgroundType;
+          if (current.profileBackgroundTheme) {
+            user.profileBackgroundTheme = current.profileBackgroundTheme;
+          } else {
+            delete user.profileBackgroundTheme;
+          }
         });
         await deleteStoredProfileBackground(
           stored.id,
@@ -1170,9 +1249,13 @@ export function createUsersRouter(io: Server): Router {
       }
 
       const rewardConfig = dataStore.getRewardConfig();
-      if (parsed.data.sizeBytes > rewardConfig.maxAvatarBytes) {
+      const maxAvatarBytes = Math.min(
+        rewardConfig.maxAvatarBytes,
+        MAX_PROFILE_AVATAR_BYTES,
+      );
+      if (parsed.data.sizeBytes > maxAvatarBytes) {
         res.status(413).json({
-          error: `Avatar exceeds maximum limit of ${Math.round(rewardConfig.maxAvatarBytes / 1024)} KB`,
+          error: `Avatar exceeds maximum limit of ${maxAvatarBytes / 1024 / 1024} MB`,
         });
         return;
       }
@@ -1259,9 +1342,13 @@ export function createUsersRouter(io: Server): Router {
       }
 
       const rewardConfig = dataStore.getRewardConfig();
-      if (req.body.length > rewardConfig.maxAvatarBytes) {
+      const maxAvatarBytes = Math.min(
+        rewardConfig.maxAvatarBytes,
+        MAX_PROFILE_AVATAR_BYTES,
+      );
+      if (req.body.length > maxAvatarBytes) {
         res.status(413).json({
-          error: `Avatar exceeds maximum limit of ${Math.round(rewardConfig.maxAvatarBytes / 1024)} KB`,
+          error: `Avatar exceeds maximum limit of ${maxAvatarBytes / 1024 / 1024} MB`,
         });
         return;
       }
@@ -1415,9 +1502,13 @@ export function createUsersRouter(io: Server): Router {
       const metadata = parsedMetadata.data;
 
       const rewardConfig = dataStore.getRewardConfig();
-      if (req.body.length > rewardConfig.maxBgmBytes) {
+      const maxBgmBytes = Math.min(
+        rewardConfig.maxBgmBytes,
+        MAX_PROFILE_BGM_BYTES,
+      );
+      if (req.body.length > maxBgmBytes) {
         res.status(413).json({
-          error: `Profile music exceeds the ${Math.round(rewardConfig.maxBgmBytes / 1024 / 1024)} MB account limit`,
+          error: `Profile music exceeds the ${maxBgmBytes / 1024 / 1024} MB account limit`,
         });
         return;
       }
@@ -1526,9 +1617,13 @@ export function createUsersRouter(io: Server): Router {
       }
 
       const sizeBytes = preset ? preset.sizeBytes : parsed.data.sizeBytes;
-      if (sizeBytes > rewardConfig.maxBgmBytes) {
+      const maxBgmBytes = Math.min(
+        rewardConfig.maxBgmBytes,
+        MAX_PROFILE_BGM_BYTES,
+      );
+      if (sizeBytes > maxBgmBytes) {
         res.status(413).json({
-          error: `BGM file exceeds maximum 3 MB limit per eligible account`,
+          error: `BGM file exceeds maximum ${maxBgmBytes / 1024 / 1024} MB limit per eligible account`,
         });
         return;
       }

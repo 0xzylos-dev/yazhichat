@@ -10,6 +10,7 @@ import {
   Eye,
   Megaphone,
   MessageCircle,
+  Plus,
   RefreshCw,
   Send,
   Users,
@@ -154,7 +155,7 @@ function CommunityFeedPostCard({
       ) : (
         <UserAvatar
           src={post.authorAvatarUrl}
-          name={post.authorDisplayName}
+          name={post.authorUsername}
           size={38}
           role={post.authorRole}
           gender={post.authorGender}
@@ -163,7 +164,7 @@ function CommunityFeedPostCard({
       <span className="community-feed-post-author-info">
         <span className="community-feed-post-author-name">
           <strong>
-            {post.isOfficial ? 'YazhiChat Team' : post.authorDisplayName}
+            {post.isOfficial ? 'YazhiChat Team' : post.authorUsername}
           </strong>
           {!post.isOfficial && <RoleBadge role={post.authorRole} />}
         </span>
@@ -189,7 +190,7 @@ function CommunityFeedPostCard({
             type="button"
             className="community-feed-post-author"
             onClick={() => onOpenProfile(post.authorId)}
-            aria-label={`View ${post.authorDisplayName}'s profile`}
+            aria-label={`View ${post.authorUsername}'s profile`}
           >
             {authorIdentity}
           </button>
@@ -251,18 +252,18 @@ function CommunityFeedPostCard({
                           onClick={() =>
                             reaction.userId && onOpenProfile(reaction.userId)
                           }
-                          aria-label={`View ${(reaction.displayName ?? reaction.username) || 'member'}'s profile`}
+                          aria-label={`View ${reaction.username || 'member'}'s profile`}
                         >
                           <UserAvatar
                             src={reaction.avatarUrl}
                             name={
-                              reaction.displayName ?? reaction.username ?? ''
+                              reaction.username ?? ''
                             }
                             size={26}
                             role={reaction.role}
                           />
                           <span>
-                            {reaction.displayName ?? reaction.username}
+                            {reaction.username}
                           </span>
                           {reaction.role && <RoleBadge role={reaction.role} />}
                         </button>
@@ -274,13 +275,13 @@ function CommunityFeedPostCard({
                           <UserAvatar
                             src={reaction.avatarUrl}
                             name={
-                              reaction.displayName ?? reaction.username ?? ''
+                              reaction.username ?? ''
                             }
                             size={26}
                             role={reaction.role}
                           />
                           <span>
-                            {reaction.displayName ?? reaction.username}
+                            {reaction.username}
                           </span>
                           {reaction.role && <RoleBadge role={reaction.role} />}
                         </span>
@@ -385,15 +386,15 @@ function CommunityFeedPostCard({
                             type="button"
                             className="community-feed-profile-link"
                             onClick={() => onOpenProfile(item.userId)}
-                            aria-label={`View ${item.displayName}'s profile`}
+                            aria-label={`View ${item.username}'s profile`}
                           >
                             <UserAvatar
                               src={item.avatarUrl}
-                              name={item.displayName}
+                              name={item.username}
                               size={26}
                               role={item.role}
                             />
-                            <span>{item.displayName}</span>
+                            <span>{item.username}</span>
                             <RoleBadge role={item.role} />
                           </button>
                           <time dateTime={item.createdAt}>
@@ -428,6 +429,7 @@ export function CommunityFeedView({
   const [allowComments, setAllowComments] = useState(true);
   const [showReactionDetails, setShowReactionDetails] = useState(true);
   const [isOfficial, setIsOfficial] = useState(true);
+  const [composerOpen, setComposerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState('');
@@ -536,6 +538,7 @@ export function CommunityFeedView({
       setAllowComments(true);
       setShowReactionDetails(true);
       setIsOfficial(true);
+      setComposerOpen(false);
       onFeedRead();
       onNotify(isNews ? 'News broadcast published' : 'Wall post published');
     } catch (err) {
@@ -582,19 +585,33 @@ export function CommunityFeedView({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => void loadFeed()}
-          disabled={loading}
-          aria-label="Refresh feed"
-          title="Refresh feed"
-        >
-          <RefreshCw size={15} />
-        </button>
+        <div className="community-feed-header-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => void loadFeed()}
+            disabled={loading}
+            aria-label="Refresh feed"
+            title="Refresh feed"
+          >
+            <RefreshCw size={15} />
+          </button>
+          {canPost && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setComposerOpen(true)}
+              aria-label={isNews ? 'Create news post' : 'Create wall post'}
+              title={isNews ? 'Create news post' : 'Create wall post'}
+              aria-expanded={composerOpen}
+            >
+              <Plus size={16} />
+            </button>
+          )}
+        </div>
       </header>
 
-      {canPost && (
+      {canPost && composerOpen && (
         <form className="community-feed-composer" onSubmit={handleSubmit}>
           {isNews && (
             <input
@@ -729,18 +746,36 @@ export function CommunityFeedView({
                 ? `Owner and staff only · Up to ${MAX_FEED_IMAGES} images, 10 MB each`
                 : 'Visible only to you and your friends.'}
             </span>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={
-                posting ||
-                !content.trim() ||
-                (isNews && title.trim().length < 3)
-              }
-            >
-              <Send size={14} />
-              {posting ? 'Publishing…' : isNews ? 'Publish news' : 'Post'}
-            </button>
+            <div className="community-feed-compose-actions">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={posting}
+                onClick={() => {
+                  setTitle('');
+                  setContent('');
+                  setImageFiles([]);
+                  setAllowComments(true);
+                  setShowReactionDetails(true);
+                  setIsOfficial(true);
+                  setComposerOpen(false);
+                }}
+              >
+                Discard
+              </button>
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={
+                  posting ||
+                  !content.trim() ||
+                  (isNews && title.trim().length < 3)
+                }
+              >
+                <Send size={14} />
+                {posting ? 'Publishing…' : isNews ? 'Publish news' : 'Post'}
+              </button>
+            </div>
           </div>
         </form>
       )}

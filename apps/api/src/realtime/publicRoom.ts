@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { getPublicChatDisplayPreferences } from '../domain/types.js';
 import type {
   MentionRef,
   MessageAttachment,
@@ -34,7 +35,7 @@ export class PublicRoomState {
   private socketsById = new Map<string, SocketEntry>();
   private typingUsers = new Map<
     string,
-    { username: string; displayName: string; expiresAt: number }
+    { username: string; expiresAt: number }
   >();
 
   seed(users: UserRecord[]): void {
@@ -141,13 +142,13 @@ export class PublicRoomState {
     user: Pick<
       UserRecord,
       | 'id'
-      | 'displayName'
       | 'role'
       | 'gender'
       | 'rewardTier'
       | 'avatarUrl'
       | 'tagline'
       | 'status'
+      | 'preferences'
     >,
   ): void {
     for (const message of this.messages) {
@@ -159,13 +160,15 @@ export class PublicRoomState {
     }
     for (const entry of this.socketsById.values()) {
       if (entry.presence.userId === user.id) {
-        entry.presence.displayName = user.displayName;
         entry.presence.role = user.role;
         entry.presence.gender = user.gender;
         entry.presence.rewardTier = user.rewardTier;
         entry.presence.avatarUrl = user.avatarUrl;
         entry.presence.tagline = user.tagline;
         entry.presence.status = user.status;
+        entry.presence.chatDisplay = getPublicChatDisplayPreferences(
+          user.preferences,
+        );
       }
     }
   }
@@ -181,7 +184,6 @@ export class PublicRoomState {
   setTyping(
     userId: string,
     username: string,
-    displayName: string,
     isTyping: boolean,
   ): void {
     if (!isTyping) {
@@ -190,7 +192,6 @@ export class PublicRoomState {
     }
     this.typingUsers.set(userId, {
       username,
-      displayName,
       expiresAt: Date.now() + 4_500,
     });
   }
@@ -198,13 +199,11 @@ export class PublicRoomState {
   listTypingUsers(): Array<{
     userId: string;
     username: string;
-    displayName: string;
   }> {
     const now = Date.now();
     const active: Array<{
       userId: string;
       username: string;
-      displayName: string;
     }> = [];
     for (const [userId, info] of this.typingUsers.entries()) {
       if (info.expiresAt <= now) {
@@ -213,47 +212,56 @@ export class PublicRoomState {
         active.push({
           userId,
           username: info.username,
-          displayName: info.displayName,
         });
       }
     }
     return active;
   }
 
-  extractValidMentions(text: string, knownUsers: UserRecord[]): MentionRef[] {
-    const matches = text.match(/@([a-zA-Z0-9_]{2,24})/g) ?? [];
-    const seen = new Set<string>();
-    const mentions: MentionRef[] = [];
-
-    const byUsername = new Map(
-      knownUsers.map((u) => [u.username.toLowerCase(), u]),
-    );
-    const onlineByUsername = new Map(
-      this.listOnlineUsers().map((p) => [p.username.toLowerCase(), p]),
-    );
-
-    for (const raw of matches) {
-      const uname = raw.slice(1).toLowerCase();
-      if (seen.has(uname)) continue;
-      const durable = byUsername.get(uname);
-      if (durable) {
-        seen.add(uname);
-        mentions.push({
-          userId: durable.id,
-          username: durable.username,
-          displayName: durable.displayName,
-        });
-        continue;
-      }
-      const online = onlineByUsername.get(uname);
-      if (online) {
-        seen.add(uname);
-        mentions.push({
+  extractValidMentions(
+    text: string,
+    knownUsers: Pick<UserRecord, 'id' | 'username'>[],
+  ): MentionRef[] {
+    const usersByUsername = new Map<
+      string,
+      { userId: string; username: string }
+    >();
+    for (const user of knownUsers) {
+      usersByUsername.set(user.username.toLowerCase(), {
+        userId: user.id,
+        username: user.username,
+      });
+    }
+    for (const online of this.listOnlineUsers()) {
+      if (!usersByUsername.has(online.username.toLowerCase())) {
+        usersByUsername.set(online.username.toLowerCase(), {
           userId: online.userId,
           username: online.username,
-          displayName: online.displayName,
         });
       }
+    }
+
+    const textLower = text.toLowerCase();
+    const usernames = Array.from(usersByUsername.keys())
+      .filter((username) => textLower.includes(`@${username}`))
+      .sort((a, b) => b.length - a.length)
+      .map((username) => username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (usernames.length === 0) return [];
+
+    const mentionPattern = new RegExp(
+      `@(${usernames.join('|')})(?=$|[^a-zA-Z0-9_])`,
+      'gi',
+    );
+    const seen = new Set<string>();
+    const mentions: MentionRef[] = [];
+    for (const match of text.matchAll(mentionPattern)) {
+      const matchedUsername = match[1];
+      if (!matchedUsername) continue;
+      const username = matchedUsername.toLowerCase();
+      if (seen.has(username)) continue;
+      seen.add(username);
+      const user = usersByUsername.get(username);
+      if (user) mentions.push(user);
     }
     return mentions.slice(0, 6);
   }

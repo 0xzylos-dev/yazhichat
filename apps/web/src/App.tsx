@@ -17,9 +17,9 @@ import {
   Flag,
   Gamepad2,
   Gift,
-  Info,
   Megaphone,
   MessageCircle,
+  MessageSquare,
   Shield,
   Sparkles,
   Trophy,
@@ -31,6 +31,7 @@ import { io, type Socket } from 'socket.io-client';
 import { createPortal } from 'react-dom';
 import { AuthGate } from './components/AuthGate';
 import { CommunityFeedView } from './components/CommunityFeedView';
+import { QueryCenterView } from './components/QueryCenterView';
 import { MaintenanceScreen } from './components/MaintenanceScreen';
 import { LeaderboardsView } from './components/LeaderboardsView';
 import { PrivateMessagesView } from './components/PrivateMessagesView';
@@ -57,6 +58,7 @@ import {
 import {
   playCallChime,
   playChatChime,
+  playLoungeReplyChime,
   playMentionChime,
   playNotificationChime,
   playPmChime,
@@ -67,7 +69,6 @@ import type {
   BgmPreset,
   FriendDirectoryResponse,
   GiftRecord,
-  MentionNotification,
   ModerationWarningNotification,
   OnlineUserPresence,
   PublicMessage,
@@ -96,41 +97,30 @@ const WELCOME_RULES_SECONDS = 15;
 const ALLOW_EARLY_WELCOME_RULES_DISMISSAL = true;
 const COMMUNITY_RULES = [
   {
-    title: 'Treat people with respect',
-    detail:
-      'No harassment, hate, threats, bullying, or targeted abuse. Disagree without attacking people.',
+    title: 'Be kind',
+    detail: 'No harassment, hate, threats, or bullying.',
   },
   {
     title: 'Protect privacy',
-    detail:
-      'Never post passwords, payment details, private contact information, or someone else’s personal content without permission.',
+    detail: 'Keep passwords and private details to yourself.',
   },
   {
-    title: 'Keep the space safe and genuine',
-    detail:
-      'No spam, scams, impersonation, malicious links, or unlawful content. Do not use the service to endanger or exploit others.',
+    title: 'Stay genuine',
+    detail: 'No spam, scams, impersonation, or harmful links.',
   },
   {
     title: 'Respect boundaries',
-    detail:
-      'Do not send unwanted or repeated contact. Use block and report tools when needed, and respect another member’s choice to disengage.',
-  },
-  {
-    title: 'Follow moderation decisions',
-    detail:
-      'Staff may remove content or restrict accounts that break these rules. Report concerns instead of escalating conflicts.',
+    detail: 'Honor blocks and moderator guidance.',
   },
 ];
 
-interface ToastItem {
+type NotificationKind = 'info' | 'error';
+
+interface NotificationItem {
   id: string;
   text: string;
-  kind: 'info' | 'error' | 'mention';
+  kind: NotificationKind | 'mention';
   profiles?: ReportProfile[];
-  gift?: GiftRecord;
-}
-
-interface NotificationItem extends ToastItem {
   createdAt: string;
   read: boolean;
   opened: boolean;
@@ -209,7 +199,11 @@ function readNotificationHistory(userId: string): NotificationItem[] {
     if (!Array.isArray(parsed)) {
       throw new Error('Saved notification history is invalid.');
     }
-    return pruneExpiredNotifications(parsed.filter(isNotificationItem));
+    return pruneExpiredNotifications(
+      parsed
+        .filter(isNotificationItem)
+        .filter((item) => item.category !== 'mention'),
+    );
   } catch (error) {
     console.error('Unable to restore saved notification history.', error);
     return [];
@@ -222,7 +216,11 @@ function persistNotificationHistory(
 ): void {
   localStorage.setItem(
     getNotificationStorageKey(userId),
-    JSON.stringify(pruneExpiredNotifications(items)),
+    JSON.stringify(
+      pruneExpiredNotifications(items).filter(
+        (item) => item.category !== 'mention',
+      ),
+    ),
   );
 }
 
@@ -232,7 +230,6 @@ interface NotificationOptions {
   brandLogo?: boolean;
   targetPage?: AppPage;
 }
-
 
 interface RewardNotificationCounts {
   unseenCount: number;
@@ -281,6 +278,10 @@ export function App() {
   const [pmViewKey, setPmViewKey] = useState(0);
   const [minimizedPmPeer, setMinimizedPmPeer] =
     useState<PublicUserSummary | null>(null);
+  const [minimizedPmHasUnread, setMinimizedPmHasUnread] = useState(false);
+  const minimizedPmPeerRef = useRef(minimizedPmPeer);
+  minimizedPmPeerRef.current = minimizedPmPeer;
+  const pmMobileThreadOpenRef = useRef(false);
   const [navExpanded, setNavExpanded] = useState(false);
   const navExpandButtonRef = useRef<HTMLButtonElement | null>(null);
   const firstNavShortcutRef = useRef<HTMLButtonElement | null>(null);
@@ -297,7 +298,8 @@ export function App() {
   const [reportTargetMsg, setReportTargetMsg] = useState<PublicMessage | null>(
     null,
   );
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [reportTargetUser, setReportTargetUser] =
+    useState<PublicUserSummary | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const notificationItemsRef = useRef<NotificationItem[]>([]);
   notificationItemsRef.current = notifications;
@@ -310,6 +312,10 @@ export function App() {
   const [welcomeSecondsLeft, setWelcomeSecondsLeft] = useState(
     WELCOME_RULES_SECONDS,
   );
+
+  const updatePmMobileThreadState = useCallback((open: boolean) => {
+    pmMobileThreadOpenRef.current = open;
+  }, []);
   const [friendRequests, setFriendRequests] = useState<FriendDirectoryResponse>(
     { friends: [], incomingRequests: [], outgoingRequests: [] },
   );
@@ -319,6 +325,7 @@ export function App() {
   );
   const [socket, setSocket] = useState<Socket | null>(null);
   const [openReportsCount, setOpenReportsCount] = useState(0);
+  const [queryUnreadCount, setQueryUnreadCount] = useState(0);
   const [communityUnread, setCommunityUnread] = useState({
     friends_wall: 0,
     news: 0,
@@ -332,6 +339,7 @@ export function App() {
   const rewardNotificationErrorShown = useRef(false);
   const friendRequestErrorShown = useRef(false);
   const reportCountErrorShown = useRef(false);
+  const queryUnreadErrorShown = useRef(false);
   const seenReportOutcomesRef = useRef<Set<string> | null>(null);
   const soundPreferencesRef = useRef<UserPreferences | undefined>(
     session?.preferences,
@@ -346,7 +354,7 @@ export function App() {
   const notify = useCallback(
     (
       text: string,
-      kind: ToastItem['kind'] = 'info',
+      kind: NotificationKind = 'info',
       profiles?: ReportProfile[],
       options: NotificationOptions = {},
     ) => {
@@ -377,19 +385,6 @@ export function App() {
           console.error('Unable to save notification history.', error);
         }
       }
-      setToasts((prev) => [
-        ...prev.slice(-3),
-        {
-          id,
-          text,
-          kind,
-          ...(profiles?.length ? { profiles } : {}),
-          ...(options.gift ? { gift: options.gift } : {}),
-        },
-      ]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4500);
     },
     [session?.user.id],
   );
@@ -450,7 +445,6 @@ export function App() {
           {
             userId: user.id,
             username: user.username,
-            displayName: user.displayName,
             role: user.role,
             avatarUrl: user.avatarUrl || undefined,
             gender: user.gender,
@@ -487,6 +481,35 @@ export function App() {
     }
   }, [notify, session?.permissions, session?.token]);
 
+  const refreshQueryUnreadCount = useCallback(async () => {
+    if (!session?.token || session.isGuest) {
+      setQueryUnreadCount(0);
+      return;
+    }
+    try {
+      const response = await apiRequest<{ count: number }>(
+        '/api/queries/unread-count',
+        { token: session.token },
+      );
+      setQueryUnreadCount(response.count);
+      queryUnreadErrorShown.current = false;
+    } catch (error) {
+      if (!queryUnreadErrorShown.current) {
+        notify(
+          error instanceof Error
+            ? `Query updates unavailable: ${error.message}`
+            : 'Query updates are temporarily unavailable',
+          'error',
+        );
+        queryUnreadErrorShown.current = true;
+      }
+    }
+  }, [notify, session?.isGuest, session?.token]);
+
+  const handleSenderQueriesRead = useCallback(() => {
+    void refreshQueryUnreadCount();
+  }, [refreshQueryUnreadCount]);
+
   const notifyReportOutcome = useCallback(
     (
       reportId: string,
@@ -521,7 +544,6 @@ export function App() {
       const actorProfile = action.actorProfile ?? {
         userId: action.actorId,
         username: action.actorUsername,
-        displayName: action.actorUsername,
         role: action.actorRole,
         isProfileAvailable: false,
       };
@@ -719,6 +741,19 @@ export function App() {
   }, [refreshRewardNotifications, sessionToken]);
 
   useEffect(() => {
+    if (!sessionToken) {
+      setQueryUnreadCount(0);
+      return;
+    }
+    void refreshQueryUnreadCount();
+    const intervalId = window.setInterval(
+      () => void refreshQueryUnreadCount(),
+      30_000,
+    );
+    return () => window.clearInterval(intervalId);
+  }, [refreshQueryUnreadCount, sessionToken]);
+
+  useEffect(() => {
     if (!giftNotification) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setGiftNotification(null);
@@ -775,6 +810,19 @@ export function App() {
       setOnlineUsersOpen(false);
       setNotificationsOpen(false);
       setFriendRequestsOpen(false);
+      if (
+        pageRef.current === 'pm' &&
+        window.innerWidth < 768 &&
+        pmMobileThreadOpenRef.current
+      ) {
+        pmMobileThreadOpenRef.current = false;
+        window.history.pushState(
+          { ...window.history.state, yazhiChatBackGuard: true },
+          '',
+          window.location.href,
+        );
+        return;
+      }
       if (pageRef.current !== 'chat') {
         pageRef.current = 'chat';
         setPage('chat');
@@ -959,6 +1007,7 @@ export function App() {
       })
         .then((me) => {
           const hydrated: SessionState = { ...me, token: parsed.token };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(hydrated));
           const history = readNotificationHistory(hydrated.user.id);
           notificationItemsRef.current = history;
           setNotifications(history);
@@ -1054,6 +1103,7 @@ export function App() {
       void refreshFriendRequests();
       void refreshOpenReportsCount();
       void refreshMyReportOutcomes();
+      void refreshQueryUnreadCount();
     });
     nextSocket.on('disconnect', (reason) => {
       setSocketOnline(false);
@@ -1067,6 +1117,12 @@ export function App() {
     });
     nextSocket.on('moderation:reports_updated', () => {
       void refreshOpenReportsCount();
+    });
+    nextSocket.on('support-query:inbox_updated', () => {
+      void refreshQueryUnreadCount();
+    });
+    nextSocket.on('support-query:reply_received', () => {
+      void refreshQueryUnreadCount();
     });
     nextSocket.on(
       'moderation:report_received',
@@ -1141,15 +1197,11 @@ export function App() {
     );
     nextSocket.on(
       'friend:accepted',
-      (payload: {
-        displayName: string;
-        username?: string;
-        profile?: PublicUserSummary;
-      }) => {
+      (payload: { username: string; profile?: PublicUserSummary }) => {
         if (soundPreferencesRef.current?.notificationSounds !== false) {
           playNotificationChime();
         }
-        const username = payload.username ?? payload.displayName;
+        const username = payload.username;
         notify(
           `${username} accepted your friend request.`,
           'info',
@@ -1161,12 +1213,8 @@ export function App() {
     );
     nextSocket.on(
       'friend:rejected',
-      (payload: {
-        displayName: string;
-        username?: string;
-        profile?: PublicUserSummary;
-      }) => {
-        const username = payload.username ?? payload.displayName;
+      (payload: { username: string; profile?: PublicUserSummary }) => {
+        const username = payload.username;
         notify(
           `${username} declined your friend request.`,
           'info',
@@ -1206,7 +1254,6 @@ export function App() {
       (publication: {
         authorId?: string;
         authorUsername?: string;
-        authorDisplayName?: string;
         authorProfile?: ReportProfile;
         title?: string;
         contentPreview?: string;
@@ -1240,11 +1287,13 @@ export function App() {
         if (prev.some((m) => m.id === msg.id)) return prev;
         return [...prev.slice(-499), msg];
       });
-      if (
-        msg.senderId !== session?.user.id &&
-        soundPreferencesRef.current?.chatSounds !== false
-      ) {
-        playChatChime();
+      if (msg.senderId !== session?.user.id) {
+        const soundPreferences = soundPreferencesRef.current;
+        if (msg.replyTo && soundPreferences?.mainLoungeReplySounds !== false) {
+          playLoungeReplyChime();
+        } else if (soundPreferences?.chatSounds !== false) {
+          playChatChime();
+        }
       }
     });
     nextSocket.on('public:message_updated', (updated: PublicMessage) => {
@@ -1306,6 +1355,25 @@ export function App() {
     nextSocket.on('presence:update', (list: OnlineUserPresence[]) => {
       setOnlineUsers(list);
       const usersById = new Map(list.map((user) => [user.userId, user]));
+      setAllUsers((current) => {
+        let changed = false;
+        const next = current.map((user) => {
+          const presence = usersById.get(user.id);
+          const chatDisplay = presence?.chatDisplay;
+          if (
+            !chatDisplay ||
+            (user.chatDisplay?.usernameColor === chatDisplay.usernameColor &&
+              user.chatDisplay?.usernameFont === chatDisplay.usernameFont &&
+              user.chatDisplay?.messageColor === chatDisplay.messageColor &&
+              user.chatDisplay?.messageFont === chatDisplay.messageFont)
+          ) {
+            return user;
+          }
+          changed = true;
+          return { ...user, chatDisplay };
+        });
+        return changed ? next : current;
+      });
       setMessages((current) => {
         let changed = false;
         const next = current.map((message) => {
@@ -1380,21 +1448,21 @@ export function App() {
       });
     });
 
-    nextSocket.on('mention:notify', (mention: MentionNotification) => {
+    nextSocket.on('mention:notify', () => {
       const soundPreferences = soundPreferencesRef.current;
-      if (soundPreferences?.usernameSounds !== false) playMentionChime();
-      if (soundPreferences?.mentionAlerts !== false) {
-        notify(
-          `${mention.fromUsername} mentioned you: "${mention.text.slice(0, 60)}"`,
-          'mention',
-          mention.fromProfile ? [mention.fromProfile] : [],
-          { category: 'mention' },
-        );
+      if (
+        soundPreferences?.mentionAlerts !== false &&
+        soundPreferences?.usernameSounds !== false
+      ) {
+        playMentionChime();
       }
     });
 
     nextSocket.on('pm:receive', (payload: { sender?: PublicUserSummary }) => {
       if (soundPreferencesRef.current?.privateSounds !== false) playPmChime();
+      if (payload.sender?.id === minimizedPmPeerRef.current?.id) {
+        setMinimizedPmHasUnread(true);
+      }
       setSession((prev) =>
         prev ? { ...prev, unreadPmCount: prev.unreadPmCount + 1 } : prev,
       );
@@ -1408,6 +1476,20 @@ export function App() {
         { category: 'private_message', targetPage: 'pm' },
       );
     });
+    nextSocket.on(
+      'pm:conversation_deleted',
+      (payload: { peerId: string; totalUnread: number }) => {
+        if (minimizedPmPeerRef.current?.id === payload.peerId) {
+          setMinimizedPmPeer(null);
+          setMinimizedPmHasUnread(false);
+        }
+        setSession((current) =>
+          current
+            ? { ...current, unreadPmCount: payload.totalUnread }
+            : current,
+        );
+      },
+    );
     nextSocket.on(
       'gift:received',
       ({ gift, sender }: { gift: GiftRecord; sender?: PublicUserSummary }) => {
@@ -1603,6 +1685,7 @@ export function App() {
     setSession(null);
     setWelcomeRulesMode(null);
     setMinimizedPmPeer(null);
+    setMinimizedPmHasUnread(false);
     setPmInitialPeerId(null);
     notificationItemsRef.current = [];
     setNotifications([]);
@@ -1612,6 +1695,11 @@ export function App() {
 
   function collapseNavShortcuts() {
     setNavExpanded(false);
+  }
+
+  function navigateFromExpandedNav(nextPage: AppPage) {
+    setPage(nextPage);
+    collapseNavShortcuts();
   }
 
   function openInbox() {
@@ -1649,6 +1737,7 @@ export function App() {
 
   function resumeMinimizedPmChat() {
     if (!minimizedPmPeer) return;
+    setMinimizedPmHasUnread(false);
     setPmInitialPeerId(minimizedPmPeer.id);
     setPage('pm');
   }
@@ -1680,6 +1769,7 @@ export function App() {
               avatarUrl: updatedUser.avatarUrl,
               role: updatedUser.role,
               gender: updatedUser.gender,
+              chatDisplay: updatedUser.chatDisplay,
             }
           : user,
       ),
@@ -1724,6 +1814,13 @@ export function App() {
   }
 
   const isStaff = Boolean(session?.permissions.includes('moderation:reports'));
+  const isQueryStaff =
+    session?.user.role === 'OWNER' || session?.user.role === 'ADMIN';
+  const queryNavigationPage: AppPage = isQueryStaff ? 'query-inbox' : 'queries';
+  const queryNavigationLabel = isQueryStaff ? 'Query Inbox' : 'Raise Query';
+  const queryUnreadDescription = isQueryStaff
+    ? `${queryUnreadCount} unanswered quer${queryUnreadCount === 1 ? 'y' : 'ies'}`
+    : `${queryUnreadCount} new repl${queryUnreadCount === 1 ? 'y' : 'ies'}`;
   if (siteSettings.maintenanceMode && !(isStaff && session?.staffRoomAccess)) {
     return <MaintenanceScreen onAuthenticated={handleStaffRoomAuthenticated} />;
   }
@@ -1772,7 +1869,7 @@ export function App() {
               ref={firstNavShortcutRef}
               type="button"
               className={`rail-btn ${page === 'staff-room' ? 'active' : ''}`}
-              onClick={() => setPage('staff-room')}
+              onClick={() => navigateFromExpandedNav('staff-room')}
               title="Staff Lounge"
               aria-label="Staff Lounge"
             >
@@ -1785,7 +1882,7 @@ export function App() {
             <button
               type="button"
               className={`rail-btn ${page === 'staff' ? 'active' : ''}`}
-              onClick={() => setPage('staff')}
+              onClick={() => navigateFromExpandedNav('staff')}
               title="Staff"
               aria-label="Staff"
             >
@@ -1795,15 +1892,12 @@ export function App() {
           )}
         </div>
 
-        <div
-          className="nav-shortcuts-panel"
-          aria-hidden={!navExpanded}
-        >
+        <div className="nav-shortcuts-panel" aria-hidden={!navExpanded}>
           <button
             ref={!isStaff ? firstNavShortcutRef : undefined}
             type="button"
             className={`nav-shortcut-btn ${page === 'leaderboards' ? 'active' : ''}`}
-            onClick={() => setPage('leaderboards')}
+            onClick={() => navigateFromExpandedNav('leaderboards')}
             title="Leaderboard"
             aria-label="Leaderboard"
             tabIndex={navExpanded ? 0 : -1}
@@ -1814,7 +1908,7 @@ export function App() {
           <button
             type="button"
             className={`nav-shortcut-btn ${page === 'rewards' ? 'active' : ''}`}
-            onClick={() => setPage('rewards')}
+            onClick={() => navigateFromExpandedNav('rewards')}
             title={
               rewardNotificationCounts.unclaimedCount > 0
                 ? `Rewards, ${rewardNotificationCounts.unclaimedCount} unclaimed`
@@ -1836,7 +1930,7 @@ export function App() {
           <button
             type="button"
             className={`nav-shortcut-btn ${page === 'friends_wall' ? 'active' : ''}`}
-            onClick={() => setPage('friends_wall')}
+            onClick={() => navigateFromExpandedNav('friends_wall')}
             title={
               communityUnread.friends_wall > 0
                 ? `Friends Wall, ${communityUnread.friends_wall} unread`
@@ -1854,7 +1948,7 @@ export function App() {
           <button
             type="button"
             className={`nav-shortcut-btn ${page === 'news' ? 'active' : ''}`}
-            onClick={() => setPage('news')}
+            onClick={() => navigateFromExpandedNav('news')}
             title={
               communityUnread.news > 0
                 ? `News Broadcast, ${communityUnread.news} unread`
@@ -1867,6 +1961,42 @@ export function App() {
             <span className="nav-rail-label">News Broadcast</span>
             {communityUnread.news > 0 && (
               <span className="nav-shortcut-unread" aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            className={`nav-shortcut-btn ${page === 'premium' ? 'active' : ''}`}
+            onClick={() => navigateFromExpandedNav('premium')}
+            title="Explore Premium"
+            aria-label="Explore Premium"
+            tabIndex={navExpanded ? 0 : -1}
+          >
+            <Sparkles size={19} />
+            <span className="nav-rail-label">Explore Premium</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-shortcut-btn ${page === queryNavigationPage ? 'active' : ''}`}
+            onClick={() => navigateFromExpandedNav(queryNavigationPage)}
+            title={
+              queryUnreadCount > 0
+                ? `${queryNavigationLabel}, ${queryUnreadDescription}`
+                : queryNavigationLabel
+            }
+            aria-label={
+              queryUnreadCount > 0
+                ? `${queryNavigationLabel}, ${queryUnreadDescription}`
+                : queryNavigationLabel
+            }
+            tabIndex={navExpanded ? 0 : -1}
+          >
+            <MessageSquare size={19} />
+            <span className="nav-rail-label">{queryNavigationLabel}</span>
+            {queryUnreadCount > 0 && (
+              <span
+                className="nav-shortcut-unread query-unread-dot"
+                aria-hidden="true"
+              />
             )}
           </button>
           {!isStaff && (
@@ -1943,11 +2073,21 @@ export function App() {
               ref={rulesLogoButtonRef}
               type="button"
               className="topbar-brand-mark topbar-brand-button"
-              onClick={() => setWelcomeRulesMode('info')}
-              title="Community rules"
-              aria-label="Open YazhiChat community rules"
+              onClick={() =>
+                setWelcomeRulesMode((mode) => (mode === 'info' ? null : 'info'))
+              }
+              title={
+                welcomeRulesMode === 'info'
+                  ? 'Close community rules'
+                  : 'Community rules'
+              }
+              aria-label={
+                welcomeRulesMode === 'info'
+                  ? 'Close YazhiChat community rules'
+                  : 'Open YazhiChat community rules'
+              }
               aria-haspopup="dialog"
-              aria-expanded={Boolean(welcomeRulesMode)}
+              aria-expanded={welcomeRulesMode === 'info'}
             >
               <svg
                 viewBox="0 0 64 64"
@@ -2006,10 +2146,19 @@ export function App() {
                   setNotificationsOpen(false);
                   setFriendRequestsOpen(false);
                   setOnlineUsersOpen(false);
-                  setPage('reports');
+                  setPage(page === 'reports' ? 'chat' : 'reports');
                 }}
-                title={`Reports${openReportsCount ? ` (${openReportsCount} open)` : ''}`}
-                aria-label={`Open reports${openReportsCount ? `, ${openReportsCount} open` : ''}`}
+                title={
+                  page === 'reports'
+                    ? 'Close reports'
+                    : `Reports${openReportsCount ? ` (${openReportsCount} open)` : ''}`
+                }
+                aria-label={
+                  page === 'reports'
+                    ? 'Close reports'
+                    : `Open reports${openReportsCount ? `, ${openReportsCount} open` : ''}`
+                }
+                aria-current={page === 'reports' ? 'page' : undefined}
               >
                 <Flag size={23} />
                 {openReportsCount > 0 && (
@@ -2060,7 +2209,6 @@ export function App() {
                   setNotificationsOpen(opening);
                   setFriendRequestsOpen(false);
                   if (opening) {
-                    setToasts([]);
                     setNotifications((current) =>
                       current.map((notification) => ({
                         ...notification,
@@ -2088,9 +2236,20 @@ export function App() {
             <button
               type="button"
               className={`icon-btn topbar-action-btn topbar-pm-btn ${page === 'pm' ? 'active' : ''}`}
-              onClick={openInbox}
-              title="Private Chats"
-              aria-label={`Private Chats${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`}
+              onClick={() => {
+                if (page === 'pm') {
+                  setPmInitialPeerId(null);
+                  setPage('chat');
+                } else {
+                  openInbox();
+                }
+              }}
+              title={page === 'pm' ? 'Close Private Chats' : 'Private Chats'}
+              aria-label={
+                page === 'pm'
+                  ? `Close Private Chats${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`
+                  : `Private Chats${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`
+              }
               aria-current={page === 'pm' ? 'page' : undefined}
             >
               <MessageCircle size={21} />
@@ -2104,16 +2263,20 @@ export function App() {
               type="button"
               className={`profile-open-btn ${page === 'profile' ? 'active' : ''}`}
               onClick={() => {
-                setProfileTargetId(session.user.id);
-                setPage('profile');
+                if (page === 'profile') {
+                  setPage('chat');
+                } else {
+                  setProfileTargetId(session.user.id);
+                  setPage('profile');
+                }
               }}
-              title="Profile"
-              aria-label="Open profile"
+              title={page === 'profile' ? 'Close profile' : 'Profile'}
+              aria-label={page === 'profile' ? 'Close profile' : 'Open profile'}
               aria-current={page === 'profile' ? 'page' : undefined}
             >
               <UserAvatar
                 src={session.user.avatarUrl}
-                name={session.user.displayName}
+                name={session.user.username}
                 size={32}
                 accentColor={session.user.accentColor}
               />
@@ -2134,6 +2297,7 @@ export function App() {
             showOnlineUsers={onlineUsersOpen}
             onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
             minimizedPmPeer={minimizedPmPeer}
+            minimizedPmHasUnread={minimizedPmHasUnread}
             onResumeMinimizedPmChat={resumeMinimizedPmChat}
             onToggleOnlineUsers={() => {
               setOnlineUsersOpen((open) => !open);
@@ -2181,6 +2345,7 @@ export function App() {
             onOpenFm={openFmRadio}
             socket={socket}
             onlineUsers={onlineUsers}
+            allUsers={allUsers}
             stickers={stickers}
             showOnlineUsers={onlineUsersOpen}
             onToggleOnlineUsers={() => {
@@ -2199,12 +2364,33 @@ export function App() {
                 prev ? { ...prev, unreadPmCount: count } : prev,
               )
             }
+            onMinimizedPmRead={(peerId) => {
+              if (minimizedPmPeerRef.current?.id === peerId) {
+                setMinimizedPmHasUnread(false);
+              }
+            }}
             onSwitchAccount={handleLogout}
             onMinimizeChat={(peer) => {
               setMinimizedPmPeer(peer);
+              setMinimizedPmHasUnread(false);
               setPmInitialPeerId(peer.id);
               setPage('chat');
             }}
+            onCloseChat={(peerId) => {
+              if (minimizedPmPeerRef.current?.id === peerId) {
+                setMinimizedPmPeer(null);
+                setMinimizedPmHasUnread(false);
+              }
+              setPmInitialPeerId(null);
+              setPage('chat');
+            }}
+            onReportUser={(user) => setReportTargetUser(user)}
+            onConversationDeleted={(peerId) => {
+              setPmInitialPeerId((current) =>
+                current === peerId ? null : current,
+              );
+            }}
+            onMobileThreadOpenChange={updatePmMobileThreadState}
             onNotify={notify}
           />
         )}
@@ -2228,8 +2414,45 @@ export function App() {
           />
         )}
 
+        {page === 'premium' && (
+          <section className="page-scroll">
+            <div className="page-container">
+              <div className="card-elevated premium-preview-card">
+                <Sparkles size={22} aria-hidden="true" />
+                <div>
+                  <h2>Explore Premium</h2>
+                  <p>
+                    Premium features are being prepared. Check back soon for
+                    details.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {page === 'queries' && (
+          <QueryCenterView
+            mode="sender"
+            session={session}
+            onNotify={notify}
+            onSenderQueriesRead={handleSenderQueriesRead}
+            socket={socket}
+          />
+        )}
+
+        {page === 'query-inbox' && isQueryStaff && (
+          <QueryCenterView
+            mode="inbox"
+            session={session}
+            onNotify={notify}
+            socket={socket}
+          />
+        )}
+
         {page === 'friends_wall' && (
           <CommunityFeedView
+            key="friends-wall"
             feed="friends_wall"
             session={session}
             onNotify={notify}
@@ -2244,6 +2467,7 @@ export function App() {
 
         {page === 'news' && (
           <CommunityFeedView
+            key="news"
             feed="news"
             session={session}
             onNotify={notify}
@@ -2318,41 +2542,79 @@ export function App() {
               aria-describedby="welcome-rules-description"
               tabIndex={-1}
             >
-              <header className="welcome-rules-header">
-                <span className="welcome-rules-icon" aria-hidden="true">
-                  <Info size={20} />
+              <div className="welcome-rules-topline">
+                <span className="welcome-rules-kicker">
+                  {welcomeRulesMode === 'login'
+                    ? 'A QUICK HELLO'
+                    : 'COMMUNITY GUIDE'}
                 </span>
-                <div>
-                  <h2 id="welcome-rules-title">
-                    {welcomeRulesMode === 'login'
-                      ? 'Welcome to YazhiChat'
-                      : 'YazhiChat Community Rules'}
-                  </h2>
-                  <p id="welcome-rules-description">
-                    {welcomeRulesMode === 'login'
-                      ? 'A quick guide to keeping our community warm and safe.'
-                      : 'Please follow these rules throughout the community.'}
-                  </p>
-                </div>
-                <button
-                  ref={welcomeRulesCloseRef}
-                  type="button"
-                  className="mini-action-btn welcome-rules-close"
-                  onClick={closeWelcomeRules}
-                  disabled={
-                    welcomeRulesMode === 'login' &&
-                    !ALLOW_EARLY_WELCOME_RULES_DISMISSAL
-                  }
-                  aria-label="Close welcome and rules panel"
-                  title="Close for now"
-                >
-                  <X size={17} />
-                </button>
+                {welcomeRulesMode === 'login' && (
+                  <div
+                    className="welcome-countdown-ring"
+                    role="timer"
+                    aria-live="off"
+                    aria-label={`Welcome panel closes in ${welcomeSecondsLeft} seconds`}
+                  >
+                    <svg viewBox="0 0 44 44" aria-hidden="true">
+                      <circle
+                        className="welcome-countdown-track"
+                        cx="22"
+                        cy="22"
+                        r="18"
+                      />
+                      <circle
+                        className="welcome-countdown-progress"
+                        cx="22"
+                        cy="22"
+                        r="18"
+                        style={{
+                          strokeDashoffset:
+                            113.1 *
+                            (1 - welcomeSecondsLeft / WELCOME_RULES_SECONDS),
+                        }}
+                      />
+                    </svg>
+                    <span>{welcomeSecondsLeft}</span>
+                  </div>
+                )}
+              </div>
+              <button
+                ref={welcomeRulesCloseRef}
+                type="button"
+                className="mini-action-btn welcome-rules-close"
+                onClick={closeWelcomeRules}
+                disabled={
+                  welcomeRulesMode === 'login' &&
+                  !ALLOW_EARLY_WELCOME_RULES_DISMISSAL
+                }
+                aria-label="Close welcome and rules panel"
+                title="Close welcome"
+              >
+                <X size={17} />
+              </button>
+              <header className="welcome-rules-header">
+                <h2 id="welcome-rules-title">
+                  {welcomeRulesMode === 'login'
+                    ? 'Welcome to YazhiChat'
+                    : 'YazhiChat Community Rules'}
+                </h2>
+                <p id="welcome-rules-description">
+                  {welcomeRulesMode === 'login'
+                    ? 'Chat, share, and make yourself at home.'
+                    : 'Four simple ways to keep the community welcoming.'}
+                </p>
               </header>
+              <div className="welcome-rules-illustration-viewport">
+                <iframe
+                  className="welcome-rules-illustration"
+                  src="https://lottie.host/embed/61961b99-a03f-4f93-8280-3792062a50c1/8YF5HoTdKi.lottie"
+                  title="YazhiChat welcome animation"
+                  loading="eager"
+                />
+              </div>
               {welcomeRulesMode === 'login' && (
                 <p className="welcome-rules-greeting">
-                  Glad you’re here, <strong>{session.user.displayName}</strong>.
-                  Let’s make this a kind, safe, and fun space for everyone.
+                  Glad you’re here, <strong>{session.user.username}</strong>!
                 </p>
               )}
               <ol className="welcome-rules-list">
@@ -2363,46 +2625,17 @@ export function App() {
                   </li>
                 ))}
               </ol>
-              {welcomeRulesMode === 'login' && (
-                <div className="welcome-rules-countdown">
-                  <div>
-                    <span>This panel closes in</span>
-                    <strong role="timer">
-                      {welcomeSecondsLeft}{' '}
-                      {welcomeSecondsLeft === 1 ? 'second' : 'seconds'}
-                    </strong>
-                  </div>
-                  <div
-                    className="welcome-rules-progress"
-                    role="progressbar"
-                    aria-label="Seconds remaining before the welcome panel closes"
-                    aria-valuemin={0}
-                    aria-valuemax={WELCOME_RULES_SECONDS}
-                    aria-valuenow={welcomeSecondsLeft}
+              {welcomeRulesMode === 'info' && (
+                <footer className="welcome-rules-footer">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={closeWelcomeRules}
                   >
-                    <span
-                      style={{
-                        width: `${(welcomeSecondsLeft / WELCOME_RULES_SECONDS) * 100}%`,
-                      }}
-                    />
-                  </div>
-                </div>
+                    Close rules
+                  </button>
+                </footer>
               )}
-              <footer className="welcome-rules-footer">
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={closeWelcomeRules}
-                  disabled={
-                    welcomeRulesMode === 'login' &&
-                    !ALLOW_EARLY_WELCOME_RULES_DISMISSAL
-                  }
-                >
-                  {welcomeRulesMode === 'login'
-                    ? 'Close for now'
-                    : 'Close rules'}
-                </button>
-              </footer>
             </section>
           </div>,
           document.body,
@@ -2613,14 +2846,13 @@ export function App() {
                       >
                         <UserAvatar
                           src={user.avatarUrl}
-                          name={user.displayName}
+                          name={user.username}
                           size={34}
                           role={user.role}
                           gender={user.gender}
                         />
                         <span className="topbar-friend-request-identity">
-                          <strong>{user.displayName}</strong>
-                          <small>{user.username}</small>
+                          <strong>{user.username}</strong>
                         </span>
                         <RoleBadge role={user.role} />
                       </button>
@@ -2632,7 +2864,7 @@ export function App() {
                             void handleFriendRequestAction(user.id, 'accept')
                           }
                           disabled={friendRequestBusyId === user.id}
-                          aria-label={`Accept friend request from ${user.displayName}`}
+                          aria-label={`Accept friend request from ${user.username}`}
                           title="Accept"
                         >
                           <Check size={14} />
@@ -2644,7 +2876,7 @@ export function App() {
                             void handleFriendRequestAction(user.id, 'remove')
                           }
                           disabled={friendRequestBusyId === user.id}
-                          aria-label={`Decline friend request from ${user.displayName}`}
+                          aria-label={`Decline friend request from ${user.username}`}
                           title="Decline"
                         >
                           <X size={14} />
@@ -2673,14 +2905,13 @@ export function App() {
                       >
                         <UserAvatar
                           src={user.avatarUrl}
-                          name={user.displayName}
+                          name={user.username}
                           size={34}
                           role={user.role}
                           gender={user.gender}
                         />
                         <span className="topbar-friend-request-identity">
-                          <strong>{user.displayName}</strong>
-                          <small>{user.username}</small>
+                          <strong>{user.username}</strong>
                         </span>
                         <RoleBadge role={user.role} />
                       </button>
@@ -2692,7 +2923,7 @@ export function App() {
                             void handleFriendRequestAction(user.id, 'remove')
                           }
                           disabled={friendRequestBusyId === user.id}
-                          aria-label={`Cancel friend request to ${user.displayName}`}
+                          aria-label={`Cancel friend request to ${user.username}`}
                           title="Cancel request"
                         >
                           <X size={14} />
@@ -2723,87 +2954,27 @@ export function App() {
         onNotify={notify}
       />
 
-      {reportTargetMsg && (
+      {reportTargetMsg ? (
         <ReportModal
           session={session}
           message={reportTargetMsg}
-          onClose={() => setReportTargetMsg(null)}
+          onClose={() => {
+            setReportTargetMsg(null);
+            setReportTargetUser(null);
+          }}
           onSubmitted={(msg) => notify(msg)}
         />
-      )}
-
-      {toasts.length > 0 && !notificationsOpen && (
-        <div className="toast-stack" aria-live="polite">
-          {toasts.map((t) => (
-            <div
-              key={t.id}
-              className={`toast-item${t.gift ? ' toast-gift-action' : ''}`}
-              role={t.gift ? 'button' : undefined}
-              tabIndex={t.gift ? 0 : undefined}
-              aria-label={t.gift ? `${t.text}. Open gift` : undefined}
-              onClick={(event) => {
-                if (!t.gift) return;
-                if (
-                  event.target instanceof Element &&
-                  event.target.closest('.profile-avatar-link')
-                ) {
-                  return;
-                }
-                const notification = notifications.find(
-                  (item) => item.id === t.id,
-                );
-                if (notification) openNotification(notification);
-              }}
-              onKeyDown={(event) => {
-                if (t.gift && (event.key === 'Enter' || event.key === ' ')) {
-                  if (
-                    event.target instanceof Element &&
-                    event.target.closest('.profile-avatar-link')
-                  ) {
-                    return;
-                  }
-                  event.preventDefault();
-                  const notification = notifications.find(
-                    (item) => item.id === t.id,
-                  );
-                  if (notification) openNotification(notification);
-                }
-              }}
-              style={{
-                borderColor:
-                  t.kind === 'error'
-                    ? 'rgb(248 113 133 / 45%)'
-                    : t.kind === 'mention'
-                      ? 'rgb(169 145 255 / 60%)'
-                      : undefined,
-              }}
-            >
-              <Bell
-                size={15}
-                color={t.kind === 'error' ? '#f87185' : '#a991ff'}
-                style={{ flexShrink: 0, marginTop: 2 }}
-              />
-              <div className="toast-item-content">
-                <span style={{ lineHeight: 1.4 }}>{t.text}</span>
-                {t.profiles && t.profiles.length > 0 && (
-                  <div className="notification-profiles">
-                    {t.profiles.map((profile, index) => (
-                      <ProfileAvatarLink
-                        key={`${profile.userId}-${index}`}
-                        profile={profile}
-                        onOpenProfile={(userId) =>
-                          openProfileFromNotification(userId, t.id)
-                        }
-                        size={28}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      ) : reportTargetUser ? (
+        <ReportModal
+          session={session}
+          targetUser={reportTargetUser}
+          onClose={() => {
+            setReportTargetMsg(null);
+            setReportTargetUser(null);
+          }}
+          onSubmitted={(msg) => notify(msg)}
+        />
+      ) : null}
     </div>
   );
 }

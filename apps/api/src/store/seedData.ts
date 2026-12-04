@@ -26,7 +26,6 @@ function createAvatarRingDemoUsers(
   const demoUsers: Array<{
     id: string;
     username: string;
-    displayName: string;
     initials: string;
     gender: GenderIdentity;
     role: Role;
@@ -36,67 +35,60 @@ function createAvatarRingDemoUsers(
     {
       id: 'usr_avatar_test_man_1',
       username: 'ringman_jordan',
-      displayName: 'Jordan Lee',
       initials: 'JL',
       gender: 'MAN',
-      role: 'PREMIUM',
+      role: 'YAZHI_SHARKS',
       colors: ['#38bdf8', '#1d4ed8'],
       accentColor: '#38bdf8',
     },
     {
       id: 'usr_avatar_test_man_2',
       username: 'ringman_mateo',
-      displayName: 'Mateo Cruz',
       initials: 'MC',
       gender: 'MAN',
-      role: 'PREMIUM',
+      role: 'YAZHI_SHARKS',
       colors: ['#14b8a6', '#0f766e'],
       accentColor: '#14b8a6',
     },
     {
       id: 'usr_avatar_test_woman_1',
       username: 'ringwoman_asha',
-      displayName: 'Asha Patel',
       initials: 'AP',
       gender: 'WOMAN',
-      role: 'YAZHI_SHARKS',
+      role: 'YAZHI_QUEENS',
       colors: ['#f472b6', '#be185d'],
       accentColor: '#f472b6',
     },
     {
       id: 'usr_avatar_test_woman_2',
       username: 'ringwoman_olivia',
-      displayName: 'Olivia Chen',
       initials: 'OC',
       gender: 'WOMAN',
-      role: 'YAZHI_SHARKS',
+      role: 'YAZHI_QUEENS',
       colors: ['#c084fc', '#7e22ce'],
       accentColor: '#c084fc',
     },
     {
       id: 'usr_avatar_test_other_1',
       username: 'ringother_sam',
-      displayName: 'Sam Rivera',
       initials: 'SR',
       gender: 'NON_BINARY',
-      role: 'YAZHI_QUEENS',
+      role: 'PREMIUM',
       colors: ['#a3e635', '#4d7c0f'],
       accentColor: '#a3e635',
     },
     {
       id: 'usr_avatar_test_other_2',
       username: 'ringother_alex',
-      displayName: 'Alex Morgan',
       initials: 'AM',
       gender: 'PREFER_NOT_TO_SAY',
-      role: 'YAZHI_QUEENS',
+      role: 'PREMIUM',
       colors: ['#fbbf24', '#b45309'],
       accentColor: '#fbbf24',
     },
     {
       id: 'usr_avatar_test_vip_1',
       username: 'badgevip_jules',
-      displayName: 'Jules Rivera',
       initials: 'JR',
       gender: 'NON_BINARY',
       role: 'VIP',
@@ -106,7 +98,6 @@ function createAvatarRingDemoUsers(
     {
       id: 'usr_avatar_test_vip_2',
       username: 'badgevip_ren',
-      displayName: 'Ren Ito',
       initials: 'RI',
       gender: 'PREFER_NOT_TO_SAY',
       role: 'VIP',
@@ -121,7 +112,6 @@ function createAvatarRingDemoUsers(
       id: user.id,
       username: user.username,
       email: `${user.username}@yazhichat.dev`,
-      displayName: user.displayName,
       passwordHash,
       role: user.role,
       status: 'active',
@@ -166,7 +156,6 @@ function createLoungeRoleTestUsers(
     {
       id: 'usr_rj_test',
       username: 'rj_jacky',
-      displayName: 'Radio Jacky',
       role: 'RJ' as const,
       initials: 'RJ',
       colors: ['#38bdf8', '#4338ca'] as [string, string],
@@ -174,7 +163,6 @@ function createLoungeRoleTestUsers(
     {
       id: 'usr_dj_test',
       username: 'dj_test',
-      displayName: 'DJ',
       role: 'DJ' as const,
       initials: 'DJ',
       colors: ['#a78bfa', '#4f46e5'] as [string, string],
@@ -182,7 +170,6 @@ function createLoungeRoleTestUsers(
     {
       id: 'usr_seed_patrol',
       username: 'nova_patrol',
-      displayName: 'Nova Patel',
       role: 'PATROL' as const,
       initials: 'NP',
       colors: ['#38bdf8', '#1e40af'] as [string, string],
@@ -190,7 +177,6 @@ function createLoungeRoleTestUsers(
     {
       id: 'guest_seed_lounge',
       username: 'guest_sky',
-      displayName: 'Sky (Guest)',
       role: 'GUEST' as const,
       initials: 'GS',
       colors: ['#94a3b8', '#475569'] as [string, string],
@@ -202,7 +188,6 @@ function createLoungeRoleTestUsers(
       id: user.id,
       username: user.username,
       email: `${user.username}@yazhichat.dev`,
-      displayName: user.displayName,
       passwordHash,
       role: user.role,
       status: 'active',
@@ -301,8 +286,8 @@ export const SEED_REWARD_CONFIG: RewardConfigData = {
   goldPerLikeReceived: 3,
   goldPerValidMessage: 2,
   dailyMessageGoldCap: 40,
-  maxBgmBytes: 3 * 1024 * 1024,
-  maxAvatarBytes: 500 * 1024,
+  maxBgmBytes: 1.5 * 1024 * 1024,
+  maxAvatarBytes: 1 * 1024 * 1024,
   bgmPoolLimitBytes: 10 * 1024 * 1024 * 1024,
 };
 
@@ -1050,7 +1035,6 @@ export function createSeedUsers(): UserRecord[] {
         id: 'usr_owner',
         username: 'zylos',
         email: 'zylos@gmail.com',
-        displayName: 'Zylos',
         passwordHash: ownerPass,
         role: 'OWNER',
         status: 'active',
@@ -1106,7 +1090,6 @@ export function createSeedUsers(): UserRecord[] {
         id: 'usr_admin',
         username: 'soren',
         email: 'soren@yazhichat.dev',
-        displayName: 'Soren Vane',
         passwordHash: demoPass,
         role: 'ADMIN',
         status: 'active',
@@ -1160,7 +1143,6 @@ export function createSeedUsers(): UserRecord[] {
         id: 'usr_mod',
         username: 'lyra',
         email: 'lyra@yazhichat.dev',
-        displayName: 'Lyra Chen',
         passwordHash: demoPass,
         role: 'MODERATOR',
         status: 'active',
@@ -1213,7 +1195,6 @@ export function createSeedUsers(): UserRecord[] {
         id: 'usr_ranked',
         username: 'kaito',
         email: 'kaito@yazhichat.dev',
-        displayName: 'Kaito Takahashi',
         passwordHash: demoPass,
         role: 'RANKED',
         status: 'active',
@@ -1268,7 +1249,6 @@ export function createSeedUsers(): UserRecord[] {
         id: 'usr_reg_1',
         username: 'mira',
         email: 'mira@yazhichat.dev',
-        displayName: 'Mira Kapoor',
         passwordHash: demoPass,
         role: 'REGISTERED',
         status: 'active',
@@ -1309,7 +1289,6 @@ export function createSeedUsers(): UserRecord[] {
         id: 'usr_reg_2',
         username: 'devon',
         email: 'devon@yazhichat.dev',
-        displayName: 'Devon Brooks',
         passwordHash: demoPass,
         role: 'REGISTERED',
         status: 'muted',
@@ -1386,12 +1365,11 @@ export function createSeedPublicMessages(users: UserRecord[]): PublicMessage[] {
       id: 'pub_seed_1',
       senderId: owner.id,
       senderUsername: owner.username,
-      senderDisplayName: owner.displayName,
       senderRole: owner.role,
       senderGender: owner.gender,
       senderTier: owner.rewardTier,
       senderAvatarUrl: owner.avatarUrl,
-      text: 'Welcome to the Yazhi Main Lounge! Today\'s live messages reset at midnight Asia/Kolkata; older logs remain archived. Tap any username to @mention them.',
+      text: "Welcome to the Yazhi Main Lounge! Today's live messages reset at midnight Asia/Kolkata; older logs remain archived. Tap any username to @mention them.",
       mentions: [],
       attachments: [],
       likes: 18,
@@ -1402,7 +1380,6 @@ export function createSeedPublicMessages(users: UserRecord[]): PublicMessage[] {
       id: 'pub_seed_2',
       senderId: ranked.id,
       senderUsername: ranked.username,
-      senderDisplayName: ranked.displayName,
       senderRole: ranked.role,
       senderGender: ranked.gender,
       senderTier: ranked.rewardTier,
@@ -1412,7 +1389,6 @@ export function createSeedPublicMessages(users: UserRecord[]): PublicMessage[] {
         {
           userId: mira.id,
           username: mira.username,
-          displayName: mira.displayName,
         },
       ],
       attachments: [
@@ -1431,7 +1407,6 @@ export function createSeedPublicMessages(users: UserRecord[]): PublicMessage[] {
       id: 'pub_seed_3',
       senderId: mira.id,
       senderUsername: mira.username,
-      senderDisplayName: mira.displayName,
       senderRole: mira.role,
       senderGender: mira.gender,
       senderTier: mira.rewardTier,
@@ -1441,7 +1416,6 @@ export function createSeedPublicMessages(users: UserRecord[]): PublicMessage[] {
         {
           userId: ranked.id,
           username: ranked.username,
-          displayName: ranked.displayName,
         },
       ],
       attachments: [
@@ -1461,7 +1435,6 @@ export function createSeedPublicMessages(users: UserRecord[]): PublicMessage[] {
       id: 'pub_seed_4',
       senderId: mod.id,
       senderUsername: mod.username,
-      senderDisplayName: mod.displayName,
       senderRole: mod.role,
       senderGender: mod.gender,
       senderTier: mod.rewardTier,
@@ -1485,7 +1458,6 @@ export function createSeedPublicMessages(users: UserRecord[]): PublicMessage[] {
         id: `pub_seed_avatar_ring_${index + 1}`,
         senderId: user.id,
         senderUsername: user.username,
-        senderDisplayName: user.displayName,
         senderRole: user.role,
         senderGender: user.gender,
         senderTier: user.rewardTier,
@@ -1504,7 +1476,7 @@ export function createSeedPublicMessages(users: UserRecord[]): PublicMessage[] {
 
 type SeedPublicSender = Pick<
   UserRecord,
-  'id' | 'username' | 'displayName' | 'role' | 'gender' | 'rewardTier' | 'avatarUrl'
+  'id' | 'username' | 'role' | 'gender' | 'rewardTier' | 'avatarUrl'
 >;
 
 const BADGE_DEMO_ROLE_ORDER: Role[] = [
@@ -1531,7 +1503,6 @@ function addMissingBadgeDemoMessages(
   const demoSender = (
     id: string,
     username: string,
-    displayName: string,
     role: Role,
     initials: string,
     colors: [string, string],
@@ -1541,7 +1512,6 @@ function addMissingBadgeDemoMessages(
       return {
         id: user.id,
         username: user.username,
-        displayName: user.displayName,
         role: user.role,
         gender: user.gender,
         rewardTier: user.rewardTier,
@@ -1551,7 +1521,6 @@ function addMissingBadgeDemoMessages(
     return {
       id,
       username,
-      displayName,
       role,
       rewardTier: 'BRONZE',
       avatarUrl: svgAvatar(initials, ...colors),
@@ -1560,142 +1529,92 @@ function addMissingBadgeDemoMessages(
 
   const sendersByRole: Record<Role, SeedPublicSender[]> = {
     OWNER: [
-      demoSender('usr_owner', 'zylos', 'Zylos', 'OWNER', 'ZY', [
-        '#a991ff',
-        '#5e35b1',
-      ]),
+      demoSender('usr_owner', 'zylos', 'OWNER', 'ZY', ['#a991ff', '#5e35b1']),
     ],
     ADMIN: [
-      demoSender('usr_admin', 'soren', 'Soren Vane', 'ADMIN', 'SV', [
-        '#38bdf8',
-        '#2563eb',
-      ]),
+      demoSender('usr_admin', 'soren', 'ADMIN', 'SV', ['#38bdf8', '#2563eb']),
     ],
     MODERATOR: [
-      demoSender('usr_mod', 'lyra', 'Lyra Chen', 'MODERATOR', 'LC', [
-        '#60d4a0',
-        '#0d9488',
-      ]),
+      demoSender('usr_mod', 'lyra', 'MODERATOR', 'LC', ['#60d4a0', '#0d9488']),
     ],
     PATROL: [
-      demoSender(
-        'usr_seed_patrol',
-        'nova_patrol',
-        'Nova Patel',
-        'PATROL',
-        'NP',
-        ['#38bdf8', '#1e40af'],
-      ),
-    ],
-    RJ: [
-      demoSender(
-        'usr_rj_test',
-        'rj_jacky',
-        'Radio Jacky',
-        'RJ',
-        'RJ',
-        ['#38bdf8', '#4338ca'],
-      ),
-    ],
-    DJ: [
-      demoSender('usr_dj_test', 'dj_test', 'DJ', 'DJ', 'DJ', [
-        '#a78bfa',
-        '#4f46e5',
+      demoSender('usr_seed_patrol', 'nova_patrol', 'PATROL', 'NP', [
+        '#38bdf8',
+        '#1e40af',
       ]),
     ],
+    RJ: [
+      demoSender('usr_rj_test', 'rj_jacky', 'RJ', 'RJ', ['#38bdf8', '#4338ca']),
+    ],
+    DJ: [
+      demoSender('usr_dj_test', 'dj_test', 'DJ', 'DJ', ['#a78bfa', '#4f46e5']),
+    ],
     PREMIUM: [
+      demoSender('usr_avatar_test_other_1', 'ringother_sam', 'PREMIUM', 'SR', [
+        '#a3e635',
+        '#4d7c0f',
+      ]),
+      demoSender('usr_avatar_test_other_2', 'ringother_alex', 'PREMIUM', 'AM', [
+        '#fbbf24',
+        '#b45309',
+      ]),
+    ],
+    YAZHI_SHARKS: [
       demoSender(
         'usr_avatar_test_man_1',
         'ringman_jordan',
-        'Jordan Lee',
-        'PREMIUM',
+        'YAZHI_SHARKS',
         'JL',
         ['#38bdf8', '#1d4ed8'],
       ),
       demoSender(
         'usr_avatar_test_man_2',
         'ringman_mateo',
-        'Mateo Cruz',
-        'PREMIUM',
+        'YAZHI_SHARKS',
         'MC',
         ['#14b8a6', '#0f766e'],
       ),
     ],
-    YAZHI_SHARKS: [
+    YAZHI_QUEENS: [
       demoSender(
         'usr_avatar_test_woman_1',
         'ringwoman_asha',
-        'Asha Patel',
-        'YAZHI_SHARKS',
+        'YAZHI_QUEENS',
         'AP',
         ['#f472b6', '#be185d'],
       ),
       demoSender(
         'usr_avatar_test_woman_2',
         'ringwoman_olivia',
-        'Olivia Chen',
-        'YAZHI_SHARKS',
+        'YAZHI_QUEENS',
         'OC',
         ['#c084fc', '#7e22ce'],
       ),
     ],
-    YAZHI_QUEENS: [
-      demoSender(
-        'usr_avatar_test_other_1',
-        'ringother_sam',
-        'Sam Rivera',
-        'YAZHI_QUEENS',
-        'SR',
-        ['#a3e635', '#4d7c0f'],
-      ),
-      demoSender(
-        'usr_avatar_test_other_2',
-        'ringother_alex',
-        'Alex Morgan',
-        'YAZHI_QUEENS',
-        'AM',
-        ['#fbbf24', '#b45309'],
-      ),
-    ],
     VIP: [
-      demoSender(
-        'usr_avatar_test_vip_1',
-        'badgevip_jules',
-        'Jules Rivera',
-        'VIP',
-        'JR',
-        ['#f59e0b', '#a16207'],
-      ),
-      demoSender(
-        'usr_avatar_test_vip_2',
-        'badgevip_ren',
-        'Ren Ito',
-        'VIP',
-        'RI',
-        ['#8b5cf6', '#5b21b6'],
-      ),
-    ],
-    RANKED: [
-      demoSender('usr_ranked', 'kaito', 'Kaito Takahashi', 'RANKED', 'KT', [
-        '#f7b955',
-        '#d97706',
+      demoSender('usr_avatar_test_vip_1', 'badgevip_jules', 'VIP', 'JR', [
+        '#f59e0b',
+        '#a16207',
+      ]),
+      demoSender('usr_avatar_test_vip_2', 'badgevip_ren', 'VIP', 'RI', [
+        '#8b5cf6',
+        '#5b21b6',
       ]),
     ],
+    RANKED: [
+      demoSender('usr_ranked', 'kaito', 'RANKED', 'KT', ['#f7b955', '#d97706']),
+    ],
     REGISTERED: [
-      demoSender('usr_reg_1', 'mira', 'Mira Kapoor', 'REGISTERED', 'MK', [
+      demoSender('usr_reg_1', 'mira', 'REGISTERED', 'MK', [
         '#f472b6',
         '#db2777',
       ]),
     ],
     GUEST: [
-      demoSender(
-        'guest_seed_lounge',
-        'guest_sky',
-        'Sky (Guest)',
-        'GUEST',
-        'GS',
-        ['#94a3b8', '#475569'],
-      ),
+      demoSender('guest_seed_lounge', 'guest_sky', 'GUEST', 'GS', [
+        '#94a3b8',
+        '#475569',
+      ]),
     ],
   };
 
@@ -1791,7 +1710,6 @@ function addMissingBadgeDemoMessages(
         id: `pub_seed_badge_${seedRoleId}_${messageIndex + 1}`,
         senderId: sender.id,
         senderUsername: sender.username,
-        senderDisplayName: sender.displayName,
         senderRole: sender.role,
         senderGender: sender.gender,
         senderTier: sender.rewardTier,

@@ -19,6 +19,7 @@ import { createGiftsRouter } from './routes/gifts.js';
 import { createFmRouter } from './routes/fm.js';
 import { createModerationRouter } from './routes/moderation.js';
 import { createPmRouter } from './routes/pm.js';
+import { createQueriesRouter } from './routes/queries.js';
 import { createUsersRouter } from './routes/users.js';
 import { dataStore } from './store/dataStore.js';
 
@@ -131,6 +132,7 @@ export function createApp(io?: Server): Application {
   app.use('/api/chat', createChatRouter(socketIo));
   app.use('/api/community', createCommunityRouter(socketIo));
   app.use('/api/pm', createPmRouter(socketIo));
+  app.use('/api/queries', createQueriesRouter(socketIo));
   app.use('/api/users', createUsersRouter(socketIo));
   app.use('/api/gifts', createGiftsRouter(socketIo));
   app.use('/api/fm', createFmRouter());

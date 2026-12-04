@@ -15,7 +15,7 @@ export function ProfileAvatarLink({
   const avatar = (
     <UserAvatar
       src={profile.avatarUrl}
-      name={profile.displayName}
+      name={profile.username}
       size={size}
       role={profile.role}
       gender={profile.gender}

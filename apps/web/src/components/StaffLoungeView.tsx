@@ -168,7 +168,7 @@ export function StaffLoungeView({
           messages.map((message) => (
             <article className="staff-lounge-message" key={message.id}>
               <div>
-                <strong>{message.senderDisplayName}</strong>
+                <strong>{message.senderUsername}</strong>
                 <span>{message.senderUsername}</span>
                 <time dateTime={message.createdAt}>
                   {new Date(message.createdAt).toLocaleTimeString([], {

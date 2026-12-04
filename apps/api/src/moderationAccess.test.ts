@@ -23,7 +23,6 @@ describe('temporary moderation access', () => {
     const token = signSessionToken({
       sub: user.id,
       username: user.username,
-      displayName: user.displayName,
       role: user.role,
       isGuest: false,
       authVersion: user.authVersion ?? 0,
@@ -93,7 +92,6 @@ describe('temporary moderation access', () => {
     const token = signSessionToken({
       sub: user.id,
       username: user.username,
-      displayName: user.displayName,
       role: user.role,
       isGuest: false,
       authVersion: user.authVersion ?? 0,
@@ -141,7 +139,6 @@ describe('temporary moderation access', () => {
     const token = signSessionToken({
       sub: owner.id,
       username: owner.username,
-      displayName: owner.displayName,
       role: owner.role,
       isGuest: false,
       authVersion: owner.authVersion ?? 0,
@@ -263,7 +260,6 @@ describe('temporary moderation access', () => {
     const token = signSessionToken({
       sub: user.id,
       username: user.username,
-      displayName: user.displayName,
       role: user.role,
       isGuest: false,
       authVersion: user.authVersion ?? 0,

@@ -1,9 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
-  AtSign,
   Ban,
-  Camera,
   Flag,
   Heart,
   Image as ImageIcon,
@@ -50,6 +48,10 @@ import {
 import { GiphyPicker, type GiphySelection } from './GiphyPicker';
 import {
   AUTHORITY_LEVEL,
+  CHAT_TEXT_FONT_FAMILIES,
+  DEFAULT_CHAT_DISPLAY_PREFERENCES,
+  getChatTextColorStyle,
+  type ChatDisplayPreferences,
   type OnlineUserPresence,
   type PublicMessage,
   type PublicUserSummary,
@@ -66,8 +68,9 @@ import {
   MemberDirectoryPanel,
   type MemberDirectoryUser,
 } from './MemberDirectoryPanel';
-import { RoleBadge, TierBadge, UserAvatar } from './RoleBadge';
+import { RoleBadge, UserAvatar } from './RoleBadge';
 import { UserRankBadge } from './UserRankBadge';
+import { MutedChatNotice } from './MutedChatNotice';
 
 const STAFF_ROLES = new Set<Role>([
   'OWNER',
@@ -99,6 +102,7 @@ interface PublicChatViewProps {
   showOnlineUsers: boolean;
   onCloseOnlineUsers: () => void;
   minimizedPmPeer: PublicUserSummary | null;
+  minimizedPmHasUnread: boolean;
   onResumeMinimizedPmChat: () => void;
   onToggleOnlineUsers: () => void;
   onOpenProfile: (userId: string) => void;
@@ -112,7 +116,6 @@ interface PublicChatViewProps {
 interface MemberSheetTarget {
   userId: string;
   username: string;
-  displayName: string;
   role: Role;
   rewardTier: PublicMessage['senderTier'];
   avatarUrl: string;
@@ -127,7 +130,6 @@ function memberSheetTargetFromMessage(
   return {
     userId: message.senderId,
     username: message.senderUsername,
-    displayName: message.senderDisplayName,
     role: message.senderRole,
     rewardTier: message.senderTier,
     avatarUrl: message.senderAvatarUrl,
@@ -149,6 +151,7 @@ export function PublicChatView({
   showOnlineUsers,
   onCloseOnlineUsers,
   minimizedPmPeer,
+  minimizedPmHasUnread,
   onResumeMinimizedPmChat,
   onToggleOnlineUsers,
   onOpenProfile,
@@ -158,6 +161,43 @@ export function PublicChatView({
   onReportMessage,
   onNotify,
 }: PublicChatViewProps) {
+  const chatDisplayByUserId = useMemo(() => {
+    const preferences = new Map<string, ChatDisplayPreferences>();
+    for (const user of allUsers) {
+      preferences.set(
+        user.id,
+        user.chatDisplay ?? DEFAULT_CHAT_DISPLAY_PREFERENCES,
+      );
+    }
+    for (const presence of onlineUsers) {
+      if (presence.chatDisplay) {
+        preferences.set(presence.userId, presence.chatDisplay);
+      }
+    }
+
+    const ownPreferences = session.preferences;
+    const ownDisplay = session.user.chatDisplay;
+    preferences.set(session.user.id, {
+      usernameColor:
+        ownPreferences?.loungeUsernameColor ??
+        ownDisplay?.usernameColor ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameColor,
+      usernameFont:
+        ownPreferences?.loungeUsernameFont ??
+        ownDisplay?.usernameFont ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameFont,
+      messageColor:
+        ownPreferences?.loungeMessageColor ??
+        ownDisplay?.messageColor ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
+      messageFont:
+        ownPreferences?.loungeMessageFont ??
+        ownDisplay?.messageFont ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.messageFont,
+    });
+    return preferences;
+  }, [allUsers, onlineUsers, session.preferences, session.user]);
+
   const [text, setText] = useState('');
   const [composerFocused, setComposerFocused] = useState(false);
   const [visualCaretX, setVisualCaretX] = useState<number | null>(null);
@@ -171,7 +211,7 @@ export function PublicChatView({
   const [youtubeSearchError, setYoutubeSearchError] = useState('');
   const [youtubeSearchLoading, setYoutubeSearchLoading] = useState(false);
   const [activePopover, setActivePopover] = useState<
-    'media' | 'emoji' | 'sticker' | 'gif' | 'youtube' | null
+    'emoji' | 'sticker' | 'gif' | 'youtube' | null
   >(null);
   const [selectedStickerPack, setSelectedStickerPack] = useState('');
   const [selectedStickerTokens, setSelectedStickerTokens] = useState<
@@ -197,7 +237,6 @@ export function PublicChatView({
   const messageActionsRef = useRef<HTMLDivElement | null>(null);
   const youtubeInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   const canDeleteAny = session.permissions.includes('public_chat:delete_any');
   const canModerateMute = session.permissions.includes('moderation:mute');
@@ -240,10 +279,7 @@ export function PublicChatView({
 
   function toggleComposerPopover(popover: NonNullable<typeof activePopover>) {
     const nextPopover = activePopover === popover ? null : popover;
-    if (
-      nextPopover &&
-      ['emoji', 'sticker', 'gif'].includes(nextPopover)
-    ) {
+    if (nextPopover && ['emoji', 'sticker', 'gif'].includes(nextPopover)) {
       const focusedElement = document.activeElement;
       rememberComposerSelection();
       if (
@@ -355,7 +391,6 @@ export function PublicChatView({
       {
         userId: string;
         username: string;
-        displayName: string;
         role: Role;
         avatarUrl: string;
         gender: OnlineUserPresence['gender'];
@@ -366,7 +401,6 @@ export function PublicChatView({
       map.set(u.username.toLowerCase(), {
         userId: u.id,
         username: u.username,
-        displayName: u.displayName,
         role: u.role,
         avatarUrl: u.avatarUrl,
         gender: u.gender,
@@ -377,7 +411,6 @@ export function PublicChatView({
         map.set(o.username.toLowerCase(), {
           userId: o.userId,
           username: o.username,
-          displayName: o.displayName,
           role: o.role,
           avatarUrl: o.avatarUrl,
           gender: o.gender,
@@ -388,9 +421,7 @@ export function PublicChatView({
     return Array.from(map.values())
       .filter(
         (c) =>
-          c.userId !== session.user.id &&
-          (c.username.toLowerCase().includes(q) ||
-            c.displayName.toLowerCase().includes(q)),
+          c.userId !== session.user.id && c.username.toLowerCase().includes(q),
       )
       .slice(0, 7);
   }, [mentionQuery, allUsers, onlineUsers, session.user.id]);
@@ -399,7 +430,7 @@ export function PublicChatView({
     const selection =
       cursor ?? messageInputRef.current?.selectionStart ?? nextValue.length;
     const slice = nextValue.slice(0, selection);
-    const match = slice.match(/(^|\s)@([a-zA-Z0-9_]{0,20})$/);
+    const match = slice.match(/(^|\s)@([a-zA-Z0-9_ ]{0,20})$/);
     if (match) {
       setMentionQuery(match[2] ?? '');
       setMentionIndex(0);
@@ -415,7 +446,7 @@ export function PublicChatView({
     const after = current.slice(cursor);
 
     const replacedBefore = before.replace(
-      /(^|\s)@([a-zA-Z0-9_]{0,20})$/,
+      /(^|\s)@([a-zA-Z0-9_ ]{0,20})$/,
       `$1@${username} `,
     );
     const nextText =
@@ -912,13 +943,31 @@ export function PublicChatView({
     );
   }
 
-  function renderRichText(msg: PublicMessage, sourceText = msg.text) {
+  function renderRichText(
+    msg: PublicMessage,
+    sourceText = msg.text,
+    textColor = DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
+  ) {
     const myUsername = session.user.username.toLowerCase();
     const visibleText = removeEmbeddedYouTubeUrls(sourceText, msg.attachments);
     const mentionedUsernames = new Set(
       msg.mentions.map((m) => m.username.toLowerCase()),
     );
-    const parts = visibleText.split(/(@[a-zA-Z0-9_]{2,24})/g);
+    const mentionNames = Array.from(
+      new Set([...mentionedUsernames, myUsername]),
+    )
+      .sort((a, b) => b.length - a.length)
+      .map((username) => username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const mentionPattern =
+      mentionNames.length > 0
+        ? new RegExp(
+            `(@(?:${mentionNames.join('|')}))(?=$|[^a-zA-Z0-9_])`,
+            'gi',
+          )
+        : null;
+    const parts = mentionPattern
+      ? visibleText.split(mentionPattern)
+      : [visibleText];
 
     return parts.map((part, idx) => {
       if (part.startsWith('@')) {
@@ -937,11 +986,15 @@ export function PublicChatView({
           );
         }
       }
-      return <span key={idx}>{part}</span>;
+      return (
+        <span key={idx} style={getChatTextColorStyle(textColor)}>
+          {part}
+        </span>
+      );
     });
   }
 
-  function renderTextWithInlineStickers(msg: PublicMessage) {
+  function renderTextWithInlineStickers(msg: PublicMessage, textColor: string) {
     const inlineStickers = msg.attachments
       .filter(
         (attachment) =>
@@ -950,13 +1003,14 @@ export function PublicChatView({
       )
       .sort((left, right) => (left.position ?? 0) - (right.position ?? 0));
 
-    if (inlineStickers.length === 0) return renderRichText(msg);
+    if (inlineStickers.length === 0)
+      return renderRichText(msg, msg.text, textColor);
 
     return splitTextWithInlineStickers(msg.text, inlineStickers).map(
       (part, index) =>
         part.kind === 'text' ? (
           <span className="inline-sticker-text" key={`text-${index}`}>
-            {renderRichText(msg, part.text)}
+            {renderRichText(msg, part.text, textColor)}
           </span>
         ) : (
           <AttachmentCard
@@ -969,7 +1023,6 @@ export function PublicChatView({
         ),
     );
   }
-
 
   const stickerPacks = useMemo(
     () => Array.from(new Set(stickers.map((sticker) => sticker.pack))),
@@ -994,6 +1047,9 @@ export function PublicChatView({
               msg.senderId !== session.user.id &&
               msg.mentions.some((m) => m.userId === session.user.id);
             const isOwn = msg.senderId === session.user.id;
+            const senderChatDisplay =
+              chatDisplayByUserId.get(msg.senderId) ??
+              DEFAULT_CHAT_DISPLAY_PREFERENCES;
             const canDelete =
               isOwn ||
               (canDeleteAny &&
@@ -1036,7 +1092,7 @@ export function PublicChatView({
                   >
                     <UserAvatar
                       src={msg.senderAvatarUrl}
-                      name={msg.senderDisplayName}
+                      name={msg.senderUsername}
                       size={36}
                       role={msg.senderRole}
                       gender={msg.senderGender}
@@ -1069,6 +1125,12 @@ export function PublicChatView({
                     <button
                       type="button"
                       className="sender-trigger"
+                      style={{
+                        fontFamily:
+                          CHAT_TEXT_FONT_FAMILIES[
+                            senderChatDisplay.usernameFont
+                          ],
+                      }}
                       onClick={() => insertMention(msg.senderUsername)}
                       title={`Tap to @mention ${msg.senderUsername}`}
                     >
@@ -1077,7 +1139,13 @@ export function PublicChatView({
                         size={18}
                         className="message-rank-badge"
                       />
-                      {msg.senderUsername}
+                      <span
+                        style={getChatTextColorStyle(
+                          senderChatDisplay.usernameColor,
+                        )}
+                      >
+                        {msg.senderUsername}
+                      </span>
                     </button>
                     <time className="msg-time" dateTime={msg.createdAt}>
                       {new Date(msg.createdAt).toLocaleTimeString([], {
@@ -1116,8 +1184,17 @@ export function PublicChatView({
                   {(msg.text || inlineStickers.length > 0) && (
                     <div
                       className={`message-text${inlineStickers.length > 0 ? ' has-inline-stickers' : ''}${youtubeAttachments.length > 0 ? ' message-context-after-youtube' : ''}`}
+                      style={{
+                        fontFamily:
+                          CHAT_TEXT_FONT_FAMILIES[
+                            senderChatDisplay.messageFont
+                          ],
+                      }}
                     >
-                      {renderTextWithInlineStickers(msg)}
+                      {renderTextWithInlineStickers(
+                        msg,
+                        senderChatDisplay.messageColor,
+                      )}
                     </div>
                   )}
 
@@ -1133,15 +1210,12 @@ export function PublicChatView({
                       ))}
                     </div>
                   )}
-
                 </div>
 
                 <div
                   className="msg-action-rail"
                   ref={
-                    openMessageActionsId === msg.id
-                      ? messageActionsRef
-                      : null
+                    openMessageActionsId === msg.id ? messageActionsRef : null
                   }
                 >
                   <button
@@ -1156,9 +1230,11 @@ export function PublicChatView({
                         setOpenMessageActionsId(null);
                         return;
                       }
-                      const trigger = event.currentTarget.getBoundingClientRect();
+                      const trigger =
+                        event.currentTarget.getBoundingClientRect();
                       setMessageActionsOpenAbove(
-                        trigger.top + trigger.height / 2 > window.innerHeight / 2,
+                        trigger.top + trigger.height / 2 >
+                          window.innerHeight / 2,
                       );
                       setOpenMessageActionsId(msg.id);
                     }}
@@ -1168,7 +1244,9 @@ export function PublicChatView({
                   {openMessageActionsId === msg.id && (
                     <div
                       className="msg-action-menu"
-                      data-placement={messageActionsOpenAbove ? 'above' : 'below'}
+                      data-placement={
+                        messageActionsOpenAbove ? 'above' : 'below'
+                      }
                       role="menu"
                       aria-label={`Actions for ${msg.senderUsername}'s message`}
                     >
@@ -1238,648 +1316,590 @@ export function PublicChatView({
           </button>
         )}
 
-        <div className="composer-wrap" ref={composerRef}>
-          {mentionQuery !== null && mentionCandidates.length > 0 && (
-            <div className="mention-autocomplete" role="listbox">
-              <div
-                style={{
-                  padding: '4px 8px 6px',
-                  fontSize: 10,
-                  fontWeight: 700,
-                  color: 'var(--text-muted)',
-                  textTransform: 'uppercase',
-                  letterSpacing: 0.6,
-                }}
-              >
-                Mention member
-              </div>
-              {mentionCandidates.map((cand, idx) => (
-                <button
-                  key={cand.username}
-                  type="button"
-                  className={`mention-option ${idx === mentionIndex ? 'selected' : ''}`}
-                  onClick={() => insertMention(cand.username)}
-                >
-                  <span
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      minWidth: 0,
-                    }}
-                  >
-                    <UserAvatar
-                      src={cand.avatarUrl}
-                      name={cand.displayName}
-                      size={26}
-                      role={cand.role}
-                      gender={cand.gender}
-                    />
-                    <span style={{ minWidth: 0 }}>
-                      <span
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 600,
-                          display: 'block',
-                        }}
-                      >
-                        {cand.displayName}
-                      </span>
-                      <span
-                        style={{ fontSize: 11, color: 'var(--text-muted)' }}
-                      >
-                        @{cand.username}
-                      </span>
-                    </span>
-                  </span>
-                  <RoleBadge role={cand.role} />
-                </button>
-              ))}
-            </div>
-          )}
-
-          {activePopover === 'media' && !isMuted && (
-            <div
-              className="floating-popover composer-media-popover"
-              aria-label="Add media"
-            >
-              <div className="composer-popover-heading">
-                <span>Add media</span>
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  onClick={() => setActivePopover(null)}
-                  disabled={isMuted}
-                  aria-label="Close media options"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-              <button
-                type="button"
-                className="media-option-btn"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isMuted}
-              >
-                <Plus size={16} />
-                <span>Choose photo, audio, or video</span>
-              </button>
-              <p className="media-upload-hint">
-                Photo up to 10 MB · audio 5 MB · video 20 MB. Up to four files
-                per lounge message.
-              </p>
-              <button
-                type="button"
-                className="media-option-btn"
-                onClick={() => cameraInputRef.current?.click()}
-                disabled={isMuted}
-              >
-                <Camera size={16} />
-                <span>Capture with camera</span>
-              </button>
-            </div>
-          )}
-
-          {activePopover === 'emoji' && !isMuted && (
-            <div
-              className="floating-popover emoji-picker-popover"
-              role="dialog"
-              aria-label="Emoji picker"
-            >
-              <div className="composer-popover-heading">
-                <span>Emoji</span>
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  onClick={closeComposerPopover}
-                  aria-label="Close emoji picker"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-              <Suspense
-                fallback={
-                  <div className="emoji-picker-loading" role="status">
-                    Loading emoji…
-                  </div>
-                }
-              >
-                <EmojiPicker
-                  className="app-emoji-picker"
-                  autoFocusSearch={false}
-                  height={320}
-                  onEmojiClick={({ emoji }) => insertEmoji(emoji)}
-                  previewConfig={{ showPreview: false }}
-                  searchPlaceHolder="Search emoji"
-                  theme="light"
-                  width="100%"
-                />
-              </Suspense>
-            </div>
-          )}
-
-          {activePopover === 'sticker' && !isMuted && (
-            <div className="floating-popover giphy-stickers-popover">
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  marginBottom: 8,
-                }}
-              >
-                <span style={{ fontSize: 12, fontWeight: 700 }}>
-                  Stickers
-                </span>
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  onClick={closeComposerPopover}
-                  aria-label="Close sticker picker"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-              <StickerPackTabs
-                packs={availableStickerPacks}
-                selectedPack={activeStickerPack}
-                onSelect={setSelectedStickerPack}
-              />
-              {activeStickerPack === GIPHY_STICKER_PACK ? (
-                <GiphyPicker
-                  className="giphy-sticker-picker"
-                  disabled={sending || isMuted}
-                  apiKey={
-                    import.meta.env.VITE_GIPHY_PUBLIC_STICKER_API_KEY?.trim() ??
-                    ''
-                  }
-                  envVarName="VITE_GIPHY_PUBLIC_STICKER_API_KEY"
-                  mediaType="stickers"
-                  onSelect={(sticker: GiphySelection) =>
-                    selectSticker({
-                      source: 'giphy',
-                      id: sticker.id,
-                      title: sticker.title,
-                      previewUrl: sticker.previewUrl,
-                      attribution: sticker.attribution,
-                      attributionUrl: sticker.attributionUrl,
-                    })
-                  }
-                />
-              ) : (
-                <div className="sticker-grid">
-                  {packStickers.map((stk) => (
-                    <button
-                      key={stk.id}
-                      type="button"
-                      className={`sticker-choice${activeStickerPack === 'Nocturne' ? ' sticker-choice-nocturne' : ''}`}
-                      onClick={() =>
-                        selectSticker({
-                          source: 'catalog',
-                          id: stk.id,
-                          title: stk.label,
-                          code: stk.code,
-                          previewUrl: stk.url,
-                        })
-                      }
-                    >
-                      <img src={stk.url} alt={stk.label} />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {activePopover === 'youtube' && !isMuted && (
-            <div
-              className="floating-popover youtube-search-popover"
-              role="dialog"
-              aria-label="YouTube video search"
-            >
-              <div className="composer-popover-heading">
-                <span>Search YouTube</span>
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  onClick={() => setActivePopover(null)}
-                  aria-label="Close YouTube search"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-              <form
-                className="youtube-search-form"
-                onSubmit={(event) => void searchYouTubeVideos(event)}
-              >
-                <input
-                  ref={youtubeInputRef}
-                  className="input"
-                  type="search"
-                  value={youtubeQuery}
-                  disabled={isMuted}
-                  onChange={(event) => {
-                    setYoutubeQuery(event.target.value);
-                    setYoutubeSearchError('');
+        {isMuted ? (
+          <div className="composer-wrap">
+            <MutedChatNotice mutedUntil={session.user.mutedUntil} />
+          </div>
+        ) : (
+          <div className="composer-wrap" ref={composerRef}>
+            {mentionQuery !== null && mentionCandidates.length > 0 && (
+              <div className="mention-autocomplete" role="listbox">
+                <div
+                  style={{
+                    padding: '4px 8px 6px',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    color: 'var(--text-muted)',
+                    textTransform: 'uppercase',
+                    letterSpacing: 0.6,
                   }}
-                  placeholder="Search videos..."
-                  maxLength={100}
-                  aria-label="Search YouTube videos"
-                />
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={
-                    isMuted ||
-                    youtubeSearchLoading ||
-                    youtubeQuery.trim().length < 2
-                  }
-                  aria-label="Search YouTube"
                 >
-                  <Search size={15} />
-                </button>
-              </form>
-              <div
-                className="youtube-search-status"
-                role="status"
-                aria-live="polite"
-              >
-                {youtubeSearchLoading
-                  ? 'Searching YouTube…'
-                  : youtubeSearchError}
-              </div>
-              <div className="youtube-search-results">
-                {youtubeResults.map((video) => (
+                  Mention member
+                </div>
+                {mentionCandidates.map((cand, idx) => (
                   <button
-                    key={video.videoId}
+                    key={cand.username}
                     type="button"
-                    className="youtube-search-result"
-                    onClick={() => selectYouTubeVideo(video)}
-                    aria-label={`Add ${video.title} by ${video.channelTitle}`}
+                    className={`mention-option ${idx === mentionIndex ? 'selected' : ''}`}
+                    onClick={() => insertMention(cand.username)}
                   >
-                    {video.thumbnailUrl ? (
-                      <img src={video.thumbnailUrl} alt="" loading="lazy" />
-                    ) : (
-                      <span className="youtube-result-placeholder">
-                        <Play size={18} />
+                    <span
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        minWidth: 0,
+                      }}
+                    >
+                      <UserAvatar
+                        src={cand.avatarUrl}
+                        name={cand.username}
+                        size={26}
+                        role={cand.role}
+                        gender={cand.gender}
+                      />
+                      <span style={{ minWidth: 0 }}>
+                        <span
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            display: 'block',
+                          }}
+                        >
+                          {cand.username}
+                        </span>
+                        <span
+                          style={{ fontSize: 11, color: 'var(--text-muted)' }}
+                        >
+                          @{cand.username}
+                        </span>
                       </span>
-                    )}
-                    <span className="youtube-result-copy">
-                      <strong>{video.title}</strong>
-                      <small>{video.channelTitle}</small>
                     </span>
+                    <RoleBadge role={cand.role} />
                   </button>
                 ))}
               </div>
-            </div>
-          )}
+            )}
 
-          <div className="composer-box">
-            <input
-              ref={fileInputRef}
-              className="composer-file-input"
-              type="file"
-              accept="image/*,audio/*,video/*"
-              multiple
-              onChange={handleMediaFilesSelected}
-              disabled={sending || isMuted}
-              aria-label="Choose photos, audio, or video from device"
-            />
-            <input
-              ref={cameraInputRef}
-              className="composer-file-input"
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={handleMediaFilesSelected}
-              disabled={sending || isMuted}
-              aria-label="Capture an image with camera"
-            />
-
-            {activePopover === 'gif' && !isMuted && (
-              <div className="floating-popover giphy-popover">
+            {activePopover === 'emoji' && !isMuted && (
+              <div
+                className="floating-popover emoji-picker-popover"
+                role="dialog"
+                aria-label="Emoji picker"
+              >
                 <div className="composer-popover-heading">
-                  <span style={{ fontSize: 12, fontWeight: 700 }}>GIFs</span>
+                  <span>Emoji</span>
                   <button
                     type="button"
                     className="mini-action-btn"
                     onClick={closeComposerPopover}
-                    aria-label="Close GIF picker"
+                    aria-label="Close emoji picker"
                   >
                     <X size={14} />
                   </button>
                 </div>
-                <GiphyPicker
-                  disabled={sending || isMuted}
-                  apiKey={
-                    import.meta.env.VITE_GIPHY_PUBLIC_CHAT_API_KEY?.trim() ?? ''
+                <Suspense
+                  fallback={
+                    <div className="emoji-picker-loading" role="status">
+                      Loading emoji…
+                    </div>
                   }
-                  envVarName="VITE_GIPHY_PUBLIC_CHAT_API_KEY"
-                  mediaType="gifs"
-                  onSelect={(gif: GiphySelection) =>
-                    void sendMessage({
-                      giphyId: gif.id,
-                      gifPreviewUrl: gif.previewUrl,
-                      gifTitle: gif.title,
-                      gifAttribution: gif.attribution,
-                      gifAttributionUrl: gif.attributionUrl,
-                    })
-                  }
-                />
-              </div>
-            )}
-
-            {replyTo && (
-              <div className="composer-reply-bar">
-                <span>
-                  Replying to <strong>{replyTo.senderUsername}</strong>:{' '}
-                  {replyTo.text.slice(0, 50) || '[Media]'}
-                </span>
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  onClick={() => setReplyTo(null)}
-                  disabled={isMuted}
                 >
-                  <X size={13} />
-                </button>
+                  <EmojiPicker
+                    className="app-emoji-picker"
+                    autoFocusSearch={false}
+                    height={320}
+                    onEmojiClick={({ emoji }) => insertEmoji(emoji)}
+                    previewConfig={{ showPreview: false }}
+                    searchPlaceHolder="Search emoji"
+                    theme="light"
+                    width="100%"
+                  />
+                </Suspense>
               </div>
             )}
 
-            {(selectedStickerTokens.length > 0 ||
-              mediaFiles.length > 0 ||
-              uploadedMedia.length > 0) && (
+            {activePopover === 'sticker' && !isMuted && (
+              <div className="floating-popover giphy-stickers-popover">
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 8,
+                  }}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 700 }}>
+                    Stickers
+                  </span>
+                  <button
+                    type="button"
+                    className="mini-action-btn"
+                    onClick={closeComposerPopover}
+                    aria-label="Close sticker picker"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+                <StickerPackTabs
+                  packs={availableStickerPacks}
+                  selectedPack={activeStickerPack}
+                  onSelect={setSelectedStickerPack}
+                />
+                {activeStickerPack === GIPHY_STICKER_PACK ? (
+                  <GiphyPicker
+                    className="giphy-sticker-picker"
+                    disabled={sending || isMuted}
+                    apiKey={
+                      import.meta.env.VITE_GIPHY_PUBLIC_STICKER_API_KEY?.trim() ??
+                      ''
+                    }
+                    envVarName="VITE_GIPHY_PUBLIC_STICKER_API_KEY"
+                    mediaType="stickers"
+                    onSelect={(sticker: GiphySelection) =>
+                      selectSticker({
+                        source: 'giphy',
+                        id: sticker.id,
+                        title: sticker.title,
+                        previewUrl: sticker.previewUrl,
+                        attribution: sticker.attribution,
+                        attributionUrl: sticker.attributionUrl,
+                      })
+                    }
+                  />
+                ) : (
+                  <div className="sticker-grid">
+                    {packStickers.map((stk) => (
+                      <button
+                        key={stk.id}
+                        type="button"
+                        className={`sticker-choice${activeStickerPack === 'Nocturne' ? ' sticker-choice-nocturne' : ''}`}
+                        onClick={() =>
+                          selectSticker({
+                            source: 'catalog',
+                            id: stk.id,
+                            title: stk.label,
+                            code: stk.code,
+                            previewUrl: stk.url,
+                          })
+                        }
+                      >
+                        <img src={stk.url} alt={stk.label} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activePopover === 'youtube' && !isMuted && (
               <div
-                className="composer-media-drafts"
-                aria-label="Attachments to send"
+                className="floating-popover youtube-search-popover"
+                role="dialog"
+                aria-label="YouTube video search"
               >
-                {uploadedMedia.map((media) => {
-                  const category = getChatMediaUploadCategory(media.mimeType);
-                  const Icon =
-                    category === 'audio'
-                      ? Music2
-                      : category === 'video'
-                        ? Video
-                        : ImageIcon;
-                  return (
-                    <div className="composer-media-draft" key={media.id}>
-                      {category === 'image' ? (
-                        <img src={media.url} alt={media.title} />
+                <div className="composer-popover-heading">
+                  <span>Search YouTube</span>
+                  <button
+                    type="button"
+                    className="mini-action-btn"
+                    onClick={() => setActivePopover(null)}
+                    aria-label="Close YouTube search"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+                <form
+                  className="youtube-search-form"
+                  onSubmit={(event) => void searchYouTubeVideos(event)}
+                >
+                  <input
+                    ref={youtubeInputRef}
+                    className="input"
+                    type="search"
+                    value={youtubeQuery}
+                    disabled={isMuted}
+                    onChange={(event) => {
+                      setYoutubeQuery(event.target.value);
+                      setYoutubeSearchError('');
+                    }}
+                    placeholder="Search videos..."
+                    maxLength={100}
+                    aria-label="Search YouTube videos"
+                  />
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={
+                      isMuted ||
+                      youtubeSearchLoading ||
+                      youtubeQuery.trim().length < 2
+                    }
+                    aria-label="Search YouTube"
+                  >
+                    <Search size={15} />
+                  </button>
+                </form>
+                <div
+                  className="youtube-search-status"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {youtubeSearchLoading
+                    ? 'Searching YouTube…'
+                    : youtubeSearchError}
+                </div>
+                <div className="youtube-search-results">
+                  {youtubeResults.map((video) => (
+                    <button
+                      key={video.videoId}
+                      type="button"
+                      className="youtube-search-result"
+                      onClick={() => selectYouTubeVideo(video)}
+                      aria-label={`Add ${video.title} by ${video.channelTitle}`}
+                    >
+                      {video.thumbnailUrl ? (
+                        <img src={video.thumbnailUrl} alt="" loading="lazy" />
                       ) : (
-                        <Icon size={17} aria-hidden="true" />
+                        <span className="youtube-result-placeholder">
+                          <Play size={18} />
+                        </span>
                       )}
-                      <span title={media.title}>{media.title}</span>
+                      <span className="youtube-result-copy">
+                        <strong>{video.title}</strong>
+                        <small>{video.channelTitle}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="composer-box">
+              <input
+                ref={fileInputRef}
+                className="composer-file-input"
+                type="file"
+                accept="image/*,audio/*,video/*"
+                multiple
+                onChange={handleMediaFilesSelected}
+                disabled={sending || isMuted}
+                aria-label="Choose photos, audio, or video from device"
+              />
+              {activePopover === 'gif' && !isMuted && (
+                <div className="floating-popover giphy-popover">
+                  <div className="composer-popover-heading">
+                    <span style={{ fontSize: 12, fontWeight: 700 }}>GIFs</span>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={closeComposerPopover}
+                      aria-label="Close GIF picker"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <GiphyPicker
+                    disabled={sending || isMuted}
+                    apiKey={
+                      import.meta.env.VITE_GIPHY_PUBLIC_CHAT_API_KEY?.trim() ??
+                      ''
+                    }
+                    envVarName="VITE_GIPHY_PUBLIC_CHAT_API_KEY"
+                    mediaType="gifs"
+                    onSelect={(gif: GiphySelection) =>
+                      void sendMessage({
+                        giphyId: gif.id,
+                        gifPreviewUrl: gif.previewUrl,
+                        gifTitle: gif.title,
+                        gifAttribution: gif.attribution,
+                        gifAttributionUrl: gif.attributionUrl,
+                      })
+                    }
+                  />
+                </div>
+              )}
+
+              {replyTo && (
+                <div className="composer-reply-bar">
+                  <span>
+                    Replying to <strong>{replyTo.senderUsername}</strong>:{' '}
+                    {replyTo.text.slice(0, 50) || '[Media]'}
+                  </span>
+                  <button
+                    type="button"
+                    className="mini-action-btn"
+                    onClick={() => setReplyTo(null)}
+                    disabled={isMuted}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+
+              {(selectedStickerTokens.length > 0 ||
+                mediaFiles.length > 0 ||
+                uploadedMedia.length > 0) && (
+                <div
+                  className="composer-media-drafts"
+                  aria-label="Attachments to send"
+                >
+                  {uploadedMedia.map((media) => {
+                    const category = getChatMediaUploadCategory(media.mimeType);
+                    const Icon =
+                      category === 'audio'
+                        ? Music2
+                        : category === 'video'
+                          ? Video
+                          : ImageIcon;
+                    return (
+                      <div className="composer-media-draft" key={media.id}>
+                        {category === 'image' ? (
+                          <img src={media.url} alt={media.title} />
+                        ) : (
+                          <Icon size={17} aria-hidden="true" />
+                        )}
+                        <span title={media.title}>{media.title}</span>
+                        <button
+                          type="button"
+                          className="mini-action-btn"
+                          onClick={() => void removeUploadedMedia(media.id)}
+                          disabled={sending || isMuted}
+                          aria-label={`Remove ${media.title}`}
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {mediaFiles.map((file, index) => (
+                    <div
+                      className="composer-media-draft"
+                      key={`${file.name}-${file.lastModified}-${index}`}
+                    >
+                      {(() => {
+                        const category = getChatMediaUploadCategory(file.type);
+                        const Icon =
+                          category === 'audio'
+                            ? Music2
+                            : category === 'video'
+                              ? Video
+                              : ImageIcon;
+                        return <Icon size={17} aria-hidden="true" />;
+                      })()}
+                      <span title={file.name}>{file.name}</span>
                       <button
                         type="button"
                         className="mini-action-btn"
-                        onClick={() => void removeUploadedMedia(media.id)}
+                        onClick={() =>
+                          setMediaFiles((current) =>
+                            current.filter((pending) => pending !== file),
+                          )
+                        }
                         disabled={sending || isMuted}
-                        aria-label={`Remove ${media.title}`}
+                        aria-label={`Remove ${file.name}`}
                       >
                         <X size={12} />
                       </button>
                     </div>
-                  );
-                })}
-                {mediaFiles.map((file, index) => (
-                  <div
-                    className="composer-media-draft"
-                    key={`${file.name}-${file.lastModified}-${index}`}
+                  ))}
+                </div>
+              )}
+
+              <div className="composer-input-row">
+                <input
+                  ref={messageInputRef}
+                  className="composer-message-input"
+                  type="text"
+                  value={text}
+                  disabled={sending || isMuted}
+                  maxLength={siteSettings.maxMessageLength}
+                  onChange={(e) => handleTextChange(e.target.value)}
+                  onSelect={rememberComposerSelection}
+                  onBlur={handleComposerBlur}
+                  onPointerDown={() => setActivePopover(null)}
+                  onFocus={handleComposerFocus}
+                  onKeyDown={handleKeyDown}
+                  placeholder={`#${siteSettings.roomName} @username`}
+                  aria-label={`Message #${siteSettings.roomName}`}
+                />
+                {!composerFocused &&
+                  visualCaretX !== null &&
+                  ['emoji', 'sticker', 'gif'].includes(activePopover ?? '') &&
+                  messageInputRef.current && (
+                    <span
+                      className="composer-visual-caret"
+                      aria-hidden="true"
+                      style={getInputCaretOverlayPosition(
+                        messageInputRef.current,
+                        visualCaretX,
+                      )}
+                    />
+                  )}
+                {minimizedPmPeer && (
+                  <button
+                    type="button"
+                    className="composer-minimized-chat-btn"
+                    onClick={onResumeMinimizedPmChat}
+                    title={`Resume minimized chat with ${minimizedPmPeer.username}${minimizedPmHasUnread ? ' (unread messages)' : ''}`}
+                    aria-label={`Resume minimized chat with ${minimizedPmPeer.username}${minimizedPmHasUnread ? ', unread messages' : ''}`}
                   >
-                    {(() => {
-                      const category = getChatMediaUploadCategory(file.type);
-                      const Icon =
-                        category === 'audio'
-                          ? Music2
-                          : category === 'video'
-                            ? Video
-                            : ImageIcon;
-                      return <Icon size={17} aria-hidden="true" />;
-                    })()}
-                    <span title={file.name}>{file.name}</span>
-                    <button
-                      type="button"
-                      className="mini-action-btn"
-                      onClick={() =>
-                        setMediaFiles((current) =>
-                          current.filter((pending) => pending !== file),
-                        )
-                      }
-                      disabled={sending || isMuted}
-                      aria-label={`Remove ${file.name}`}
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="composer-input-row">
-              <input
-                ref={messageInputRef}
-                className="composer-message-input"
-                type="text"
-                value={text}
-                disabled={sending || isMuted}
-                maxLength={siteSettings.maxMessageLength}
-                onChange={(e) => handleTextChange(e.target.value)}
-                onSelect={rememberComposerSelection}
-                onBlur={handleComposerBlur}
-                onPointerDown={() => setActivePopover(null)}
-                onFocus={handleComposerFocus}
-                onKeyDown={handleKeyDown}
-                placeholder={`#${siteSettings.roomName} @username`}
-                aria-label={`Message #${siteSettings.roomName}`}
-              />
-              {!composerFocused &&
-                visualCaretX !== null &&
-                ['emoji', 'sticker', 'gif'].includes(activePopover ?? '') &&
-                messageInputRef.current && (
-                  <span
-                    className="composer-visual-caret"
-                    aria-hidden="true"
-                    style={getInputCaretOverlayPosition(
-                      messageInputRef.current,
-                      visualCaretX,
+                    <UserAvatar
+                      src={minimizedPmPeer.avatarUrl}
+                      name={minimizedPmPeer.username}
+                      size={28}
+                      role={minimizedPmPeer.role}
+                      gender={minimizedPmPeer.gender}
+                    />
+                    {minimizedPmHasUnread && (
+                      <span
+                        className="composer-minimized-chat-unread"
+                        aria-hidden="true"
+                      />
                     )}
-                  />
+                  </button>
                 )}
-              <VoiceMessageRecorder
-                disabled={
-                  sending ||
-                  isMuted ||
-                  mediaFiles.length + uploadedMedia.length >=
-                    MAX_MEDIA_ATTACHMENTS
-                }
-                onRecordingComplete={handleVoiceMessageRecorded}
-                onError={(message) => onNotify(message, 'error')}
-              />
-              <button
-                type="button"
-                className="btn-primary composer-send-btn"
-                onClick={() => void sendMessage()}
-                disabled={
-                  (!text.trim() &&
-                    selectedStickerTokens.length === 0 &&
-                    mediaFiles.length === 0 &&
-                    uploadedMedia.length === 0) ||
-                  sending ||
-                  isMuted
-                }
-                style={{ minHeight: 34 }}
-                title="Send message"
-                aria-label="Send message"
-              >
-                <Send size={15} />
-              </button>
-              <button
-                type="button"
-                className="composer-minimized-chat-btn"
-                onClick={onResumeMinimizedPmChat}
-                disabled={!minimizedPmPeer}
-                title={
-                  minimizedPmPeer
-                    ? `Resume minimized chat with ${minimizedPmPeer.username}`
-                    : 'No minimized chat'
-                }
-                aria-label={
-                  minimizedPmPeer
-                    ? `Resume minimized chat with ${minimizedPmPeer.username}`
-                    : 'No minimized chat'
-                }
-              >
-                {minimizedPmPeer ? (
-                  <UserAvatar
-                    src={minimizedPmPeer.avatarUrl}
-                    name={minimizedPmPeer.displayName}
-                    size={28}
-                    role={minimizedPmPeer.role}
-                    gender={minimizedPmPeer.gender}
-                  />
-                ) : (
-                  <span className="nav-minimized-placeholder">
-                    <User size={18} />
-                  </span>
-                )}
-              </button>
-            </div>
-
-            <div className="composer-toolbar">
-              <div className="composer-tools-left">
-                <button
-                  type="button"
-                  className={`tool-pill composer-icon-btn ${activePopover === 'media' ? 'active' : ''}`}
-                  onClick={() =>
-                    setActivePopover((prev) =>
-                      prev === 'media' ? null : 'media',
-                    )
-                  }
+                <VoiceMessageRecorder
                   disabled={
                     sending ||
                     isMuted ||
                     mediaFiles.length + uploadedMedia.length >=
                       MAX_MEDIA_ATTACHMENTS
                   }
-                  title="Add media"
-                  aria-label="Add media"
-                  aria-expanded={activePopover === 'media'}
-                >
-                  <Plus size={16} />
-                </button>
+                  onRecordingComplete={handleVoiceMessageRecorded}
+                  onError={(message) => onNotify(message, 'error')}
+                />
                 <button
                   type="button"
-                  className={`tool-pill composer-icon-btn ${activePopover === 'emoji' ? 'active' : ''}`}
-                  onClick={() => toggleComposerPopover('emoji')}
-                  disabled={isMuted}
-                  title="Emoji"
-                  aria-label="Emoji"
-                  aria-expanded={activePopover === 'emoji'}
-                >
-                  <Smile size={15} />
-                </button>
-                <button
-                  type="button"
-                  className={`tool-pill composer-icon-btn ${activePopover === 'sticker' ? 'active' : ''}`}
-                  onClick={() => toggleComposerPopover('sticker')}
-                  disabled={isMuted}
-                  title="Stickers"
-                  aria-label="Stickers"
-                  aria-expanded={activePopover === 'sticker'}
-                >
-                  <Sticker size={15} />
-                </button>
-                <button
-                  type="button"
-                  className={`tool-pill composer-icon-btn ${activePopover === 'gif' ? 'active' : ''}`}
-                  onClick={() => toggleComposerPopover('gif')}
-                  disabled={isMuted}
-                  title="GIFs"
-                  aria-label="GIFs"
-                  aria-expanded={activePopover === 'gif'}
-                >
-                  <ImageIcon size={15} />
-                </button>
-                <button
-                  type="button"
-                  className={`tool-pill composer-icon-btn ${activePopover === 'youtube' ? 'active' : ''}`}
-                  onClick={() =>
-                    setActivePopover((prev) =>
-                      prev === 'youtube' ? null : 'youtube',
-                    )
+                  className="btn-primary composer-send-btn"
+                  onClick={() => void sendMessage()}
+                  disabled={
+                    (!text.trim() &&
+                      selectedStickerTokens.length === 0 &&
+                      mediaFiles.length === 0 &&
+                      uploadedMedia.length === 0) ||
+                    sending ||
+                    isMuted
                   }
-                  disabled={isMuted}
-                  title="Search YouTube"
-                  aria-label="Search YouTube"
-                  aria-expanded={activePopover === 'youtube'}
+                  style={{ minHeight: 34 }}
+                  title="Send message"
+                  aria-label="Send message"
                 >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    <rect
-                      x="3"
-                      y="5"
-                      width="18"
-                      height="14"
-                      rx="4"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    />
-                    <path d="m10 9 5 3-5 3z" fill="currentColor" />
-                  </svg>
+                  <Send size={15} />
                 </button>
               </div>
 
-              <div className="composer-tools-right">
-                <button
-                  type="button"
-                  className="tool-pill composer-icon-btn composer-fm-btn"
-                  onClick={onOpenFm}
-                  title="Open FM radio"
-                  aria-label="Open FM radio"
-                >
-                  <Radio size={15} />
-                  <span>FM</span>
-                </button>
-                <button
-                  type="button"
-                  className={`tool-pill composer-icon-btn composer-online-users-btn ${showOnlineUsers ? 'active' : ''}`}
-                  onClick={onToggleOnlineUsers}
-                  title="Online users"
-                  aria-label={`Online users: ${onlineUsers.length}`}
-                  aria-expanded={showOnlineUsers}
-                >
-                  <Users size={15} />
-                  <span>{onlineUsers.length}</span>
-                </button>
+              <div className="composer-toolbar">
+                <div className="composer-tools-left">
+                  <button
+                    type="button"
+                    className="tool-pill composer-icon-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={
+                      sending ||
+                      isMuted ||
+                      mediaFiles.length + uploadedMedia.length >=
+                        MAX_MEDIA_ATTACHMENTS
+                    }
+                    title="Add media from device (photo 1.5 MB, audio 3.5 MB, video 5 MB max)"
+                    aria-label="Add media from device"
+                  >
+                    <Plus size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`tool-pill composer-icon-btn ${activePopover === 'emoji' ? 'active' : ''}`}
+                    onClick={() => toggleComposerPopover('emoji')}
+                    disabled={isMuted}
+                    title="Emoji"
+                    aria-label="Emoji"
+                    aria-expanded={activePopover === 'emoji'}
+                  >
+                    <Smile size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`tool-pill composer-icon-btn ${activePopover === 'sticker' ? 'active' : ''}`}
+                    onClick={() => toggleComposerPopover('sticker')}
+                    disabled={isMuted}
+                    title="Stickers"
+                    aria-label="Stickers"
+                    aria-expanded={activePopover === 'sticker'}
+                  >
+                    <Sticker size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`tool-pill composer-icon-btn ${activePopover === 'gif' ? 'active' : ''}`}
+                    onClick={() => toggleComposerPopover('gif')}
+                    disabled={isMuted}
+                    title="GIFs"
+                    aria-label="GIFs"
+                    aria-expanded={activePopover === 'gif'}
+                  >
+                    <ImageIcon size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`tool-pill composer-icon-btn ${activePopover === 'youtube' ? 'active' : ''}`}
+                    onClick={() =>
+                      setActivePopover((prev) =>
+                        prev === 'youtube' ? null : 'youtube',
+                      )
+                    }
+                    disabled={isMuted}
+                    title="Search YouTube"
+                    aria-label="Search YouTube"
+                    aria-expanded={activePopover === 'youtube'}
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <rect
+                        x="3"
+                        y="5"
+                        width="18"
+                        height="14"
+                        rx="4"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                      />
+                      <path d="m10 9 5 3-5 3z" fill="currentColor" />
+                    </svg>
+                  </button>
+                </div>
+
+                <div className="composer-tools-right">
+                  <button
+                    type="button"
+                    className="tool-pill composer-icon-btn composer-fm-btn"
+                    onClick={onOpenFm}
+                    title="Open FM radio"
+                    aria-label="Open FM radio"
+                  >
+                    <Radio size={15} />
+                    <span>FM</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`tool-pill composer-icon-btn composer-online-users-btn ${showOnlineUsers ? 'active' : ''}`}
+                    onClick={onToggleOnlineUsers}
+                    title="Online users"
+                    aria-label={`Online users: ${onlineUsers.length}`}
+                    aria-expanded={showOnlineUsers}
+                  >
+                    <Users size={15} />
+                    <span>{onlineUsers.length}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
 
       {showOnlineUsers && (
@@ -1899,7 +1919,6 @@ export function PublicChatView({
                 setMemberSheetTarget({
                   userId: user.id,
                   username: user.username,
-                  displayName: user.displayName,
                   role: user.role,
                   rewardTier: user.rewardTier,
                   avatarUrl: user.avatarUrl,
@@ -1917,18 +1936,23 @@ export function PublicChatView({
       {/* Layered Member Quick-Profile Sheet */}
       {memberSheetTarget && (
         <div
-          className="sheet-backdrop"
+          className="sheet-backdrop member-action-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Member options"
           onClick={() => setMemberSheetTarget(null)}
         >
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-header">
-              <h3>Member</h3>
+          <div
+            className="sheet-panel member-action-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="auth-sheet-handle" aria-hidden="true" />
+            <div className="auth-inline-heading">
+              <h2 className="auth-inline-title">Member</h2>
               <button
                 type="button"
-                className="mini-action-btn"
+                className="auth-sheet-close"
+                aria-label="Close member options"
                 onClick={() => setMemberSheetTarget(null)}
               >
                 <X size={18} />
@@ -1936,50 +1960,24 @@ export function PublicChatView({
             </div>
 
             <div className="sheet-body">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div className="member-action-identity">
                 <UserAvatar
                   src={memberSheetTarget.avatarUrl}
-                  name={memberSheetTarget.displayName}
+                  name={memberSheetTarget.username}
                   size={60}
                   role={memberSheetTarget.role}
                   gender={memberSheetTarget.gender}
                 />
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: 6,
-                    }}
-                  >
-                    <strong style={{ fontSize: 17 }}>
-                      {memberSheetTarget.displayName}
-                    </strong>
-                    <RoleBadge role={memberSheetTarget.role} />
-                    {!memberSheetTarget.isGuest && (
-                      <TierBadge tier={memberSheetTarget.rewardTier} />
-                    )}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 13,
-                      color: 'var(--text-muted)',
-                      marginTop: 3,
-                    }}
-                  >
-                    {memberSheetTarget.username}
-                  </div>
-                </div>
+                <strong>{memberSheetTarget.username}</strong>
               </div>
 
-              <div style={{ display: 'grid', gap: 10 }}>
+              <div className="member-action-options">
                 <button
                   type="button"
                   className="btn-primary"
                   onClick={() => insertMention(memberSheetTarget.username)}
                 >
-                  <AtSign size={15} /> Mention @{memberSheetTarget.username}
+                  @{memberSheetTarget.username}
                 </button>
 
                 {!memberSheetTarget.isGuest && (
@@ -1995,7 +1993,7 @@ export function PublicChatView({
                     >
                       <User size={15} /> View Full Profile
                     </button>
-                    {!session.isGuest &&
+                    {session.permissions.includes('pm:access') &&
                       memberSheetTarget.userId !== session.user.id && (
                         <button
                           type="button"

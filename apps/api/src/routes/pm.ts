@@ -157,7 +157,8 @@ export function createPmRouter(io: Server): Router {
     async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
       const peerId = String(req.params.peerId);
-      const peer = dataStore.getUserById(peerId);
+      const peerAccount = dataStore.getUserById(peerId);
+      const peer = dataStore.getPublicUserSummaryById(peerId);
       if (!peer) {
         res.status(404).json({ error: 'Recipient not found' });
         return;
@@ -166,9 +167,11 @@ export function createPmRouter(io: Server): Router {
         res.status(404).json({ error: 'Conversation unavailable' });
         return;
       }
+      const senderAccount = dataStore.getUserById(auth.sub);
       if (
-        !dataStore.getUserById(auth.sub)?.preferences.privateChatEnabled ||
-        !peer.preferences.privateChatEnabled
+        (senderAccount &&
+          !senderAccount.preferences.privateChatEnabled) ||
+        (peerAccount && !peerAccount.preferences.privateChatEnabled)
       ) {
         res
           .status(403)
@@ -186,7 +189,7 @@ export function createPmRouter(io: Server): Router {
       const messages = dataStore.getConversationMessages(auth.sub, peerId);
 
       res.json({
-        peer: toPublicUser(peer),
+        peer,
         messages,
         maxMessagesPerConversation: MAX_PM_MESSAGES_PER_CONVERSATION,
         totalUnread: dataStore.getTotalUnreadPmCount(auth.sub),
@@ -226,28 +229,72 @@ export function createPmRouter(io: Server): Router {
     },
   );
 
+  router.delete(
+    '/conversations/:peerId',
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const peerId = String(req.params.peerId);
+      if (peerId === auth.sub || !dataStore.getPublicUserSummaryById(peerId)) {
+        res.status(404).json({ error: 'Conversation not found' });
+        return;
+      }
+
+      const deleted = await dataStore.deleteConversationForParticipants(
+        auth.sub,
+        peerId,
+      );
+      if (!deleted) {
+        res.status(404).json({ error: 'Conversation not found' });
+        return;
+      }
+
+      const ownerUnread = dataStore.getTotalUnreadPmCount(auth.sub);
+      const peerUnread = dataStore.getTotalUnreadPmCount(peerId);
+      io.to(`user:${auth.sub}`).emit('pm:conversation_deleted', {
+        peerId,
+        deletedBy: auth.sub,
+        totalUnread: ownerUnread,
+      });
+      io.to(`user:${peerId}`).emit('pm:conversation_deleted', {
+        peerId: auth.sub,
+        deletedBy: auth.sub,
+        totalUnread: peerUnread,
+      });
+
+      res.json({
+        ok: true,
+        totalUnread: ownerUnread,
+      });
+    },
+  );
+
   router.post(
     '/conversations/:peerId/messages',
     async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
-      const sender = dataStore.getUserById(auth.sub);
+      const senderAccount = dataStore.getUserById(auth.sub);
+      const sender =
+        senderAccount
+          ? toPublicUser(senderAccount)
+          : dataStore.getGuestSummaryById(auth.sub);
       if (!sender) {
         res.status(401).json({ error: 'Account not found' });
         return;
       }
 
-      if (isUserMuted(sender)) {
+      if (senderAccount && isUserMuted(senderAccount)) {
         res.status(403).json({
           error:
-            sender.restrictionReason || 'Your account is temporarily muted',
+            senderAccount.restrictionReason ||
+            'Your account is temporarily muted',
         });
         return;
       }
 
-      if (isUserRestricted(sender)) {
+      if (senderAccount && isUserRestricted(senderAccount)) {
         res.status(403).json({
           error:
-            sender.restrictionReason ||
+            senderAccount.restrictionReason ||
             'Your account is temporarily restricted',
         });
         return;
@@ -268,7 +315,8 @@ export function createPmRouter(io: Server): Router {
         return;
       }
 
-      const peer = dataStore.getUserById(peerId);
+      const peerAccount = dataStore.getUserById(peerId);
+      const peer = dataStore.getPublicUserSummaryById(peerId);
       if (!peer || peer.status === 'banned') {
         res.status(404).json({ error: 'Recipient unavailable' });
         return;
@@ -278,8 +326,8 @@ export function createPmRouter(io: Server): Router {
         return;
       }
       if (
-        !sender.preferences.privateChatEnabled ||
-        !peer.preferences.privateChatEnabled
+        (senderAccount && !senderAccount.preferences.privateChatEnabled) ||
+        (peerAccount && !peerAccount.preferences.privateChatEnabled)
       ) {
         res
           .status(403)
@@ -287,8 +335,8 @@ export function createPmRouter(io: Server): Router {
         return;
       }
       if (
-        (sender.childSafety?.privateMessagesFromFriendsOnly ||
-          peer.childSafety?.privateMessagesFromFriendsOnly) &&
+        (senderAccount?.childSafety?.privateMessagesFromFriendsOnly ||
+          peerAccount?.childSafety?.privateMessagesFromFriendsOnly) &&
         !dataStore.areFriends(sender.id, peer.id)
       ) {
         res.status(403).json({
@@ -340,7 +388,7 @@ export function createPmRouter(io: Server): Router {
 
       const payload = {
         message,
-        sender: toPublicUser(sender),
+        sender,
       };
 
       io.to(`user:${peer.id}`).emit('pm:receive', payload);

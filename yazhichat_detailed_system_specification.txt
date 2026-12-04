@@ -190,7 +190,7 @@ Structured message:
 {
   text: "@B are you coming?",
   mentions: [
-    { userId: "B", displayName: "B" }
+    { userId: "B", username: "B" }
   ]
 }
 The backend validates that the mentioned user exists and that the mention is valid. The visible

@@ -93,7 +93,7 @@ export function requireAuth(
     }
     // Always use authoritative current role from store
     payload.role = user.role;
-    payload.displayName = user.displayName;
+    payload.username = user.username;
   }
 
   if (dataStore.getSiteSettings().maintenanceMode) {
@@ -138,7 +138,7 @@ export function optionalAuth(
           (payload.authVersion ?? 0) === (user.authVersion ?? 0)
         ) {
           payload.role = user.role;
-          payload.displayName = user.displayName;
+          payload.username = user.username;
           req.auth = payload;
         }
       } else {

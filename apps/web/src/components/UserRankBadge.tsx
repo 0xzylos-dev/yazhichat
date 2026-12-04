@@ -1,4 +1,5 @@
 import { LottieLight } from 'lottie-react';
+import { User } from 'lucide-react';
 import adminUserBadgeAnimation from '../assets/admin-user-badge.json';
 import moderatorUserBadgeAnimation from '../assets/moderator-user-badge.json';
 import onlineUserBadgeAnimation from '../assets/online-user-badge.json';
@@ -53,6 +54,11 @@ export function UserRankBadge({
     role === 'PATROL' && className.includes('message-rank-badge')
       ? 'message-rank-badge-patrol'
       : '',
+    role === 'PATROL' &&
+    (className.includes('staff-users-role-badge') ||
+      className.includes('staff-badge-legend-rank'))
+      ? 'staff-rank-badge-patrol'
+      : '',
     role === 'VIP' && className.includes('message-rank-badge')
       ? 'message-rank-badge-vip'
       : '',
@@ -64,6 +70,23 @@ export function UserRankBadge({
     height: size,
     flex: `0 0 ${size}px`,
   };
+
+  if (role === 'GUEST') {
+    return (
+      <span
+        className={classes}
+        style={{
+          ...style,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+        aria-hidden="true"
+      >
+        <User size={Math.round(size * 0.62)} strokeWidth={1.5} />
+      </span>
+    );
+  }
 
   if (hostedBadge) {
     return (

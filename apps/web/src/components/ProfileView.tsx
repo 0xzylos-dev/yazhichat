@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { LottieLight } from 'lottie-react';
 import {
   Award,
   Camera,
@@ -9,6 +10,7 @@ import {
   Flame,
   Gift,
   Heart,
+  ImagePlus,
   Info,
   Lock,
   LogOut,
@@ -25,6 +27,7 @@ import {
   Send,
   Trash2,
   Trophy,
+  UserMinus,
   UserPlus,
   UserCheck,
   UserRound,
@@ -32,15 +35,33 @@ import {
   Volume2,
   VolumeX,
   Ban,
+  ChevronDown,
   Globe2,
   X,
 } from 'lucide-react';
-import { apiRequest, apiUpload } from '../lib/api';
+import { apiRequest, apiUpload, resolveAssetUrl } from '../lib/api';
 import { getLevelProgress } from '../lib/levels';
-import { startBgmPlayback, stopBgmPlayback } from '../lib/sound';
+import {
+  playCallChime,
+  playChatChime,
+  playLoungeReplyChime,
+  playMentionChime,
+  playNotificationChime,
+  playPmChime,
+  startBgmPlayback,
+  stopBgmPlayback,
+} from '../lib/sound';
+import profileMusicAnimation from '../assets/profile-music-animation.json';
+import {
+  CHAT_TEXT_FONT_FAMILIES,
+  CHAT_TEXT_GRADIENTS,
+  CHAT_TEXT_NEON_COLORS,
+  getChatTextColorStyle,
+} from '../types';
 import type {
   AchievementDef,
   BgmPreset,
+  ChatTextFont,
   PublicUserSummary,
   GiftCatalogItem,
   GiftRecord,
@@ -53,7 +74,8 @@ import type {
 } from '../types';
 import { AUTHORITY_LEVEL, MODERATION_WARNING_CATEGORIES } from '../types';
 import { MemberDirectoryFilter } from './MemberDirectoryPanel';
-import { RoleBadge, UserAvatar } from './RoleBadge';
+import { UserAvatar } from './RoleBadge';
+import { UserRankBadge } from './UserRankBadge';
 
 interface ProfileViewProps {
   session: SessionState;
@@ -208,6 +230,7 @@ type SettingsSheet =
   | 'avatar'
   | 'background'
   | 'bgm'
+  | 'chat-display'
   | 'prefs'
   | 'privacy'
   | 'email'
@@ -222,6 +245,132 @@ type SettingsSheet =
 type ProfileModerationAction = 'mute' | 'restrict' | 'kick' | 'ban' | 'warn';
 type ProfileKickUnit = 'minutes' | 'hours' | 'days';
 type ProfileKickChoice = '' | '2' | '5' | '10' | '30' | 'custom';
+
+type ChatDisplayDraft = Required<
+  Pick<
+    UserPreferences,
+    | 'loungeUsernameColor'
+    | 'loungeUsernameFont'
+    | 'loungeMessageColor'
+    | 'loungeMessageFont'
+  >
+>;
+type ChatDisplayColorKey = 'loungeUsernameColor' | 'loungeMessageColor';
+type ChatDisplayFontKey = 'loungeUsernameFont' | 'loungeMessageFont';
+type ChatDisplayTab = 'username' | 'message';
+type ChatDisplayColorCategory = 'solid' | 'neon' | 'gradient';
+type ChatDisplayFontMenuPosition = {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+};
+
+type BooleanPreferenceKey = {
+  [Key in keyof UserPreferences]-?: UserPreferences[Key] extends
+    boolean | undefined
+    ? Key
+    : never;
+}[keyof UserPreferences];
+
+const CHAT_TEXT_FONT_OPTIONS: Array<[ChatTextFont, string]> = [
+  ['default', 'App default'],
+  ['sans', 'Modern sans'],
+  ['rounded', 'Rounded'],
+  ['serif', 'Serif'],
+  ['elegant', 'Elegant serif'],
+  ['book', 'Book'],
+  ['monospace', 'Monospace'],
+  ['typewriter', 'Typewriter'],
+  ['display', 'Display'],
+  ['condensed', 'Condensed'],
+  ['handwritten', 'Handwritten'],
+  ['bold', 'Bold display'],
+  ['humanist', 'Humanist'],
+];
+
+const CHAT_DISPLAY_COLOR_CATEGORIES: Record<
+  ChatDisplayColorCategory,
+  Array<{ name: string; value: string }>
+> = {
+  solid: [
+    { name: 'Ink', value: '#111827' },
+    { name: 'Deep navy', value: '#182b43' },
+    { name: 'Slate', value: '#475569' },
+    { name: 'Gray', value: '#6b7280' },
+    { name: 'Silver', value: '#cbd5e1' },
+    { name: 'White', value: '#f8fafc' },
+    { name: 'Brown', value: '#654321' },
+    { name: 'Sand', value: '#d6a77a' },
+    { name: 'Red', value: '#b91c1c' },
+    { name: 'Orange', value: '#c2410c' },
+    { name: 'Amber', value: '#b45309' },
+    { name: 'Yellow', value: '#a16207' },
+    { name: 'Green', value: '#15803d' },
+    { name: 'Teal', value: '#0f766e' },
+    { name: 'Cyan', value: '#0e7490' },
+    { name: 'Blue', value: '#1d4ed8' },
+    { name: 'Indigo', value: '#4338ca' },
+    { name: 'Violet', value: '#6d28d9' },
+    { name: 'Purple', value: '#7e22ce' },
+    { name: 'Pink', value: '#be185d' },
+    { name: 'Rose', value: '#be123c' },
+    { name: 'Coral', value: '#e11d48' },
+    { name: 'Mint', value: '#047857' },
+    { name: 'Sky', value: '#0369a1' },
+    { name: 'Electric red', value: '#ff1744' },
+    { name: 'Electric orange', value: '#ff6d00' },
+    { name: 'Electric amber', value: '#ffab00' },
+    { name: 'Electric yellow', value: '#eaff00' },
+    { name: 'Electric lime', value: '#76ff03' },
+    { name: 'Electric green', value: '#00e676' },
+    { name: 'Electric mint', value: '#00f5d4' },
+    { name: 'Electric cyan', value: '#00e5ff' },
+    { name: 'Electric sky', value: '#00b0ff' },
+    { name: 'Electric blue', value: '#2979ff' },
+    { name: 'Electric indigo', value: '#651fff' },
+    { name: 'Electric violet', value: '#d500f9' },
+    { name: 'Electric purple', value: '#e040fb' },
+    { name: 'Electric pink', value: '#ff2d95' },
+    { name: 'Electric rose', value: '#ff4081' },
+  ],
+  neon: [
+    { name: 'Neon red', value: 'neon:red' },
+    { name: 'Neon orange', value: 'neon:orange' },
+    { name: 'Neon amber', value: 'neon:amber' },
+    { name: 'Neon yellow', value: 'neon:yellow' },
+    { name: 'Neon lime', value: 'neon:lime' },
+    { name: 'Neon green', value: 'neon:green' },
+    { name: 'Neon mint', value: 'neon:mint' },
+    { name: 'Neon cyan', value: 'neon:cyan' },
+    { name: 'Neon sky', value: 'neon:sky' },
+    { name: 'Neon blue', value: 'neon:blue' },
+    { name: 'Neon indigo', value: 'neon:indigo' },
+    { name: 'Neon violet', value: 'neon:violet' },
+    { name: 'Neon purple', value: 'neon:purple' },
+    { name: 'Neon pink', value: 'neon:pink' },
+    { name: 'Neon rose', value: 'neon:rose' },
+  ],
+  gradient: Object.entries(CHAT_TEXT_GRADIENTS).map(([name]) => ({
+    name: `${name.charAt(0).toUpperCase()}${name.slice(1)} gradient`,
+    value: `gradient:${name}`,
+  })),
+};
+
+function isChatTextFont(value: string): value is ChatTextFont {
+  return CHAT_TEXT_FONT_OPTIONS.some(([font]) => font === value);
+}
+
+function createChatDisplayDraft(
+  preferences?: UserPreferences,
+): ChatDisplayDraft {
+  return {
+    loungeUsernameColor: preferences?.loungeUsernameColor ?? '#182b43',
+    loungeUsernameFont: preferences?.loungeUsernameFont ?? 'default',
+    loungeMessageColor: preferences?.loungeMessageColor ?? '#182b43',
+    loungeMessageFont: preferences?.loungeMessageFont ?? 'default',
+  };
+}
 
 const PROFILE_BACKGROUND_THEMES: Array<{
   id: ProfileBackgroundTheme | null;
@@ -240,9 +389,22 @@ const PROFILE_BACKGROUND_THEMES: Array<{
   { id: 'rose', name: 'Rose Gold', description: 'Blush and copper shimmer' },
   { id: 'glacier', name: 'Glacier', description: 'Cool ice and cyan waves' },
 ];
+const PROFILE_BACKGROUND_UPLOAD_ACCEPT =
+  'image/jpeg,image/png,image/gif,image/webp,image/avif,video/mp4,video/webm';
+const PROFILE_BACKGROUND_UPLOAD_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'video/mp4',
+  'video/webm',
+];
+const PROFILE_BACKGROUND_IMAGE_MAX_BYTES = 2.5 * 1024 * 1024;
+const PROFILE_BACKGROUND_VIDEO_MAX_BYTES = 2.5 * 1024 * 1024;
 
 const PROFILE_WARNING_LABELS: Record<ModerationWarningCategory, string> = {
-  inappropriate_username: 'Inappropriate username or display name',
+  inappropriate_username: 'Inappropriate username',
   inappropriate_avatar: 'Inappropriate avatar or profile image',
   inappropriate_profile_content: 'Inappropriate bio or tagline',
   harassment_bullying: 'Harassment or bullying',
@@ -303,13 +465,13 @@ function assertHttpsUrl(rawUrl: string, mediaLabel: string): string {
 }
 
 async function compressAvatarImage(file: File): Promise<File> {
-  const maxInputBytes = 10 * 1024 * 1024;
+  const maxInputBytes = 1 * 1024 * 1024;
   const maxOutputBytes = 220_000;
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     throw new Error('Choose a JPEG, PNG, or WebP image file');
   }
   if (file.size > maxInputBytes) {
-    throw new Error('Choose an image smaller than 10 MB');
+    throw new Error('Choose an image 1 MB or smaller');
   }
 
   const bitmap = await createImageBitmap(file);
@@ -439,6 +601,8 @@ export function ProfileView({
   const [achievements, setAchievements] = useState<AchievementDef[]>([]);
   const [achFilter, setAchFilter] = useState<'unlocked' | 'all'>('unlocked');
   const [bgmPlaying, setBgmPlaying] = useState(false);
+  const [avatarViewerOpen, setAvatarViewerOpen] = useState(false);
+  const [avatarViewerImageFailed, setAvatarViewerImageFailed] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<'account' | 'more'>(
     'account',
@@ -490,6 +654,19 @@ export function ProfileView({
   const [goldRecipientSearch, setGoldRecipientSearch] = useState('');
   const [goldTransferAmount, setGoldTransferAmount] = useState('1000');
   const [soundSettingsOpen, setSoundSettingsOpen] = useState(false);
+  const [chatDisplayDraft, setChatDisplayDraft] = useState<ChatDisplayDraft>(
+    () => createChatDisplayDraft(session.preferences),
+  );
+  const [chatDisplayTab, setChatDisplayTab] =
+    useState<ChatDisplayTab>('username');
+  const [chatDisplayFontOpen, setChatDisplayFontOpen] = useState(false);
+  const [chatDisplayFontMenuPosition, setChatDisplayFontMenuPosition] =
+    useState<ChatDisplayFontMenuPosition | null>(null);
+  const [chatDisplayColorCategory, setChatDisplayColorCategory] =
+    useState<ChatDisplayColorCategory>('solid');
+  const chatDisplayFontRootRef = useRef<HTMLDivElement>(null);
+  const chatDisplayFontMenuRef = useRef<HTMLDivElement>(null);
+  const chatDisplayFontTriggerRef = useRef<HTMLButtonElement>(null);
   const [soundPopoverPosition, setSoundPopoverPosition] = useState<{
     top: number;
     left: number;
@@ -498,6 +675,8 @@ export function ProfileView({
   const soundButtonRef = useRef<HTMLButtonElement>(null);
   const soundPopoverRef = useRef<HTMLDivElement>(null);
   const heroCardRef = useRef<HTMLElement>(null);
+  const avatarViewerTriggerRef = useRef<HTMLButtonElement>(null);
+  const avatarViewerCloseButtonRef = useRef<HTMLButtonElement>(null);
   const [giftUsers, setGiftUsers] = useState<PublicUserSummary[]>([]);
   const [giftUsersLoaded, setGiftUsersLoaded] = useState(false);
   const [giftUsersLoading, setGiftUsersLoading] = useState(false);
@@ -512,7 +691,6 @@ export function ProfileView({
   const [activeSheet, setActiveSheet] = useState<SettingsSheet>(null);
 
   // Edit drafts
-  const [displayName, setDisplayName] = useState('');
   const [tagline, setTagline] = useState('');
   const [bio, setBio] = useState('');
   const [ageRange, setAgeRange] = useState('');
@@ -531,6 +709,7 @@ export function ProfileView({
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('');
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
+  const profileBackgroundFileInputRef = useRef<HTMLInputElement>(null);
   const [customBgmTitle, setCustomBgmTitle] = useState('');
   const [customBgmArtist, setCustomBgmArtist] = useState('');
   const [customBgmUrl, setCustomBgmUrl] = useState('');
@@ -641,6 +820,14 @@ export function ProfileView({
       session.preferences?.callSounds ??
       session.preferences?.soundEnabled ??
       true,
+    mainLoungeReplySounds:
+      session.preferences?.mainLoungeReplySounds ??
+      session.preferences?.soundEnabled ??
+      true,
+    loungeUsernameColor: session.preferences?.loungeUsernameColor ?? '#182b43',
+    loungeUsernameFont: session.preferences?.loungeUsernameFont ?? 'default',
+    loungeMessageColor: session.preferences?.loungeMessageColor ?? '#182b43',
+    loungeMessageFont: session.preferences?.loungeMessageFont ?? 'default',
   };
 
   useEffect(() => {
@@ -725,8 +912,65 @@ export function ProfileView({
   }, [soundSettingsOpen]);
 
   useEffect(() => {
+    if (!chatDisplayFontOpen) return;
+    const positionMenu = () => {
+      const trigger = chatDisplayFontTriggerRef.current;
+      if (!trigger) return;
+      const triggerRect = trigger.getBoundingClientRect();
+      const footer = chatDisplayFontRootRef.current
+        ?.closest('.profile-chat-display-panel')
+        ?.querySelector('.sheet-footer');
+      const footerTop =
+        footer?.getBoundingClientRect().top ?? window.innerHeight - 12;
+      const width = Math.min(280, window.innerWidth - 24);
+      const top = triggerRect.bottom + 5;
+      const left = Math.max(
+        12,
+        Math.min(triggerRect.right - width, window.innerWidth - width - 12),
+      );
+      const maxHeight = Math.max(72, Math.min(220, footerTop - top - 8));
+      setChatDisplayFontMenuPosition({ top, left, width, maxHeight });
+    };
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (
+        !chatDisplayFontRootRef.current?.contains(event.target) &&
+        !chatDisplayFontMenuRef.current?.contains(event.target)
+      ) {
+        setChatDisplayFontOpen(false);
+      }
+    };
+    positionMenu();
+    window.addEventListener('resize', positionMenu);
+    window.addEventListener('scroll', positionMenu, true);
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    return () => {
+      window.removeEventListener('resize', positionMenu);
+      window.removeEventListener('scroll', positionMenu, true);
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+    };
+  }, [chatDisplayFontOpen]);
+
+  useEffect(() => {
+    if (!avatarViewerOpen) return;
+    avatarViewerCloseButtonRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAvatarViewerOpen(false);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape);
+      document.body.style.overflow = previousOverflow;
+      avatarViewerTriggerRef.current?.focus();
+    };
+  }, [avatarViewerOpen]);
+
+  useEffect(() => {
     stopBgmPlayback();
     setBgmPlaying(false);
+    setAvatarViewerOpen(false);
     setActiveSheet(null);
     setGiftPickerOpen(false);
     setGoldShareOpen(false);
@@ -754,7 +998,6 @@ export function ProfileView({
         setViewerHasLikedProfile(res.viewerHasLiked);
         setOverallRank(res.overallRank);
         setAchievements(res.achievements);
-        setDisplayName(res.user.displayName);
         setTagline(res.user.tagline);
         setBio(res.user.bio);
         setAgeRange(res.user.ageRange ?? '');
@@ -961,7 +1204,6 @@ export function ProfileView({
 
   function openBioSheet(section: ProfileEditSection = 'identity') {
     if (!profile) return;
-    setDisplayName(profile.displayName);
     setTagline(profile.tagline);
     setBio(profile.bio);
     setAgeRange(profile.ageRange ?? '');
@@ -1029,7 +1271,7 @@ export function ProfileView({
             : current,
       );
       onNotify(
-        `Shared ${goldTransferAmountValue.toLocaleString()} Gold with ${response.recipient.displayName}`,
+        `Shared ${goldTransferAmountValue.toLocaleString()} Gold with ${response.recipient.username}`,
       );
       setGoldTransferAmount('1000');
     } catch (error) {
@@ -1071,7 +1313,6 @@ export function ProfileView({
       const body: Record<string, unknown> = {};
       if (bioEditSection === 'identity') {
         Object.assign(body, {
-          displayName,
           ageRange: ageRange || null,
           gender: gender || null,
           accentColor,
@@ -1192,8 +1433,8 @@ export function ProfileView({
       );
       return;
     }
-    if (file.size > 3 * 1024 * 1024) {
-      onNotify('Choose an audio file smaller than 3 MB', 'error');
+    if (file.size > 1.5 * 1024 * 1024) {
+      onNotify('Choose an audio file 1.5 MB or smaller', 'error');
       return;
     }
 
@@ -1345,7 +1586,9 @@ export function ProfileView({
     }
   }
 
-  async function updatePreferences(nextPrefs: UserPreferences) {
+  async function updatePreferences(
+    nextPrefs: UserPreferences,
+  ): Promise<boolean> {
     try {
       const res = await apiRequest<{
         user: PublicUserSummary;
@@ -1361,17 +1604,208 @@ export function ProfileView({
         stopBgmPlayback();
         setBgmPlaying(false);
       }
+      return true;
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Could not update preference',
         'error',
       );
+      return false;
     }
   }
 
-  async function togglePreference(
-    key: Exclude<keyof UserPreferences, 'loginMethod'>,
+  function openChatDisplaySettings() {
+    setChatDisplayDraft(createChatDisplayDraft(currentPreferences));
+    setActiveSheet('chat-display');
+  }
+
+  async function saveChatDisplaySettings() {
+    setSaving(true);
+    try {
+      const saved = await updatePreferences({
+        ...currentPreferences,
+        ...chatDisplayDraft,
+      });
+      if (saved) {
+        setActiveSheet(null);
+        onNotify('Chat display preferences updated');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function renderChatDisplayColorControl(
+    key: ChatDisplayColorKey,
+    label: string,
   ) {
+    const color = chatDisplayDraft[key].toLowerCase();
+
+    return (
+      <div className="profile-chat-display-control">
+        <div className="profile-chat-display-color-heading">
+          <div
+            className="profile-chat-display-category-tabs"
+            role="tablist"
+            aria-label={`${label} category`}
+          >
+            {(
+              [
+                ['solid', 'Solid'],
+                ['neon', 'Neon'],
+                ['gradient', 'Gradient'],
+              ] as const
+            ).map(([category, categoryLabel]) => (
+              <button
+                key={category}
+                id={`chat-display-category-${category}`}
+                type="button"
+                role="tab"
+                aria-selected={chatDisplayColorCategory === category}
+                className={
+                  chatDisplayColorCategory === category ? 'is-active' : ''
+                }
+                onClick={() => setChatDisplayColorCategory(category)}
+              >
+                {categoryLabel}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div
+          className="profile-chat-color-grid"
+          role="group"
+          aria-label={`${label} ${chatDisplayColorCategory} colors`}
+        >
+          {CHAT_DISPLAY_COLOR_CATEGORIES[chatDisplayColorCategory].map(
+            (swatch) => (
+              <button
+                key={swatch.value}
+                type="button"
+                className="profile-chat-color-swatch"
+                style={{
+                  background:
+                    CHAT_TEXT_GRADIENTS[
+                      swatch.value.startsWith('gradient:')
+                        ? swatch.value.slice('gradient:'.length)
+                        : ''
+                    ] ??
+                    CHAT_TEXT_NEON_COLORS[
+                      swatch.value.startsWith('neon:')
+                        ? swatch.value.slice('neon:'.length)
+                        : ''
+                    ] ??
+                    swatch.value,
+                }}
+                aria-label={swatch.name}
+                title={swatch.name}
+                aria-pressed={color === swatch.value}
+                onClick={() =>
+                  setChatDisplayDraft((current) => ({
+                    ...current,
+                    [key]: swatch.value,
+                  }))
+                }
+              />
+            ),
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderChatDisplayFontControl(
+    key: ChatDisplayFontKey,
+    label: string,
+    ariaLabel: string,
+  ) {
+    const selectedFont = chatDisplayDraft[key];
+    const selectedLabel =
+      CHAT_TEXT_FONT_OPTIONS.find(([font]) => font === selectedFont)?.[1] ??
+      'App default';
+    const listboxId = 'chat-display-font-options';
+
+    return (
+      <div className="profile-chat-display-font-control">
+        <span className="profile-chat-display-control-title">{label}</span>
+        <div
+          className={`profile-chat-display-font-dropdown${chatDisplayFontOpen ? ' open' : ''}`}
+          ref={chatDisplayFontRootRef}
+        >
+          <button
+            ref={chatDisplayFontTriggerRef}
+            type="button"
+            className="profile-chat-display-font-select"
+            aria-label={ariaLabel}
+            aria-haspopup="listbox"
+            aria-expanded={chatDisplayFontOpen}
+            aria-controls={listboxId}
+            onClick={() => {
+              if (!chatDisplayFontOpen) setChatDisplayFontOpen(true);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown' && !chatDisplayFontOpen) {
+                event.preventDefault();
+                setChatDisplayFontOpen(true);
+              }
+            }}
+          >
+            <span style={{ fontFamily: CHAT_TEXT_FONT_FAMILIES[selectedFont] }}>
+              {selectedLabel}
+            </span>
+            <ChevronDown size={14} aria-hidden="true" />
+          </button>
+        </div>
+        {chatDisplayFontOpen &&
+          chatDisplayFontMenuPosition &&
+          createPortal(
+            <div
+              ref={chatDisplayFontMenuRef}
+              id={listboxId}
+              className="profile-chat-display-font-options"
+              role="listbox"
+              aria-label={ariaLabel}
+              style={{
+                position: 'fixed',
+                top: chatDisplayFontMenuPosition.top,
+                left: chatDisplayFontMenuPosition.left,
+                width: chatDisplayFontMenuPosition.width,
+                maxHeight: chatDisplayFontMenuPosition.maxHeight,
+                zIndex: 110,
+              }}
+            >
+              {CHAT_TEXT_FONT_OPTIONS.map(([font, optionLabel]) => (
+                <button
+                  key={font}
+                  type="button"
+                  role="option"
+                  aria-selected={selectedFont === font}
+                  className={
+                    selectedFont === font
+                      ? 'profile-chat-display-font-option selected'
+                      : 'profile-chat-display-font-option'
+                  }
+                  style={{ fontFamily: CHAT_TEXT_FONT_FAMILIES[font] }}
+                  onClick={() => {
+                    if (isChatTextFont(font)) {
+                      setChatDisplayDraft((current) => ({
+                        ...current,
+                        [key]: font,
+                      }));
+                    }
+                  }}
+                >
+                  {optionLabel}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )}
+      </div>
+    );
+  }
+
+  async function togglePreference(key: BooleanPreferenceKey) {
     await updatePreferences({
       ...currentPreferences,
       [key]: !currentPreferences[key],
@@ -1756,8 +2190,8 @@ export function ProfileView({
       );
       onNotify(
         response.liked
-          ? `You liked ${profile.displayName}'s profile`
-          : `You removed your like from ${profile.displayName}'s profile`,
+          ? `You liked ${profile.username}'s profile`
+          : `You removed your like from ${profile.username}'s profile`,
       );
     } catch (error) {
       onNotify(
@@ -1793,6 +2227,48 @@ export function ProfileView({
     } catch (error) {
       onNotify(
         error instanceof Error ? error.message : 'Could not remove background',
+        'error',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleUploadProfileBackground(file?: File) {
+    if (!file) return;
+    if (!PROFILE_BACKGROUND_UPLOAD_TYPES.includes(file.type)) {
+      onNotify(
+        'Choose a JPEG, PNG, GIF, WebP, AVIF, MP4, or WebM file',
+        'error',
+      );
+      return;
+    }
+
+    const isVideo = file.type.startsWith('video/');
+    const maxBytes = isVideo
+      ? PROFILE_BACKGROUND_VIDEO_MAX_BYTES
+      : PROFILE_BACKGROUND_IMAGE_MAX_BYTES;
+    if (file.size > maxBytes) {
+      onNotify('Profile background files must be 2.5 MB or smaller', 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const response = await apiUpload<{ user: PublicUserSummary }>(
+        '/api/users/me/background/upload',
+        file,
+        session.token,
+      );
+      setProfile(response.user);
+      onUserUpdated(response.user);
+      setActiveSheet(null);
+      onNotify('Profile card background updated');
+    } catch (error) {
+      onNotify(
+        error instanceof Error
+          ? error.message
+          : 'Could not upload profile card background',
         'error',
       );
     } finally {
@@ -1864,14 +2340,14 @@ export function ProfileView({
       }
       onNotify(
         moderationAction === 'warn'
-          ? `Warned ${profile.displayName} for ${categoryLabel}`
+          ? `Warned ${profile.username} for ${categoryLabel}`
           : moderationAction === 'mute'
-            ? `Muted ${profile.displayName} for 30 minutes`
+            ? `Muted ${profile.username} for 30 minutes`
             : moderationAction === 'restrict'
-              ? `Restricted ${profile.displayName} for 24 hours`
+              ? `Restricted ${profile.username} for 24 hours`
               : moderationAction === 'kick'
-                ? `Kicked ${profile.displayName} for ${formatProfileKickDuration(kickDurationMinutes!)}`
-                : `Banned ${profile.displayName}`,
+                ? `Kicked ${profile.username} for ${formatProfileKickDuration(kickDurationMinutes!)}`
+                : `Banned ${profile.username}`,
       );
       setModerationPanelOpen(false);
     } catch (error) {
@@ -1897,8 +2373,8 @@ export function ProfileView({
       setProfile(response.user);
       onNotify(
         action === 'ban'
-          ? `Unbanned ${profile.displayName}`
-          : `Restored ${action} access for ${profile.displayName}`,
+          ? `Unbanned ${profile.username}`
+          : `Restored ${action} access for ${profile.username}`,
       );
     } catch (error) {
       onNotify(
@@ -1936,7 +2412,7 @@ export function ProfileView({
         giftUsers.find((user) => user.id === giftRecipientId) ??
         (profile?.id === giftRecipientId ? profile : undefined);
       onNotify(
-        `Sent ${response.gift.giftName} to ${recipient?.displayName ?? 'your selected recipient'}`,
+        `Sent ${response.gift.giftName} to ${recipient?.username ?? 'your selected recipient'}`,
       );
     } catch (error) {
       onNotify(
@@ -1981,9 +2457,9 @@ export function ProfileView({
               margin: '0 0 18px',
             }}
           >
-            You are browsing as <strong>{session.user.displayName}</strong>.
-            Create an account to unlock custom profiles, avatars, achievements,
-            and Ranked BGM.
+            You are browsing as <strong>{session.user.username}</strong>. Create
+            an account to unlock custom profiles, avatars, achievements, and
+            Ranked BGM.
           </p>
           <button
             type="button"
@@ -2040,9 +2516,7 @@ export function ProfileView({
     const query = giftRecipientSearch.trim().toLowerCase();
     return (
       user.id !== session.user.id &&
-      (!query ||
-        user.displayName.toLowerCase().includes(query) ||
-        user.username.toLowerCase().includes(query))
+      (!query || user.username.toLowerCase().includes(query))
     );
   });
   const selectedGoldRecipient =
@@ -2054,9 +2528,7 @@ export function ProfileView({
       user.id !== session.user.id &&
       user.status !== 'banned' &&
       user.role !== 'GUEST' &&
-      (!query ||
-        user.displayName.toLowerCase().includes(query) ||
-        user.username.toLowerCase().includes(query))
+      (!query || user.username.toLowerCase().includes(query))
     );
   });
   const goldTransferAmountValue = Number(goldTransferAmount);
@@ -2131,15 +2603,35 @@ export function ProfileView({
   ];
 
   return (
-    <div className="page-scroll">
-      <div className="page-container">
+    <div className="page-scroll profile-page-scroll">
+      <div className="page-container profile-page-container">
         <div className={`profile-hero-layout ${showSettings ? 'editing' : ''}`}>
           <section
             ref={heroCardRef}
-            className={`profile-hero-card profile-theme-${profile.profileBackgroundTheme ?? 'default'}`}
+            className={`profile-hero-card profile-theme-${profile.profileBackgroundTheme ?? 'default'}${profile.profileBackgroundUrl ? ' profile-hero-card--media-background' : ''}`}
           >
+            {profile.profileBackgroundUrl &&
+              (profile.profileBackgroundType === 'video' ? (
+                <video
+                  className="profile-background-media"
+                  src={resolveAssetUrl(profile.profileBackgroundUrl)}
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                  aria-hidden="true"
+                />
+              ) : (
+                <img
+                  className="profile-background-media"
+                  src={resolveAssetUrl(profile.profileBackgroundUrl)}
+                  alt=""
+                  aria-hidden="true"
+                />
+              ))}
             <div
-              className={`profile-background-overlay profile-background-theme-${profile.profileBackgroundTheme ?? 'default'}`}
+              className={`profile-background-overlay profile-background-theme-${profile.profileBackgroundTheme ?? 'default'}${profile.profileBackgroundUrl ? ' profile-background-overlay--uploaded' : ''}`}
               aria-hidden="true"
             />
             <button
@@ -2156,8 +2648,8 @@ export function ProfileView({
                 isOwn
                   ? 'You cannot like your own profile'
                   : viewerHasLikedProfile
-                    ? `Remove your like from ${profile.displayName}'s profile`
-                    : `Like ${profile.displayName}'s profile`
+                    ? `Remove your like from ${profile.username}'s profile`
+                    : `Like ${profile.username}'s profile`
               }
               title={
                 isOwn
@@ -2185,149 +2677,201 @@ export function ProfileView({
             </div>
 
             <div className="profile-card-actions">
-              {!session.isGuest && (
-                <button
-                  type="button"
-                  className="profile-card-icon-btn"
-                  onClick={openGoldShare}
-                  title={
-                    isOwn
-                      ? 'Gold wallet and sharing'
-                      : `Share Gold with ${profile.displayName}`
-                  }
-                  aria-label={
-                    isOwn
-                      ? 'Gold wallet and sharing'
-                      : `Share Gold with ${profile.displayName}`
-                  }
-                >
-                  <Coins size={17} />
-                </button>
-              )}
-              {isOwn && !session.isGuest && (
-                <div className="sound-settings-anchor">
+              <div className="profile-card-primary-actions">
+                {isOwn && !session.isGuest && (
                   <button
                     type="button"
-                    className="profile-card-icon-btn"
-                    ref={soundButtonRef}
-                    onClick={() => setSoundSettingsOpen((open) => !open)}
-                    title="Sound preferences"
-                    aria-label="Sound preferences"
-                    aria-expanded={soundSettingsOpen}
+                    className="profile-card-icon-btn profile-chat-display-trigger"
+                    onClick={openChatDisplaySettings}
+                    title="Chat display preferences"
+                    aria-label="Chat display preferences"
                   >
-                    {currentPreferences.chatSounds ||
-                    currentPreferences.privateSounds ||
-                    currentPreferences.notificationSounds ||
-                    currentPreferences.usernameSounds ||
-                    currentPreferences.callSounds ? (
-                      <Volume2 size={17} />
-                    ) : (
-                      <VolumeX size={17} />
-                    )}
-                  </button>
-                </div>
-              )}
-              {!session.isGuest && (
-                <button
-                  type="button"
-                  className="profile-card-icon-btn"
-                  onClick={() => openGiftPicker(isOwn ? '' : profile.id)}
-                  title="Send a gift"
-                  aria-label="Send a gift"
-                >
-                  <Gift size={17} />
-                </button>
-              )}
-              {!isOwn &&
-                !session.isGuest &&
-                profile.role !== 'GUEST' &&
-                profileFriendStatus !== 'loading' && (
-                  <button
-                    type="button"
-                    className="profile-card-icon-btn"
-                    onClick={() => void handleProfileFriendAction()}
-                    disabled={
-                      profileFriendActionBusy ||
-                      profileFriendStatus === 'friends'
-                    }
-                    title={
-                      profileFriendStatus === 'incoming'
-                        ? `Accept friend request from ${profile.displayName}`
-                        : profileFriendStatus === 'outgoing'
-                          ? `Cancel friend request to ${profile.displayName}`
-                          : profileFriendStatus === 'friends'
-                            ? `Already friends with ${profile.displayName}`
-                            : `Send friend request to ${profile.displayName}`
-                    }
-                    aria-label={
-                      profileFriendStatus === 'incoming'
-                        ? `Accept friend request from ${profile.displayName}`
-                        : profileFriendStatus === 'outgoing'
-                          ? `Cancel friend request to ${profile.displayName}`
-                          : profileFriendStatus === 'friends'
-                            ? `Already friends with ${profile.displayName}`
-                            : `Send friend request to ${profile.displayName}`
-                    }
-                  >
-                    {profileFriendStatus === 'incoming' ? (
-                      <Check size={17} />
-                    ) : profileFriendStatus === 'outgoing' ? (
-                      <X size={17} />
-                    ) : profileFriendStatus === 'friends' ? (
-                      <Heart size={17} />
-                    ) : (
-                      <UserPlus size={17} />
-                    )}
+                    <span
+                      className="profile-chat-display-icon-t"
+                      aria-hidden="true"
+                    >
+                      T
+                    </span>
                   </button>
                 )}
-              {isOwn && (
+                {!session.isGuest && (
+                  <button
+                    type="button"
+                    className="profile-card-icon-btn"
+                    onClick={openGoldShare}
+                    title={
+                      isOwn
+                        ? 'Gold wallet and sharing'
+                        : `Share Gold with ${profile.username}`
+                    }
+                    aria-label={
+                      isOwn
+                        ? 'Gold wallet and sharing'
+                        : `Share Gold with ${profile.username}`
+                    }
+                  >
+                    <Coins size={17} />
+                    <span className="profile-action-label">
+                      {isOwn ? 'Gold' : 'Share Gold'}
+                    </span>
+                  </button>
+                )}
+                {!session.isGuest && (
+                  <button
+                    type="button"
+                    className="profile-card-icon-btn"
+                    onClick={() => openGiftPicker(isOwn ? '' : profile.id)}
+                    title="Send a gift"
+                    aria-label="Send a gift"
+                  >
+                    <Gift size={17} />
+                    <span className="profile-action-label">Gift</span>
+                  </button>
+                )}
+                {!isOwn &&
+                  !session.isGuest &&
+                  profile.role !== 'GUEST' &&
+                  profileFriendStatus !== 'loading' && (
+                    <button
+                      type="button"
+                      className="profile-card-icon-btn"
+                      onClick={() => void handleProfileFriendAction()}
+                      disabled={
+                        profileFriendActionBusy ||
+                        profileFriendStatus === 'friends'
+                      }
+                      title={
+                        profileFriendStatus === 'incoming'
+                          ? `Accept friend request from ${profile.username}`
+                          : profileFriendStatus === 'outgoing'
+                            ? `Cancel friend request to ${profile.username}`
+                            : profileFriendStatus === 'friends'
+                              ? `Already friends with ${profile.username}`
+                              : `Send friend request to ${profile.username}`
+                      }
+                      aria-label={
+                        profileFriendStatus === 'incoming'
+                          ? `Accept friend request from ${profile.username}`
+                          : profileFriendStatus === 'outgoing'
+                            ? `Cancel friend request to ${profile.username}`
+                            : profileFriendStatus === 'friends'
+                              ? `Already friends with ${profile.username}`
+                              : `Send friend request to ${profile.username}`
+                      }
+                    >
+                      {profileFriendStatus === 'incoming' ? (
+                        <Check size={17} />
+                      ) : profileFriendStatus === 'outgoing' ? (
+                        <UserMinus size={17} />
+                      ) : profileFriendStatus === 'friends' ? (
+                        <Heart size={17} />
+                      ) : (
+                        <UserPlus size={17} />
+                      )}
+                      <span className="profile-action-label">
+                        {profileFriendStatus === 'incoming'
+                          ? 'Accept'
+                          : profileFriendStatus === 'outgoing'
+                            ? 'Pending'
+                            : profileFriendStatus === 'friends'
+                              ? 'Friends'
+                              : 'Add friend'}
+                      </span>
+                    </button>
+                  )}
                 <button
                   type="button"
-                  className="profile-card-icon-btn"
-                  onClick={() => setShowSettings((value) => !value)}
-                  title={showSettings ? 'Return to profile' : 'Edit profile'}
-                  aria-label={
-                    showSettings ? 'Return to profile' : 'Edit profile'
-                  }
+                  className="profile-card-icon-btn profile-card-close"
+                  onClick={onCloseProfile}
+                  title="Close profile and return to Main Lounge"
+                  aria-label="Close profile and return to Main Lounge"
                 >
-                  {showSettings ? <Eye size={17} /> : <Edit3 size={17} />}
+                  <X size={17} />
+                  <span className="profile-action-label">Close</span>
                 </button>
-              )}
-              {isOwn && (
-                <button
-                  type="button"
-                  className="profile-card-icon-btn profile-card-logout"
-                  onClick={onSwitchAccount}
-                  title="Sign out"
-                  aria-label="Sign out"
-                >
-                  <LogOut size={16} />
-                </button>
-              )}
-              <button
-                type="button"
-                className="profile-card-icon-btn profile-card-close"
-                onClick={onCloseProfile}
-                title="Close profile and return to Main Lounge"
-                aria-label="Close profile and return to Main Lounge"
-              >
-                <X size={17} />
-              </button>
-              {!showSettings && canOpenModerationPanel && (
-                <button
-                  type="button"
-                  className={`profile-card-icon-btn profile-moderation-card-icon${profile.status === 'banned' || profileIsMuted || profileIsRestricted || profileIsKicked ? ' has-active-action' : ''}`}
-                  onClick={openModerationPanel}
-                  aria-label={`Open staff actions for ${profile.displayName}${profile.status === 'banned' ? ', banned' : profileIsMuted || profileIsRestricted || profileIsKicked ? ', active moderation action' : ''}`}
-                  title={
-                    profile.status === 'banned'
-                      ? `Banned: manage ${profile.displayName}`
-                      : `Moderate ${profile.displayName}`
-                  }
-                >
-                  <Shield size={16} />
-                </button>
-              )}
+              </div>
+              <div className="profile-card-secondary-actions">
+                {!isOwn && !session.isGuest && (
+                  <button
+                    type="button"
+                    className="profile-card-icon-btn profile-message-chip"
+                    onClick={() => onOpenPm(profile.id)}
+                    aria-label={`Send a message to ${profile.username}`}
+                    title={`Send a message to ${profile.username}`}
+                  >
+                    <MessageSquare size={17} />
+                  </button>
+                )}
+                {isOwn && (
+                  <button
+                    type="button"
+                    className="profile-card-icon-btn profile-card-logout"
+                    onClick={onSwitchAccount}
+                    title="Sign out"
+                    aria-label="Sign out"
+                  >
+                    <LogOut size={16} />
+                    <span className="profile-action-label">Sign out</span>
+                  </button>
+                )}
+                {isOwn && (
+                  <button
+                    type="button"
+                    className="profile-card-icon-btn"
+                    onClick={() => setShowSettings((value) => !value)}
+                    title={showSettings ? 'Return to profile' : 'Edit profile'}
+                    aria-label={
+                      showSettings ? 'Return to profile' : 'Edit profile'
+                    }
+                  >
+                    {showSettings ? <Eye size={17} /> : <Edit3 size={17} />}
+                    <span className="profile-action-label">
+                      {showSettings ? 'Done' : 'Edit profile'}
+                    </span>
+                  </button>
+                )}
+                {isOwn && !session.isGuest && (
+                  <div className="sound-settings-anchor">
+                    <button
+                      type="button"
+                      className="profile-card-icon-btn"
+                      ref={soundButtonRef}
+                      onClick={() => setSoundSettingsOpen((open) => !open)}
+                      title="Sound preferences"
+                      aria-label="Sound preferences"
+                      aria-expanded={soundSettingsOpen}
+                    >
+                      {currentPreferences.chatSounds ||
+                      currentPreferences.privateSounds ||
+                      currentPreferences.notificationSounds ||
+                      currentPreferences.usernameSounds ||
+                      currentPreferences.callSounds ||
+                      currentPreferences.mainLoungeReplySounds ? (
+                        <Volume2 size={17} />
+                      ) : (
+                        <VolumeX size={17} />
+                      )}
+                      <span className="profile-action-label">Sound</span>
+                    </button>
+                  </div>
+                )}
+                {!showSettings && canOpenModerationPanel && (
+                  <button
+                    type="button"
+                    className={`profile-card-icon-btn profile-moderation-card-icon${profile.status === 'banned' || profileIsMuted || profileIsRestricted || profileIsKicked ? ' has-active-action' : ''}`}
+                    onClick={openModerationPanel}
+                    aria-label={`Open staff actions for ${profile.username}${profile.status === 'banned' ? ', banned' : profileIsMuted || profileIsRestricted || profileIsKicked ? ', active moderation action' : ''}`}
+                    title={
+                      profile.status === 'banned'
+                        ? `Banned: manage ${profile.username}`
+                        : `Moderate ${profile.username}`
+                    }
+                  >
+                    <Shield size={16} />
+                    <span className="profile-action-label">Staff</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {isOwn &&
@@ -2360,24 +2904,47 @@ export function ProfileView({
                   </div>
                   {(
                     [
-                      ['chatSounds', 'Chat sounds'],
-                      ['privateSounds', 'Private sounds'],
-                      ['notificationSounds', 'Notification sounds'],
-                      ['usernameSounds', 'Username sounds (tagging)'],
-                      ['callSounds', 'Call sounds'],
-                    ] as Array<
-                      [Exclude<keyof UserPreferences, 'loginMethod'>, string]
-                    >
-                  ).map(([key, title]) => (
-                    <label className="sound-settings-row" key={key}>
+                      ['chatSounds', 'Chat sounds', playChatChime],
+                      ['privateSounds', 'Private sounds', playPmChime],
+                      [
+                        'notificationSounds',
+                        'Notification sounds',
+                        playNotificationChime,
+                      ],
+                      [
+                        'usernameSounds',
+                        'Username sounds (tagging)',
+                        playMentionChime,
+                      ],
+                      ['callSounds', 'Call sounds', playCallChime],
+                      [
+                        'mainLoungeReplySounds',
+                        'Main Lounge replies',
+                        playLoungeReplyChime,
+                      ],
+                    ] as Array<[BooleanPreferenceKey, string, () => void]>
+                  ).map(([key, title, playPreview]) => (
+                    <div className="sound-settings-row" key={key}>
                       <span>{title}</span>
-                      <input
-                        className="theme-checkbox"
-                        type="checkbox"
-                        checked={currentPreferences[key] ?? true}
-                        onChange={() => void togglePreference(key)}
-                      />
-                    </label>
+                      <div className="sound-settings-controls">
+                        <button
+                          type="button"
+                          className="sound-settings-preview"
+                          onClick={playPreview}
+                          aria-label={`Preview ${title.toLowerCase()}`}
+                          title={`Preview ${title.toLowerCase()}`}
+                        >
+                          <Play size={13} aria-hidden="true" />
+                        </button>
+                        <input
+                          className="theme-checkbox"
+                          type="checkbox"
+                          checked={currentPreferences[key] ?? true}
+                          onChange={() => void togglePreference(key)}
+                          aria-label={`Enable ${title.toLowerCase()}`}
+                        />
+                      </div>
+                    </div>
                   ))}
                 </div>,
                 document.body,
@@ -2385,32 +2952,39 @@ export function ProfileView({
 
             <div className="profile-hero-body">
               <div className="profile-avatar-stage">
-                <div
-                  className={`profile-avatar-audio-ring ${bgmPlaying ? 'playing' : ''}`}
-                  aria-hidden="true"
-                >
-                  {Array.from({ length: 16 }, (_, index) => (
-                    <span
-                      key={index}
-                      style={{
-                        transform: `rotate(${index * 22.5}deg) translateY(-46px)`,
-                        animationDelay: `${index * 35}ms`,
-                      }}
-                    />
-                  ))}
-                </div>
-                <div className="profile-avatar-ring">
-                  <UserAvatar
-                    src={profile.avatarUrl}
-                    name={profile.displayName}
-                    size={64}
-                    accentColor={accent}
+                {bgmPlaying && (
+                  <LottieLight
+                    className="profile-avatar-music-animation"
+                    src={profileMusicAnimation}
+                    loop
+                    autoplay
+                    aria-hidden="true"
                   />
+                )}
+                <div className="profile-avatar-ring">
+                  <button
+                    ref={avatarViewerTriggerRef}
+                    type="button"
+                    className="profile-avatar-open-button"
+                    onClick={() => {
+                      setAvatarViewerImageFailed(false);
+                      setAvatarViewerOpen(true);
+                    }}
+                    aria-label={`View ${profile.username}'s profile photo`}
+                    title="View profile photo"
+                  >
+                    <UserAvatar
+                      src={profile.avatarUrl}
+                      name={profile.username}
+                      size={68}
+                      accentColor={accent}
+                    />
+                  </button>
                 </div>
                 <span
                   className={`profile-presence-indicator ${profileIsOnline ? 'online' : 'offline'}`}
                   role="img"
-                  aria-label={`${profile.displayName} is ${profileIsOnline ? 'online' : 'offline'}`}
+                  aria-label={`${profile.username} is ${profileIsOnline ? 'online' : 'offline'}`}
                   title={profileIsOnline ? 'Online' : 'Offline'}
                 />
                 {showSettings && (
@@ -2442,141 +3016,199 @@ export function ProfileView({
               </div>
 
               <div className="profile-identity-copy">
-                <h2>{profile.displayName}</h2>
-                <div className="profile-rank-badge">
-                  <RoleBadge role={profile.role} />
+                <div className="profile-name-line">
+                  <UserRankBadge
+                    role={profile.role}
+                    size={32}
+                    className="profile-name-rank-badge"
+                  />
+                  <h2>{profile.username}</h2>
                 </div>
                 <div className="profile-identity-details">
                   {profile.tagline || 'No mood or tagline set'}
                 </div>
               </div>
 
-              {(profile.bgm || canBgm) && (
-                <div
-                  className={`profile-music-actions ${profile.bgm ? '' : 'profile-music-add-actions'}`}
-                >
-                  {profile.bgm ? (
-                    <button
-                      type="button"
-                      className={`profile-music-control ${bgmPlaying ? 'playing' : ''}`}
-                      onClick={toggleBgmPlay}
-                      aria-label={
-                        bgmPlaying
-                          ? 'Pause profile music'
-                          : 'Play profile music'
-                      }
-                      title={
-                        bgmPlaying
-                          ? 'Pause profile music'
-                          : 'Play profile music'
-                      }
-                    >
-                      {bgmPlaying ? <Pause size={13} /> : <Play size={13} />}
-                      <span
-                        className={`eq-bars ${bgmPlaying ? 'playing' : ''}`}
-                        aria-hidden="true"
-                      >
-                        <span />
-                        <span />
-                        <span />
-                        <span />
-                        <span />
-                        <span />
-                        <span />
-                      </span>
-                    </button>
-                  ) : !showSettings ? (
-                    <button
-                      type="button"
-                      className="profile-music-control profile-music-add"
-                      onClick={() => setActiveSheet('bgm')}
-                      aria-label="Add profile music"
-                      title="Add profile music"
-                    >
-                      <Music size={16} />
-                    </button>
-                  ) : null}
-                  {showSettings && canBgm && (
-                    <div
-                      className="profile-media-control-pill profile-music-control-pill"
-                      aria-label="Profile music controls"
-                    >
+              <div className="profile-music-level-row">
+                {(profile.bgm || canBgm) && (
+                  <div
+                    className={`profile-music-actions ${profile.bgm ? '' : 'profile-music-add-actions'}`}
+                  >
+                    {profile.bgm ? (
                       <button
                         type="button"
-                        className="profile-media-edit-button"
+                        className={`profile-music-control ${bgmPlaying ? 'playing' : ''}`}
+                        onClick={toggleBgmPlay}
+                        aria-label={
+                          bgmPlaying
+                            ? 'Pause profile music'
+                            : 'Play profile music'
+                        }
+                        title={
+                          bgmPlaying
+                            ? 'Pause profile music'
+                            : 'Play profile music'
+                        }
+                      >
+                        {bgmPlaying ? <Pause size={13} /> : <Play size={13} />}
+                      </button>
+                    ) : !showSettings ? (
+                      <button
+                        type="button"
+                        className="profile-music-control profile-music-add"
                         onClick={() => setActiveSheet('bgm')}
-                        aria-label="Edit profile music"
-                        title="Edit profile music"
+                        aria-label="Add profile music"
+                        title="Add profile music"
                       >
-                        <Music size={13} />
+                        <Music size={16} />
                       </button>
-                      <button
-                        type="button"
-                        className="profile-media-delete-button"
-                        onClick={() => void handleRemoveBgm()}
-                        aria-label="Remove profile music"
-                        title="Remove profile music"
-                        disabled={saving || !profile.bgm}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="profile-xp-block">
-                {(() => {
-                  const xp = profile.experiencePoints ?? profile.validMessages;
-                  const { level, xpProgress, xpRequired } =
-                    getLevelProgress(xp);
-                  return (
-                    <>
-                      <div className="profile-level-label">
-                        <strong>
-                          {level === 0 ? 'Newbie · Level 0' : `Level ${level}`}
-                        </strong>
-                        <span>
-                          {xpProgress}/{xpRequired} XP to next level
-                        </span>
-                      </div>
+                    ) : null}
+                    {showSettings && canBgm && (
                       <div
-                        className="profile-xp-track"
-                        role="progressbar"
-                        aria-label={`Level ${level} experience`}
-                        aria-valuemin={0}
-                        aria-valuemax={xpRequired}
-                        aria-valuenow={xpProgress}
+                        className="profile-media-control-pill profile-music-control-pill"
+                        aria-label="Profile music controls"
                       >
-                        <span
-                          style={{
-                            width: `${Math.min(100, (xpProgress / xpRequired) * 100)}%`,
-                          }}
-                        />
+                        <button
+                          type="button"
+                          className="profile-media-edit-button"
+                          onClick={() => setActiveSheet('bgm')}
+                          aria-label="Edit profile music"
+                          title="Edit profile music"
+                        >
+                          <Music size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="profile-media-delete-button"
+                          onClick={() => void handleRemoveBgm()}
+                          aria-label="Remove profile music"
+                          title="Remove profile music"
+                          disabled={saving || !profile.bgm}
+                        >
+                          <Trash2 size={13} />
+                        </button>
                       </div>
-                    </>
-                  );
-                })()}
+                    )}
+                  </div>
+                )}
+
+                <div className="profile-xp-block">
+                  {(() => {
+                    const xp =
+                      profile.experiencePoints ?? profile.validMessages;
+                    const { level, xpProgress, xpRequired } =
+                      getLevelProgress(xp);
+                    return (
+                      <>
+                        <div className="profile-level-label">
+                          <strong>
+                            {level === 0
+                              ? 'Newbie · Level 0'
+                              : `Level ${level}`}
+                          </strong>
+                          <span>
+                            {xpProgress}/{xpRequired} XP
+                          </span>
+                        </div>
+                        <div
+                          className="profile-xp-track"
+                          role="progressbar"
+                          aria-label={`Level ${level} experience`}
+                          aria-valuemin={0}
+                          aria-valuemax={xpRequired}
+                          aria-valuenow={xpProgress}
+                        >
+                          <span
+                            style={{
+                              width: `${Math.min(100, (xpProgress / xpRequired) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
               </div>
             </div>
             {showSettings && (
               <div
                 className="profile-media-control-pill profile-background-control-pill"
+                role="group"
                 aria-label="Profile card background controls"
               >
                 <button
                   type="button"
                   className="profile-media-edit-button"
                   onClick={() => setActiveSheet('background')}
-                  aria-label="Choose profile card background"
-                  title="Choose profile card background"
+                  aria-label="Change profile card background"
+                  title="Change profile card background"
                 >
-                  <Sparkles size={15} />
+                  <ImagePlus size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="profile-media-delete-button"
+                  onClick={() => void handleSetBackgroundTheme(null)}
+                  disabled={
+                    saving ||
+                    (!profile.profileBackgroundUrl &&
+                      !profile.profileBackgroundTheme)
+                  }
+                  aria-label="Remove profile card background"
+                  title="Remove profile card background"
+                >
+                  <Trash2 size={13} />
                 </button>
               </div>
             )}
           </section>
         </div>
+
+        {avatarViewerOpen &&
+          createPortal(
+            <div
+              className="chat-image-viewer-backdrop"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  setAvatarViewerOpen(false);
+                }
+              }}
+            >
+              <section
+                className="chat-image-viewer profile-avatar-viewer"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${profile.username}'s profile photo`}
+              >
+                <button
+                  ref={avatarViewerCloseButtonRef}
+                  type="button"
+                  className="chat-image-viewer-close"
+                  onClick={() => setAvatarViewerOpen(false)}
+                  aria-label="Close profile photo"
+                >
+                  <X size={20} />
+                </button>
+                {profile.avatarUrl && !avatarViewerImageFailed ? (
+                  <img
+                    className="profile-avatar-viewer-photo"
+                    src={resolveAssetUrl(profile.avatarUrl)}
+                    alt={`${profile.username}'s profile photo`}
+                    onError={() => setAvatarViewerImageFailed(true)}
+                  />
+                ) : (
+                  <div
+                    className="profile-avatar-viewer-fallback"
+                    role="img"
+                    aria-label={`${profile.username}'s profile photo`}
+                  >
+                    {profile.username.trim().slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+              </section>
+            </div>,
+            document.body,
+          )}
 
         {showSettings ? (
           <section className="card profile-settings-panel">
@@ -2735,7 +3367,7 @@ export function ProfileView({
             {activeTab === 'about' && (
               <section className="card profile-tab-panel">
                 <div className="profile-section-heading">
-                  <h3>{isOwn ? 'About me' : `About ${profile.displayName}`}</h3>
+                  <h3>{isOwn ? 'About me' : `About ${profile.username}`}</h3>
                 </div>
                 <p className="profile-about-bio">
                   {profile.bio.trim() || 'No about me added yet.'}
@@ -2764,19 +3396,19 @@ export function ProfileView({
                         <button
                           type="button"
                           className="profile-friend-avatar-link"
-                          aria-label={`Open ${friend.displayName}'s profile`}
+                          aria-label={`Open ${friend.username}'s profile`}
                           onClick={() => onOpenProfile(friend.id)}
                         >
                           <UserAvatar
                             src={friend.avatarUrl}
-                            name={friend.displayName}
+                            name={friend.username}
                             size={38}
                             accentColor={friend.accentColor}
                             role={friend.role}
                             gender={friend.gender}
                           />
                         </button>
-                        <strong>{friend.displayName}</strong>
+                        <strong>{friend.username}</strong>
                       </div>
                     ))}
                     {profileFriends.length === 0 && !giftError && (
@@ -2794,9 +3426,7 @@ export function ProfileView({
                 <div className="profile-section-heading">
                   <div>
                     <h3>Gifts received</h3>
-                    <p>
-                      Gifts received by {isOwn ? 'you' : profile.displayName}.
-                    </p>
+                    <p>Gifts received by {isOwn ? 'you' : profile.username}.</p>
                   </div>
                   {!session.isGuest && (
                     <span className="profile-gold-balance">
@@ -2847,255 +3477,266 @@ export function ProfileView({
                     className="btn-primary profile-send-gift-btn"
                     onClick={() => openGiftPicker(profile.id)}
                   >
-                    <Gift size={15} /> Send a gift to {profile.displayName}
+                    <Gift size={15} /> Send a gift to {profile.username}
                   </button>
                 )}
               </section>
             )}
 
             {activeTab === 'info' && (
-              <>
-                {!isOwn && !session.isGuest && (
-                  <button
-                    type="button"
-                    className="btn-primary profile-message-button"
-                    onClick={() => onOpenPm(profile.id)}
-                  >
-                    <MessageSquare size={15} /> Send message
-                  </button>
-                )}
-                <section className="card profile-info-card">
-                  <div className="profile-section-heading">
-                    <h3>Information</h3>
-                  </div>
-                  <dl className="profile-info-rows">
-                    {infoRows.map(([label, value]) => (
-                      <div key={label}>
-                        <dt>{label}</dt>
-                        <dd>{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </section>
-                {/* 2. BENTO METRICS STRIP */}
-                <section
-                  className="bento-stats-grid"
-                  aria-label="Profile statistics"
-                >
-                  <div className="bento-stat-tile">
-                    <div
-                      className="bento-stat-icon"
-                      style={{ background: 'rgb(169 145 255 / 14%)' }}
-                    >
-                      <Trophy size={17} color="#a991ff" />
+              <div className="profile-overview-grid">
+                <div className="profile-overview-main">
+                  <section className="card profile-info-card">
+                    <div className="profile-section-heading">
+                      <h3>Information</h3>
                     </div>
-                    <div>
-                      <div className="bento-stat-val">
-                        #{overallRank ?? '—'}
-                      </div>
-                      <div className="bento-stat-label">Overall Rank</div>
-                    </div>
-                  </div>
-
-                  <div className="bento-stat-tile">
-                    <div
-                      className="bento-stat-icon"
-                      style={{ background: 'rgb(245 158 11 / 14%)' }}
-                    >
-                      <Flame size={17} color="#f59e0b" />
-                    </div>
-                    <div>
-                      <div className="bento-stat-val">
-                        {profile.streakDays}d
-                      </div>
-                      <div className="bento-stat-label">Active Streak</div>
-                    </div>
-                  </div>
-
-                  <div className="bento-stat-tile">
-                    <div
-                      className="bento-stat-icon"
-                      style={{ background: 'rgb(248 113 133 / 14%)' }}
-                    >
-                      <Heart size={17} color="#f87185" />
-                    </div>
-                    <div>
-                      <div className="bento-stat-val">
-                        {profile.likesReceived.toLocaleString()}
-                      </div>
-                      <div className="bento-stat-label">Main Lounge Likes</div>
-                    </div>
-                  </div>
-
-                  <div className="bento-stat-tile">
-                    <div
-                      className="bento-stat-icon"
-                      style={{ background: 'rgb(248 113 133 / 14%)' }}
-                    >
-                      <Heart size={17} color="#f87185" />
-                    </div>
-                    <div>
-                      <div className="bento-stat-val">
-                        {profile.profileLikesReceived.toLocaleString()}
-                      </div>
-                      <div className="bento-stat-label">Profile Likes</div>
-                    </div>
-                  </div>
-
-                  <div className="bento-stat-tile">
-                    <div
-                      className="bento-stat-icon"
-                      style={{ background: 'rgb(245 185 71 / 14%)' }}
-                    >
-                      <Coins size={17} color="#f5b947" />
-                    </div>
-                    <div>
-                      <div className="bento-stat-val">
-                        {profile.gold.toLocaleString()}
-                      </div>
-                      <div className="bento-stat-label">Gold Balance</div>
-                    </div>
-                  </div>
-
-                  <div className="bento-stat-tile">
-                    <div
-                      className="bento-stat-icon"
-                      style={{ background: 'rgb(90 211 156 / 14%)' }}
-                    >
-                      <MessageCircle size={17} color="#5ad39c" />
-                    </div>
-                    <div>
-                      <div className="bento-stat-val">
-                        {profile.validMessages.toLocaleString()}
-                      </div>
-                      <div className="bento-stat-label">Messages</div>
-                    </div>
-                  </div>
-                </section>
-
-                {/* 3. ACHIEVEMENTS */}
-                <div className="profile-achievements-layout">
-                  <section
-                    className="card"
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 12,
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                      }}
-                    >
-                      <h3
-                        style={{
-                          margin: 0,
-                          fontFamily: 'var(--font-display)',
-                          fontSize: 15,
-                        }}
-                      >
-                        <Award
-                          size={15}
-                          color="#f5b947"
-                          style={{ verticalAlign: 'middle', marginRight: 6 }}
-                        />
-                        Achievements ({profile.unlockedAchievements.length}/
-                        {achievements.length})
-                      </h3>
-                      <div
-                        className="segmented-tabs"
-                        style={{
-                          width: 'auto',
-                          gridTemplateColumns: '1fr 1fr',
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className={`segmented-tab ${achFilter === 'unlocked' ? 'active' : ''}`}
-                          style={{
-                            minHeight: 26,
-                            fontSize: 11,
-                            padding: '0 9px',
-                          }}
-                          onClick={() => setAchFilter('unlocked')}
-                        >
-                          Unlocked
-                        </button>
-                        <button
-                          type="button"
-                          className={`segmented-tab ${achFilter === 'all' ? 'active' : ''}`}
-                          style={{
-                            minHeight: 26,
-                            fontSize: 11,
-                            padding: '0 9px',
-                          }}
-                          onClick={() => setAchFilter('all')}
-                        >
-                          All
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="achievement-grid">
-                      {displayedAchievements.map((ach) => {
-                        const unlocked = profile.unlockedAchievements.includes(
-                          ach.id,
-                        );
-                        return (
-                          <div
-                            key={ach.id}
-                            className={`achievement-tile ${unlocked ? 'unlocked' : ''}`}
-                          >
-                            <div
-                              style={{
-                                width: 32,
-                                height: 32,
-                                borderRadius: 9,
-                                background: unlocked
-                                  ? 'rgb(90 211 156 / 16%)'
-                                  : 'var(--bg-surface)',
-                                display: 'grid',
-                                placeItems: 'center',
-                                flexShrink: 0,
-                              }}
-                            >
-                              {unlocked ? (
-                                <Check size={15} color="#5ad39c" />
-                              ) : (
-                                <Award size={15} color="#7c7a91" />
-                              )}
-                            </div>
-                            <div style={{ minWidth: 0 }}>
-                              <div style={{ fontSize: 12.5, fontWeight: 700 }}>
-                                {ach.title}
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: 11,
-                                  color: 'var(--text-muted)',
-                                }}
-                              >
-                                {ach.description}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {displayedAchievements.length === 0 && (
-                        <div
-                          style={{ fontSize: 12.5, color: 'var(--text-muted)' }}
-                        >
-                          No achievements unlocked yet.
+                    <dl className="profile-info-rows">
+                      {infoRows.map(([label, value]) => (
+                        <div key={label}>
+                          <dt>{label}</dt>
+                          <dd>{value}</dd>
                         </div>
-                      )}
-                    </div>
+                      ))}
+                    </dl>
                   </section>
                 </div>
-              </>
+
+                <aside className="profile-overview-aside">
+                  <section className="card profile-overview-stats">
+                    <div className="profile-section-heading">
+                      <div>
+                        <h3>Highlights</h3>
+                        <p>Community activity at a glance.</p>
+                      </div>
+                    </div>
+                    <div
+                      className="bento-stats-grid"
+                      role="group"
+                      aria-label="Profile statistics"
+                    >
+                      <div className="bento-stat-tile">
+                        <div
+                          className="bento-stat-icon"
+                          style={{ background: 'rgb(169 145 255 / 14%)' }}
+                        >
+                          <Trophy size={17} color="#a991ff" />
+                        </div>
+                        <div>
+                          <div className="bento-stat-val">
+                            #{overallRank ?? '—'}
+                          </div>
+                          <div className="bento-stat-label">Overall Rank</div>
+                        </div>
+                      </div>
+
+                      <div className="bento-stat-tile">
+                        <div
+                          className="bento-stat-icon"
+                          style={{ background: 'rgb(245 158 11 / 14%)' }}
+                        >
+                          <Flame size={17} color="#f59e0b" />
+                        </div>
+                        <div>
+                          <div className="bento-stat-val">
+                            {profile.streakDays}d
+                          </div>
+                          <div className="bento-stat-label">Active Streak</div>
+                        </div>
+                      </div>
+
+                      <div className="bento-stat-tile">
+                        <div
+                          className="bento-stat-icon"
+                          style={{ background: 'rgb(248 113 133 / 14%)' }}
+                        >
+                          <Heart size={17} color="#f87185" />
+                        </div>
+                        <div>
+                          <div className="bento-stat-val">
+                            {profile.likesReceived.toLocaleString()}
+                          </div>
+                          <div className="bento-stat-label">
+                            Main Lounge Likes
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="bento-stat-tile">
+                        <div
+                          className="bento-stat-icon"
+                          style={{ background: 'rgb(248 113 133 / 14%)' }}
+                        >
+                          <Heart size={17} color="#f87185" />
+                        </div>
+                        <div>
+                          <div className="bento-stat-val">
+                            {profile.profileLikesReceived.toLocaleString()}
+                          </div>
+                          <div className="bento-stat-label">Profile Likes</div>
+                        </div>
+                      </div>
+
+                      <div className="bento-stat-tile">
+                        <div
+                          className="bento-stat-icon"
+                          style={{ background: 'rgb(245 185 71 / 14%)' }}
+                        >
+                          <Coins size={17} color="#f5b947" />
+                        </div>
+                        <div>
+                          <div className="bento-stat-val">
+                            {profile.gold.toLocaleString()}
+                          </div>
+                          <div className="bento-stat-label">Gold Balance</div>
+                        </div>
+                      </div>
+
+                      <div className="bento-stat-tile">
+                        <div
+                          className="bento-stat-icon"
+                          style={{ background: 'rgb(90 211 156 / 14%)' }}
+                        >
+                          <MessageCircle size={17} color="#5ad39c" />
+                        </div>
+                        <div>
+                          <div className="bento-stat-val">
+                            {profile.validMessages.toLocaleString()}
+                          </div>
+                          <div className="bento-stat-label">Messages</div>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </aside>
+
+                <div className="profile-overview-achievements">
+                  <div className="profile-achievements-layout">
+                    <section
+                      className="card"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 12,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                        }}
+                      >
+                        <h3
+                          style={{
+                            margin: 0,
+                            fontFamily: 'var(--font-display)',
+                            fontSize: 15,
+                          }}
+                        >
+                          <Award
+                            size={15}
+                            color="#f5b947"
+                            style={{ verticalAlign: 'middle', marginRight: 6 }}
+                          />
+                          Achievements ({profile.unlockedAchievements.length}/
+                          {achievements.length})
+                        </h3>
+                        <div
+                          className="segmented-tabs"
+                          style={{
+                            width: 'auto',
+                            gridTemplateColumns: '1fr 1fr',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className={`segmented-tab ${achFilter === 'unlocked' ? 'active' : ''}`}
+                            style={{
+                              minHeight: 26,
+                              fontSize: 11,
+                              padding: '0 9px',
+                            }}
+                            onClick={() => setAchFilter('unlocked')}
+                          >
+                            Unlocked
+                          </button>
+                          <button
+                            type="button"
+                            className={`segmented-tab ${achFilter === 'all' ? 'active' : ''}`}
+                            style={{
+                              minHeight: 26,
+                              fontSize: 11,
+                              padding: '0 9px',
+                            }}
+                            onClick={() => setAchFilter('all')}
+                          >
+                            All
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="achievement-grid">
+                        {displayedAchievements.map((ach) => {
+                          const unlocked =
+                            profile.unlockedAchievements.includes(ach.id);
+                          return (
+                            <div
+                              key={ach.id}
+                              className={`achievement-tile ${unlocked ? 'unlocked' : ''}`}
+                            >
+                              <div
+                                style={{
+                                  width: 32,
+                                  height: 32,
+                                  borderRadius: 9,
+                                  background: unlocked
+                                    ? 'rgb(90 211 156 / 16%)'
+                                    : 'var(--bg-surface)',
+                                  display: 'grid',
+                                  placeItems: 'center',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {unlocked ? (
+                                  <Check size={15} color="#5ad39c" />
+                                ) : (
+                                  <Award size={15} color="#7c7a91" />
+                                )}
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <div
+                                  style={{ fontSize: 12.5, fontWeight: 700 }}
+                                >
+                                  {ach.title}
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: 11,
+                                    color: 'var(--text-muted)',
+                                  }}
+                                >
+                                  {ach.description}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {displayedAchievements.length === 0 && (
+                          <div
+                            style={{
+                              fontSize: 12.5,
+                              color: 'var(--text-muted)',
+                            }}
+                          >
+                            No achievements unlocked yet.
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  </div>
+                </div>
+              </div>
             )}
           </>
         )}
@@ -3117,7 +3758,7 @@ export function ProfileView({
               <div className="profile-moderation-heading">
                 <UserAvatar
                   src={profile.avatarUrl}
-                  name={profile.displayName}
+                  name={profile.username}
                   size={36}
                   accentColor={profile.accentColor}
                   role={profile.role}
@@ -3125,7 +3766,7 @@ export function ProfileView({
                 />
                 <div>
                   <h3 id="profile-moderation-title">
-                    Moderate {profile.displayName}
+                    Moderate {profile.username}
                   </h3>
                   <p>Actions are limited by your staff permissions.</p>
                 </div>
@@ -3503,15 +4144,14 @@ export function ProfileView({
                   <div className="gift-selected-recipient">
                     <UserAvatar
                       src={selectedGiftRecipient.avatarUrl}
-                      name={selectedGiftRecipient.displayName}
+                      name={selectedGiftRecipient.username}
                       size={34}
                       accentColor={selectedGiftRecipient.accentColor}
                       role={selectedGiftRecipient.role}
                       gender={selectedGiftRecipient.gender}
                     />
                     <span>
-                      <strong>{selectedGiftRecipient.displayName}</strong>
-                      <small>{selectedGiftRecipient.username}</small>
+                      <strong>{selectedGiftRecipient.username}</strong>
                     </span>
                     <button
                       type="button"
@@ -3531,7 +4171,7 @@ export function ProfileView({
                     onChange={(event) =>
                       setGiftRecipientSearch(event.target.value)
                     }
-                    placeholder="Search users by name or username"
+                    placeholder="Search by username"
                     autoComplete="off"
                   />
                 )}
@@ -3554,15 +4194,14 @@ export function ProfileView({
                         >
                           <UserAvatar
                             src={recipient.avatarUrl}
-                            name={recipient.displayName}
+                            name={recipient.username}
                             size={30}
                             accentColor={recipient.accentColor}
                             role={recipient.role}
                             gender={recipient.gender}
                           />
                           <span>
-                            <strong>{recipient.displayName}</strong>
-                            <small>{recipient.username}</small>
+                            <strong>{recipient.username}</strong>
                           </span>
                         </button>
                       ))}
@@ -3696,7 +4335,7 @@ export function ProfileView({
                 <h3 id="gold-share-title">
                   {isOwn
                     ? 'Gold wallet'
-                    : `Share Gold with ${profile.displayName}`}
+                    : `Share Gold with ${profile.username}`}
                 </h3>
                 <p className="gift-picker-balance">
                   <Coins size={14} /> Available:{' '}
@@ -3731,7 +4370,7 @@ export function ProfileView({
                     onChange={(event) =>
                       setGoldRecipientSearch(event.target.value)
                     }
-                    placeholder="Search by name or username"
+                    placeholder="Search by username"
                     autoComplete="off"
                   />
                   {giftUsersLoading && (
@@ -3751,15 +4390,14 @@ export function ProfileView({
                         >
                           <UserAvatar
                             src={recipient.avatarUrl}
-                            name={recipient.displayName}
+                            name={recipient.username}
                             size={30}
                             accentColor={recipient.accentColor}
                             role={recipient.role}
                             gender={recipient.gender}
                           />
                           <span>
-                            <strong>{recipient.displayName}</strong>
-                            <small>{recipient.username}</small>
+                            <strong>{recipient.username}</strong>
                           </span>
                         </button>
                       ))}
@@ -3777,15 +4415,14 @@ export function ProfileView({
                 <div className="gift-selected-recipient">
                   <UserAvatar
                     src={selectedGoldRecipient.avatarUrl}
-                    name={selectedGoldRecipient.displayName}
+                    name={selectedGoldRecipient.username}
                     size={34}
                     accentColor={selectedGoldRecipient.accentColor}
                     role={selectedGoldRecipient.role}
                     gender={selectedGoldRecipient.gender}
                   />
                   <span>
-                    <strong>{selectedGoldRecipient.displayName}</strong>
-                    <small>{selectedGoldRecipient.username}</small>
+                    <strong>{selectedGoldRecipient.username}</strong>
                   </span>
                   {isOwn && (
                     <button
@@ -3879,22 +4516,6 @@ export function ProfileView({
             </div>
 
             <div className="sheet-body">
-              {bioEditSection === 'identity' && (
-                <div className="field-group">
-                  <label className="field-label" htmlFor="edit-display-name">
-                    Display Name
-                  </label>
-                  <input
-                    id="edit-display-name"
-                    className="input"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    maxLength={32}
-                    required
-                  />
-                </div>
-              )}
-
               {bioEditSection === 'mood' && (
                 <div className="field-group">
                   <label className="field-label" htmlFor="edit-tagline">
@@ -4142,7 +4763,7 @@ export function ProfileView({
                     avatarUrlInput.trim() ||
                     profile.avatarUrl
                   }
-                  name={profile.displayName}
+                  name={profile.username}
                   size={72}
                   accentColor={accent}
                 />
@@ -4153,8 +4774,9 @@ export function ProfileView({
                     lineHeight: 1.5,
                   }}
                 >
-                  Choose a local JPEG, PNG, or WebP image (automatically
-                  resized), or use a public direct HTTPS image URL.
+                  Choose a local JPEG, PNG, or WebP image up to 1 MB
+                  (automatically resized), or use a public direct HTTPS image
+                  URL.
                 </div>
               </div>
 
@@ -4250,6 +4872,38 @@ export function ProfileView({
               </button>
             </div>
             <div className="sheet-body">
+              <div className="profile-background-upload">
+                <div className="profile-background-upload-copy">
+                  <p>JPEG, PNG, GIF, WebP, AVIF, MP4, WebM · max 2.5 MB</p>
+                </div>
+                <input
+                  ref={profileBackgroundFileInputRef}
+                  type="file"
+                  accept={PROFILE_BACKGROUND_UPLOAD_ACCEPT}
+                  hidden
+                  disabled={saving}
+                  onChange={(event) => {
+                    const input = event.currentTarget;
+                    const file = input.files?.[0];
+                    input.value = '';
+                    void handleUploadProfileBackground(file);
+                  }}
+                  aria-label="Upload a profile card background"
+                />
+                <button
+                  type="button"
+                  className="btn-secondary profile-background-upload-button"
+                  onClick={() => profileBackgroundFileInputRef.current?.click()}
+                  disabled={saving}
+                >
+                  <ImagePlus size={15} aria-hidden="true" />
+                  {saving
+                    ? 'Uploading...'
+                    : profile.profileBackgroundUrl
+                      ? 'Replace media'
+                      : 'Add media'}
+                </button>
+              </div>
               <div
                 className="profile-background-theme-grid"
                 role="group"
@@ -4327,7 +4981,7 @@ export function ProfileView({
                 }}
               >
                 <strong>Pool Quota:</strong> {formatBytes(bgmPoolUsedBytes)} /{' '}
-                {formatBytes(bgmPoolLimitBytes)} (max 3 MB per Ranked+ account)
+                {formatBytes(bgmPoolLimitBytes)} (max 1.5 MB per file)
               </div>
 
               <div>
@@ -4400,7 +5054,7 @@ export function ProfileView({
                 <label className="profile-upload-label profile-bgm-upload">
                   <Music size={15} />
                   <span>
-                    Upload local audio (MP3, M4A, Ogg, WAV, or WebM, max 3 MB)
+                    Upload local audio (MP3, M4A, Ogg, WAV, or WebM, max 1.5 MB)
                   </span>
                   <input
                     type="file"
@@ -4500,20 +5154,14 @@ export function ProfileView({
                   [
                     'mentionAlerts',
                     'Mention alerts',
-                    'Show a notice when someone mentions you.',
+                    'Play a sound when someone mentions you.',
                   ],
                   [
                     'compactChat',
                     'Compact chat',
                     'Use compact message spacing in chat.',
                   ],
-                ] as Array<
-                  [
-                    Exclude<keyof UserPreferences, 'loginMethod'>,
-                    string,
-                    string,
-                  ]
-                >
+                ] as Array<[BooleanPreferenceKey, string, string]>
               ).map(([key, title, desc]) => (
                 <label
                   key={key}
@@ -4600,6 +5248,143 @@ export function ProfileView({
                 onClick={() => setActiveSheet(null)}
               >
                 Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeSheet === 'chat-display' && (
+        <div
+          className="sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="profile-chat-display-title"
+        >
+          <div className="sheet-panel profile-chat-display-panel">
+            <div className="sheet-header">
+              <div>
+                <h3 id="profile-chat-display-title">
+                  Chat display preferences
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={() => setActiveSheet(null)}
+                aria-label="Close chat display preferences"
+                title="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <section
+              className="profile-chat-display-preview"
+              aria-label="Chat display preview"
+            >
+              <strong
+                className="profile-chat-display-preview-username"
+                style={{
+                  ...getChatTextColorStyle(
+                    chatDisplayDraft.loungeUsernameColor,
+                  ),
+                  fontFamily:
+                    CHAT_TEXT_FONT_FAMILIES[
+                      chatDisplayDraft.loungeUsernameFont
+                    ],
+                }}
+              >
+                {session.user.username}
+              </strong>
+              <p
+                className="profile-chat-display-preview-message"
+                style={{
+                  ...getChatTextColorStyle(chatDisplayDraft.loungeMessageColor),
+                  fontFamily:
+                    CHAT_TEXT_FONT_FAMILIES[chatDisplayDraft.loungeMessageFont],
+                }}
+              >
+                Lorem ipsum dolor sit amet, consectetur adipiscing elit.
+              </p>
+            </section>
+            <div className="sheet-body profile-chat-display-body">
+              <div
+                className="profile-chat-display-tabs"
+                role="tablist"
+                aria-label="Chat display settings"
+              >
+                <button
+                  id="chat-display-tab-username"
+                  type="button"
+                  role="tab"
+                  aria-selected={chatDisplayTab === 'username'}
+                  aria-controls="chat-display-tabpanel"
+                  className={chatDisplayTab === 'username' ? 'is-active' : ''}
+                  onClick={() => setChatDisplayTab('username')}
+                >
+                  Username
+                </button>
+                <button
+                  id="chat-display-tab-message"
+                  type="button"
+                  role="tab"
+                  aria-selected={chatDisplayTab === 'message'}
+                  aria-controls="chat-display-tabpanel"
+                  className={chatDisplayTab === 'message' ? 'is-active' : ''}
+                  onClick={() => setChatDisplayTab('message')}
+                >
+                  Messages
+                </button>
+              </div>
+              <div
+                id="chat-display-tabpanel"
+                className="profile-chat-display-tabpanel"
+                role="tabpanel"
+                aria-labelledby={`chat-display-tab-${chatDisplayTab}`}
+              >
+                {chatDisplayTab === 'username' ? (
+                  <>
+                    {renderChatDisplayColorControl(
+                      'loungeUsernameColor',
+                      'Username color',
+                    )}
+                    {renderChatDisplayFontControl(
+                      'loungeUsernameFont',
+                      'Font',
+                      'Lounge username font',
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {renderChatDisplayColorControl(
+                      'loungeMessageColor',
+                      'Message color',
+                    )}
+                    {renderChatDisplayFontControl(
+                      'loungeMessageFont',
+                      'Font',
+                      'Main lounge message font',
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="sheet-footer">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setActiveSheet(null)}
+                disabled={saving}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void saveChatDisplaySettings()}
+                disabled={saving}
+              >
+                {saving ? 'Saving...' : 'Save preferences'}
               </button>
             </div>
           </div>
@@ -4737,15 +5522,14 @@ export function ProfileView({
                     <div className="account-user-row" key={user.id}>
                       <UserAvatar
                         src={user.avatarUrl}
-                        name={user.displayName}
+                        name={user.username}
                         size={34}
                         accentColor={user.accentColor}
                         role={user.role}
                         gender={user.gender}
                       />
                       <span>
-                        <strong>{user.displayName}</strong>
-                        <small>{user.username}</small>
+                        <strong>{user.username}</strong>
                       </span>
                       <button
                         type="button"
@@ -4772,15 +5556,14 @@ export function ProfileView({
                     <div className="account-user-row" key={user.id}>
                       <UserAvatar
                         src={user.avatarUrl}
-                        name={user.displayName}
+                        name={user.username}
                         size={34}
                         accentColor={user.accentColor}
                         role={user.role}
                         gender={user.gender}
                       />
                       <span>
-                        <strong>{user.displayName}</strong>
-                        <small>{user.username}</small>
+                        <strong>{user.username}</strong>
                       </span>
                       <button
                         type="button"
@@ -4799,15 +5582,14 @@ export function ProfileView({
                   <div className="account-user-row" key={friend.id}>
                     <UserAvatar
                       src={friend.avatarUrl}
-                      name={friend.displayName}
+                      name={friend.username}
                       size={34}
                       accentColor={friend.accentColor}
                       role={friend.role}
                       gender={friend.gender}
                     />
                     <span>
-                      <strong>{friend.displayName}</strong>
-                      <small>{friend.username}</small>
+                      <strong>{friend.username}</strong>
                     </span>
                     <button
                       type="button"
@@ -4854,7 +5636,7 @@ export function ProfileView({
                   type="search"
                   value={ignoreSearch}
                   onChange={(event) => setIgnoreSearch(event.target.value)}
-                  placeholder="Search by name or username"
+                  placeholder="Search by username"
                 />
               </label>
               <div className="account-user-list">
@@ -4862,15 +5644,14 @@ export function ProfileView({
                   <div className="account-user-row" key={user.id}>
                     <UserAvatar
                       src={user.avatarUrl}
-                      name={user.displayName}
+                      name={user.username}
                       size={34}
                       accentColor={user.accentColor}
                       role={user.role}
                       gender={user.gender}
                     />
                     <span>
-                      <strong>{user.displayName}</strong>
-                      <small>{user.username}</small>
+                      <strong>{user.username}</strong>
                     </span>
                     <button
                       type="button"
@@ -4888,27 +5669,21 @@ export function ProfileView({
                   )
                   .filter((user) => {
                     const query = ignoreSearch.trim().toLowerCase();
-                    return (
-                      query &&
-                      `${user.displayName} ${user.username}`
-                        .toLowerCase()
-                        .includes(query)
-                    );
+                    return query && user.username.toLowerCase().includes(query);
                   })
                   .slice(0, 8)
                   .map((user) => (
                     <div className="account-user-row" key={user.id}>
                       <UserAvatar
                         src={user.avatarUrl}
-                        name={user.displayName}
+                        name={user.username}
                         size={34}
                         accentColor={user.accentColor}
                         role={user.role}
                         gender={user.gender}
                       />
                       <span>
-                        <strong>{user.displayName}</strong>
-                        <small>{user.username}</small>
+                        <strong>{user.username}</strong>
                       </span>
                       <button
                         type="button"

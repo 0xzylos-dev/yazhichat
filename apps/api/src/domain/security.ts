@@ -15,7 +15,6 @@ import type {
 export interface SessionTokenPayload {
   sub: string;
   username: string;
-  displayName: string;
   role: Role;
   isGuest: boolean;
   ageRange?: AgeRange;

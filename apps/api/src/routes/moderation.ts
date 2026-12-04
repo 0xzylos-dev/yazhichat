@@ -12,10 +12,13 @@ import {
   AUTHORITY_LEVEL,
   MODERATION_WARNING_CATEGORIES,
 } from '../domain/types.js';
+import {
+  isManagedStaffRole,
+  isRoleEligibleForGender,
+} from '../domain/roleEligibility.js';
 import { hashPassword } from '../domain/security.js';
 import type {
   ModerationWarningCategory,
-  PermissionKey,
   ReportActionItem,
   ReportItem,
   ReportProfile,
@@ -113,7 +116,7 @@ const userWarningSchema = z.object({
 });
 
 const warningCategoryLabels: Record<ModerationWarningCategory, string> = {
-  inappropriate_username: 'Inappropriate username or display name',
+  inappropriate_username: 'Inappropriate username',
   inappropriate_avatar: 'Inappropriate avatar or profile image',
   inappropriate_profile_content: 'Inappropriate bio or tagline',
   harassment_bullying: 'Harassment or bullying',
@@ -131,19 +134,21 @@ const warningCategoryLabels: Record<ModerationWarningCategory, string> = {
 };
 
 const roleSchema = z.object({
-  role: z.enum([
-    'ADMIN',
-    'MODERATOR',
-    'PATROL',
-    'RJ',
-    'DJ',
-    'PREMIUM',
-    'YAZHI_SHARKS',
-    'YAZHI_QUEENS',
-    'VIP',
-    'RANKED',
-    'REGISTERED',
-  ]),
+  role: z
+    .enum([
+      'ADMIN',
+      'MODERATOR',
+      'PATROL',
+      'RJ',
+      'DJ',
+      'PREMIUM',
+      'YAZHI_SHARKS',
+      'YAZHI_QUEENS',
+      'VIP',
+      'RANKED',
+      'REGISTERED',
+    ])
+    .or(z.literal('REVERT')),
   reason: z.string().trim().min(3).max(200).default('Staff authority update'),
 });
 
@@ -239,7 +244,6 @@ function getReportProfile(
     return {
       userId: user.id,
       username: user.username,
-      displayName: user.displayName,
       role: user.role,
       avatarUrl: user.avatarUrl,
       gender: publicUser.gender,
@@ -252,7 +256,6 @@ function getReportProfile(
   return {
     userId,
     username: onlineUser?.username ?? username,
-    displayName: onlineUser?.displayName ?? fallback?.displayName ?? username,
     role: onlineUser?.role ?? fallback?.role ?? fallbackRole,
     ...((onlineUser?.avatarUrl ?? fallback?.avatarUrl)
       ? { avatarUrl: onlineUser?.avatarUrl ?? fallback?.avatarUrl }
@@ -777,7 +780,6 @@ export function createModerationRouter(io: Server): Router {
         {
           userId: auth.sub,
           username: auth.username,
-          displayName: auth.displayName,
           role: auth.role,
           isProfileAvailable: false,
         },
@@ -789,7 +791,6 @@ export function createModerationRouter(io: Server): Router {
         {
           userId: parsed.data.targetUserId,
           username: targetUsername,
-          displayName: reportedMessage?.senderDisplayName ?? targetUsername,
           role: targetRole,
           avatarUrl: reportedMessage?.senderAvatarUrl,
           gender: reportedMessage?.senderGender,
@@ -855,7 +856,16 @@ export function createModerationRouter(io: Server): Router {
     (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
       const matrix = dataStore.getPermissionMatrix();
-      const users = dataStore.listUsers().map((u) => toPublicUser(u));
+      const users = dataStore.listUsers().map((user) => {
+        const summary = toPublicUser(user);
+        return auth.role === 'OWNER'
+          ? {
+              ...summary,
+              gender: user.gender,
+              previousNonStaffRole: user.previousNonStaffRole,
+            }
+          : summary;
+      });
 
       res.json({
         reports: getReviewableReports(auth.role),
@@ -1560,6 +1570,11 @@ export function createModerationRouter(io: Server): Router {
     requireAuth,
     async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
+      if (auth.role !== 'OWNER') {
+        res.status(403).json({ error: 'Only the owner can change user roles' });
+        return;
+      }
+
       const parsed = roleSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
@@ -1574,15 +1589,39 @@ export function createModerationRouter(io: Server): Router {
         return;
       }
 
-      const matrix = dataStore.getPermissionMatrix();
-      const nextRole = parsed.data.role;
-      const needsAdminMgmt = nextRole === 'ADMIN' || target.role === 'ADMIN';
-      const requiredPerm: PermissionKey = needsAdminMgmt
-        ? 'staff:manage_admins'
-        : 'staff:manage_moderators';
+      const reverting = parsed.data.role === 'REVERT';
+      if (reverting && !isManagedStaffRole(target.role)) {
+        res.status(400).json({ error: 'Only staff roles can be reverted' });
+        return;
+      }
 
-      if (!hasPermission(auth.role, requiredPerm, matrix)) {
-        res.status(403).json({ error: `Forbidden: missing "${requiredPerm}"` });
+      const storedRole = target.previousNonStaffRole;
+      const nextRole: Role = parsed.data.role === 'REVERT'
+        ? storedRole &&
+          storedRole !== 'OWNER' &&
+          !isManagedStaffRole(storedRole) &&
+          isRoleEligibleForGender(storedRole, target.gender)
+          ? storedRole
+          : 'REGISTERED'
+        : parsed.data.role;
+      if (
+        nextRole === 'YAZHI_QUEENS' &&
+        !isRoleEligibleForGender(nextRole, target.gender)
+      ) {
+        res.status(400).json({
+          error:
+            'Yazhi Queens can only be assigned to users whose gender is Woman',
+        });
+        return;
+      }
+      if (
+        nextRole === 'YAZHI_SHARKS' &&
+        !isRoleEligibleForGender(nextRole, target.gender)
+      ) {
+        res.status(400).json({
+          error:
+            'Yazhi Sharks can only be assigned to users whose gender is Man',
+        });
         return;
       }
 
@@ -1599,6 +1638,15 @@ export function createModerationRouter(io: Server): Router {
 
       const prevRole = target.role;
       const updated = await dataStore.updateUser(target.id, (u) => {
+        if (reverting) {
+          delete u.previousNonStaffRole;
+        } else if (isManagedStaffRole(nextRole)) {
+          if (!isManagedStaffRole(u.role)) {
+            u.previousNonStaffRole = u.role;
+          }
+        } else {
+          delete u.previousNonStaffRole;
+        }
         u.role = nextRole;
       });
 

@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react';
+
 export type Role =
   | 'OWNER'
   | 'ADMIN'
@@ -77,6 +79,9 @@ export type AppPage =
   | 'reports'
   | 'friends_wall'
   | 'news'
+  | 'queries'
+  | 'query-inbox'
+  | 'premium'
   | 'profile'
   | 'staff';
 
@@ -95,7 +100,6 @@ export interface CommunityFeedImage {
 export interface CommunityFeedReaction {
   userId?: string;
   username?: string;
-  displayName?: string;
   role?: Role;
   avatarUrl?: string;
   reaction: CommunityReactionType;
@@ -106,7 +110,6 @@ export interface CommunityFeedComment {
   id: string;
   userId: string;
   username: string;
-  displayName: string;
   role: Role;
   avatarUrl?: string;
   content: string;
@@ -118,7 +121,6 @@ export interface CommunityFeedPost {
   feed: CommunityFeedKind;
   authorId: string;
   authorUsername: string;
-  authorDisplayName: string;
   authorRole: Role;
   isOfficial?: boolean;
   authorAvatarUrl?: string;
@@ -133,6 +135,30 @@ export interface CommunityFeedPost {
   viewerReaction?: CommunityReactionType | null;
   comments: CommunityFeedComment[];
   createdAt: string;
+}
+
+export type SupportQueryStatus = 'open' | 'answered';
+
+export interface SupportQueryReply {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  authorRole: Role;
+  content: string;
+  createdAt: string;
+}
+
+export interface SupportQueryItem {
+  id: string;
+  senderId: string;
+  senderUsername: string;
+  subject: string;
+  message: string;
+  status: SupportQueryStatus;
+  replies: SupportQueryReply[];
+  createdAt: string;
+  updatedAt: string;
+  senderLastViewedAt?: string;
 }
 
 export type LeaderboardCategory =
@@ -151,7 +177,6 @@ export type LeaderboardPeriod = 'weekly' | 'monthly' | 'all_time';
 export interface MentionRef {
   userId: string;
   username: string;
-  displayName: string;
 }
 
 export interface MessageAttachment {
@@ -172,7 +197,6 @@ export interface MessageAttachment {
 export interface ReplyRef {
   messageId: string;
   senderUsername: string;
-  senderDisplayName: string;
   excerpt: string;
 }
 
@@ -180,7 +204,6 @@ export interface PublicMessage {
   id: string;
   senderId: string;
   senderUsername: string;
-  senderDisplayName: string;
   senderRole: Role;
   senderGender?: GenderIdentity;
   senderTier: RewardTier;
@@ -207,7 +230,6 @@ export interface BgmInfo {
 export interface PublicUserSummary {
   id: string;
   username: string;
-  displayName: string;
   role: Role;
   status: 'active' | 'muted' | 'restricted' | 'banned';
   mutedUntil?: string;
@@ -237,6 +259,7 @@ export interface PublicUserSummary {
     showFriends: boolean;
     showGifts: boolean;
   };
+  chatDisplay?: ChatDisplayPreferences;
   childSafety?: {
     privateMessagesFromFriendsOnly: boolean;
   };
@@ -273,6 +296,111 @@ export interface UnderageDeviceBlockSummary {
   createdAt: string;
 }
 
+export type ChatTextFont =
+  | 'default'
+  | 'sans'
+  | 'rounded'
+  | 'serif'
+  | 'elegant'
+  | 'book'
+  | 'monospace'
+  | 'typewriter'
+  | 'display'
+  | 'condensed'
+  | 'handwritten'
+  | 'bold'
+  | 'humanist';
+
+export interface ChatDisplayPreferences {
+  usernameColor: string;
+  usernameFont: ChatTextFont;
+  messageColor: string;
+  messageFont: ChatTextFont;
+}
+
+export const DEFAULT_CHAT_DISPLAY_PREFERENCES: ChatDisplayPreferences = {
+  usernameColor: '#182b43',
+  usernameFont: 'default',
+  messageColor: '#182b43',
+  messageFont: 'default',
+};
+
+export const CHAT_TEXT_FONT_FAMILIES: Record<ChatTextFont, string> = {
+  default: 'var(--font-sans)',
+  sans: 'Arial, "Helvetica Neue", sans-serif',
+  rounded: '"Trebuchet MS", "Arial Rounded MT Bold", sans-serif',
+  serif: 'Georgia, "Times New Roman", serif',
+  elegant: '"Palatino Linotype", "Book Antiqua", Palatino, serif',
+  book: 'Garamond, "Times New Roman", serif',
+  monospace: 'var(--font-mono)',
+  typewriter: '"Courier New", Courier, monospace',
+  display: 'var(--font-display)',
+  condensed: '"Arial Narrow", "Roboto Condensed", sans-serif',
+  handwritten: '"Comic Sans MS", "Bradley Hand", cursive',
+  bold: 'Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif',
+  humanist: 'Verdana, Geneva, sans-serif',
+};
+
+export const CHAT_TEXT_GRADIENTS: Record<string, string> = {
+  sunset: 'linear-gradient(90deg, #fb7185, #f97316, #facc15)',
+  ocean: 'linear-gradient(90deg, #22d3ee, #3b82f6, #6366f1)',
+  aurora: 'linear-gradient(90deg, #34d399, #22d3ee, #818cf8)',
+  candy: 'linear-gradient(90deg, #f472b6, #c084fc, #60a5fa)',
+  fire: 'linear-gradient(90deg, #facc15, #f97316, #ef4444)',
+  gold: 'linear-gradient(90deg, #fde68a, #f59e0b, #b45309)',
+  ice: 'linear-gradient(90deg, #e0f2fe, #7dd3fc, #6366f1)',
+  berry: 'linear-gradient(90deg, #f0abfc, #c026d3, #7e22ce)',
+  lime: 'linear-gradient(90deg, #d9f99d, #84cc16, #059669)',
+  twilight: 'linear-gradient(90deg, #818cf8, #a855f7, #ec4899)',
+  lagoon: 'linear-gradient(90deg, #5eead4, #06b6d4, #2563eb)',
+  rainbow:
+    'linear-gradient(90deg, #ef4444, #f59e0b, #22c55e, #3b82f6, #a855f7)',
+};
+
+export const CHAT_TEXT_NEON_COLORS: Record<string, string> = {
+  red: '#ff1744',
+  orange: '#ff6d00',
+  amber: '#ffab00',
+  yellow: '#eaff00',
+  lime: '#76ff03',
+  green: '#00e676',
+  mint: '#00f5d4',
+  cyan: '#00e5ff',
+  sky: '#00b0ff',
+  blue: '#2979ff',
+  indigo: '#651fff',
+  violet: '#d500f9',
+  purple: '#e040fb',
+  pink: '#ff2d95',
+  rose: '#ff4081',
+};
+
+export function getChatTextColorStyle(color: string): CSSProperties {
+  const neon = color.startsWith('neon:')
+    ? CHAT_TEXT_NEON_COLORS[color.slice('neon:'.length)]
+    : undefined;
+  if (neon) {
+    return {
+      color: '#fff',
+      textShadow: `0 0 1px ${neon}, 0 0 3px ${neon}, 0 0 5px color-mix(in srgb, ${neon} 45%, transparent)`,
+    };
+  }
+
+  const gradient = color.startsWith('gradient:')
+    ? CHAT_TEXT_GRADIENTS[color.slice('gradient:'.length)]
+    : undefined;
+
+  if (!gradient) return { color };
+
+  return {
+    backgroundImage: gradient,
+    backgroundClip: 'text',
+    color: 'transparent',
+    WebkitBackgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
+  };
+}
+
 export interface UserPreferences {
   soundEnabled: boolean;
   mentionAlerts: boolean;
@@ -281,6 +409,7 @@ export interface UserPreferences {
   notificationSounds?: boolean;
   usernameSounds?: boolean;
   callSounds?: boolean;
+  mainLoungeReplySounds?: boolean;
   autoPlayProfileBgm: boolean;
   compactChat: boolean;
   showGiftsOnProfile: boolean;
@@ -288,6 +417,10 @@ export interface UserPreferences {
   memberTextColors?: boolean;
   friendRequestsEnabled?: boolean;
   loginMethod?: 'USERNAME_OR_EMAIL' | 'USERNAME' | 'EMAIL';
+  loungeUsernameColor?: string;
+  loungeUsernameFont?: ChatTextFont;
+  loungeMessageColor?: string;
+  loungeMessageFont?: ChatTextFont;
 }
 
 export interface GiftCatalogItem {
@@ -305,7 +438,6 @@ export interface GiftRecord {
   id: string;
   senderId: string;
   senderUsername: string;
-  senderDisplayName: string;
   recipientId: string;
   giftId: string;
   giftName: string;
@@ -317,13 +449,13 @@ export interface GiftRecord {
 export interface OnlineUserPresence {
   userId: string;
   username: string;
-  displayName: string;
   role: Role;
   gender?: GenderIdentity;
   rewardTier: RewardTier;
   avatarUrl: string;
   tagline: string;
   status: PublicUserSummary['status'];
+  chatDisplay?: ChatDisplayPreferences;
   isGuest: boolean;
   connectedAt: string;
 }
@@ -438,7 +570,6 @@ export interface StaffRoomMessage {
   id: string;
   senderId: string;
   senderUsername: string;
-  senderDisplayName: string;
   senderRole: Role;
   text: string;
   createdAt: string;
@@ -500,7 +631,6 @@ export interface ReportActionItem {
 export interface ReportProfile {
   userId: string;
   username: string;
-  displayName: string;
   role: Role;
   avatarUrl?: string;
   gender?: GenderIdentity;
@@ -556,7 +686,6 @@ export interface MentionNotification {
   messageId: string;
   fromUserId: string;
   fromUsername: string;
-  fromDisplayName: string;
   fromProfile?: ReportProfile;
   text: string;
   createdAt: string;

@@ -8,14 +8,14 @@ import {
 } from '@aws-sdk/client-s3';
 import { config, isR2Configured } from '../config.js';
 
-export const MAX_PUBLIC_IMAGE_BYTES = 10 * 1024 * 1024;
-export const MAX_PUBLIC_AUDIO_BYTES = 5 * 1024 * 1024;
-export const MAX_PUBLIC_VIDEO_BYTES = 20 * 1024 * 1024;
+export const MAX_PUBLIC_IMAGE_BYTES = 1.5 * 1024 * 1024;
+export const MAX_PUBLIC_AUDIO_BYTES = 3.5 * 1024 * 1024;
+export const MAX_PUBLIC_VIDEO_BYTES = 5 * 1024 * 1024;
 export const MAX_PUBLIC_CHAT_MEDIA_BYTES = MAX_PUBLIC_VIDEO_BYTES;
-export const MAX_PROFILE_AVATAR_BYTES = 500 * 1024;
-export const MAX_PROFILE_BACKGROUND_IMAGE_BYTES = 10 * 1024 * 1024;
-export const MAX_PROFILE_BACKGROUND_VIDEO_BYTES = 20 * 1024 * 1024;
-export const MAX_PROFILE_BGM_BYTES = 3 * 1024 * 1024;
+export const MAX_PROFILE_AVATAR_BYTES = 1 * 1024 * 1024;
+export const MAX_PROFILE_BACKGROUND_IMAGE_BYTES = 2.5 * 1024 * 1024;
+export const MAX_PROFILE_BACKGROUND_VIDEO_BYTES = 2.5 * 1024 * 1024;
+export const MAX_PROFILE_BGM_BYTES = 1.5 * 1024 * 1024;
 
 const imageExtensions = {
   'image/avif': 'avif',

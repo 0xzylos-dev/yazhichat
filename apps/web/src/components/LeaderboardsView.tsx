@@ -299,8 +299,8 @@ export function LeaderboardsView({
                     onClick={() => onOpenProfile(row.user.id)}
                     aria-label={
                       category === 'streak'
-                        ? `View ${row.user.displayName}'s profile, rank ${row.rank}, longest streak ${row.score} days, current streak ${row.currentStreak ?? 0} days`
-                        : `View ${row.user.displayName}'s profile, rank ${row.rank}`
+                        ? `View ${row.user.username}'s profile, rank ${row.rank}, longest streak ${row.score} days, current streak ${row.currentStreak ?? 0} days`
+                        : `View ${row.user.username}'s profile, rank ${row.rank}`
                     }
                   >
                     <span className="leaderboard-podium-avatar">
@@ -311,7 +311,7 @@ export function LeaderboardsView({
                       />
                       <UserAvatar
                         src={row.user.avatarUrl}
-                        name={row.user.displayName}
+                        name={row.user.username}
                         size={row.rank === 1 ? 78 : 60}
                       />
                       <span className="leaderboard-podium-rank">
@@ -321,7 +321,7 @@ export function LeaderboardsView({
                     <span
                       className={`leaderboard-podium-name${isCurrentUser ? ' is-current-user' : ''}`}
                     >
-                      {isCurrentUser ? 'You' : row.user.displayName}
+                      {isCurrentUser ? 'You' : row.user.username}
                     </span>
                     <span
                       className={`leaderboard-podium-score${category === 'streak' ? ' is-streak' : ''}${category === 'gold' ? ' is-gold' : ''}`}
@@ -396,14 +396,14 @@ export function LeaderboardsView({
                           <div className="leaderboard-table-member">
                             <UserAvatar
                               src={row.user.avatarUrl}
-                              name={row.user.displayName}
+                              name={row.user.username}
                               size={26}
                               role={row.user.role}
                               gender={row.user.gender}
                             />
                             <div className="leaderboard-table-identity">
                               <div className="leaderboard-table-name">
-                                {row.user.displayName}
+                                {row.user.username}
                               </div>
                               <div className="leaderboard-table-username">
                                 {row.user.username}

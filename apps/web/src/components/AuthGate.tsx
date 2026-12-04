@@ -1,7 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   Eye,
   EyeOff,
   KeyRound,
@@ -12,6 +14,7 @@ import {
   Trophy,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import {
   apiRequest,
@@ -33,28 +36,24 @@ interface AuthGateProps {
 
 const FEATURES = [
   {
-    icon: <MessageSquareHeart size={19} color="#6b46ff" />,
+    icon: <MessageSquareHeart size={19} color="#4776b5" />,
     tone: 'iris',
     title: 'Public Lounge',
-    desc: '500 live messages, mentions, stickers, GIFs and YouTube.',
   },
   {
     icon: <MessageCircle size={19} color="#0fa98c" />,
     tone: 'mint',
-    title: 'Private Messages',
-    desc: 'Private chats with 100-message history, unread status and clear chat.',
+    title: 'Private Chats',
   },
   {
     icon: <Trophy size={19} color="#d97706" />,
     tone: 'solar',
-    title: 'Leaderboards & Gold',
-    desc: 'Weekly, monthly and all-time ranks with capped rewards.',
+    title: 'Gold & Rankings',
   },
   {
     icon: <Music size={19} color="#db2777" />,
     tone: 'coral',
-    title: 'Ranked BGM & Safety',
-    desc: 'Ranked profile music with server-enforced permissions.',
+    title: 'Music & Safety',
   },
 ];
 
@@ -77,12 +76,199 @@ const GENDER_OPTIONS: Array<[GenderIdentity, string]> = [
   ['PREFER_NOT_TO_SAY', 'Prefer not to say'],
 ];
 
+interface ThemedSelectProps {
+  id: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  options: Array<[string, string]>;
+  onChange: (value: string) => void;
+}
+
+interface SelectMenuPosition {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+}
+
+function ThemedSelect({
+  id,
+  label,
+  value,
+  placeholder,
+  options,
+  onChange,
+}: ThemedSelectProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [menuPosition, setMenuPosition] =
+    useState<SelectMenuPosition | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuOptions: Array<[string, string]> = [['', placeholder], ...options];
+  const selectedIndex = menuOptions.findIndex(
+    ([optionValue]) => optionValue === value,
+  );
+  const selectedLabel =
+    menuOptions.find(([optionValue]) => optionValue === value)?.[1] ??
+    placeholder;
+  const activeOptionId = `${id}-option-${activeIndex}`;
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    function handlePointerDown(event: PointerEvent) {
+      if (
+        event.target instanceof Node &&
+        !containerRef.current?.contains(event.target) &&
+        !menuRef.current?.contains(event.target)
+      ) {
+        setIsOpen(false);
+      }
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [isOpen]);
+
+  function openMenu(index = selectedIndex >= 0 ? selectedIndex : 0) {
+    const triggerBounds = triggerRef.current?.getBoundingClientRect();
+    if (!triggerBounds) return;
+
+    const viewportHeight = window.innerHeight;
+    const viewportWidth = window.innerWidth;
+    const maxHeight = Math.min(
+      menuOptions.length * 40 + 12,
+      320,
+      viewportHeight - 24,
+    );
+    const roomBelow = viewportHeight - triggerBounds.bottom - 12;
+    const roomAbove = triggerBounds.top - 12;
+    const openAbove = roomBelow < maxHeight && roomAbove > roomBelow;
+    const preferredTop = openAbove
+      ? triggerBounds.top - maxHeight - 8
+      : triggerBounds.bottom + 8;
+    const width = Math.min(triggerBounds.width, viewportWidth - 24);
+
+    setMenuPosition({
+      top: Math.min(Math.max(preferredTop, 12), viewportHeight - maxHeight - 12),
+      left: Math.min(
+        Math.max(triggerBounds.left, 12),
+        viewportWidth - width - 12,
+      ),
+      width,
+      maxHeight,
+    });
+    setActiveIndex(Math.min(Math.max(index, 0), menuOptions.length - 1));
+    setIsOpen(true);
+  }
+
+  function chooseOption(index: number) {
+    const selectedOption = menuOptions[index];
+    if (!selectedOption) return;
+    onChange(selectedOption[0]);
+    setIsOpen(false);
+    triggerRef.current?.focus();
+  }
+
+  function handleTriggerKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      if (isOpen) {
+        setActiveIndex((current) =>
+          Math.min(Math.max(current + direction, 0), menuOptions.length - 1),
+        );
+      } else {
+        const start =
+          selectedIndex >= 0
+            ? selectedIndex + direction
+            : direction > 0
+              ? 0
+              : menuOptions.length - 1;
+        openMenu(Math.min(Math.max(start, 0), menuOptions.length - 1));
+      }
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      const index = event.key === 'Home' ? 0 : menuOptions.length - 1;
+      if (isOpen) setActiveIndex(index);
+      else openMenu(index);
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (isOpen) chooseOption(activeIndex);
+      else openMenu();
+    } else if (event.key === 'Escape' && isOpen) {
+      event.preventDefault();
+      setIsOpen(false);
+    } else if (event.key === 'Tab' && isOpen) {
+      setIsOpen(false);
+    }
+  }
+
+  return (
+    <div className="auth-select-wrap" ref={containerRef}>
+      <button
+        ref={triggerRef}
+        id={id}
+        type="button"
+        role="combobox"
+        className={`input pill-input auth-select ${value ? '' : 'is-placeholder'}`}
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        aria-controls={`${id}-listbox`}
+        aria-activedescendant={isOpen ? activeOptionId : undefined}
+        aria-required="true"
+        onClick={() => (isOpen ? setIsOpen(false) : openMenu())}
+        onKeyDown={handleTriggerKeyDown}
+      >
+        <span>{selectedLabel}</span>
+        <span className="auth-select-chevron" aria-hidden="true" />
+      </button>
+      {isOpen &&
+        createPortal(
+          <>
+            <div className="auth-select-backdrop" aria-hidden="true" />
+            <div
+              ref={menuRef}
+              id={`${id}-listbox`}
+              className="auth-select-menu"
+              role="listbox"
+              aria-label={label}
+              style={menuPosition ?? undefined}
+            >
+              {menuOptions.map(([optionValue, optionLabel], index) => (
+                <div
+                  id={`${id}-option-${index}`}
+                  key={optionValue}
+                  className={`auth-select-option ${activeIndex === index ? 'active' : ''}`}
+                  role="option"
+                  aria-selected={value === optionValue}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  onClick={() => chooseOption(index)}
+                >
+                  <span>{optionLabel}</span>
+                  {value === optionValue && (
+                    <Check size={16} aria-hidden="true" />
+                  )}
+                </div>
+              ))}
+            </div>
+          </>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
   const [mode, setMode] = useState<'login' | 'register' | 'guest' | null>(null);
   const [identifier, setIdentifier] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
-  const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [guestName, setGuestName] = useState('');
@@ -116,13 +302,15 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
           <label className="field-label" htmlFor={`${prefix}-age-range`}>
             Age range
           </label>
-          <select
+          <ThemedSelect
             id={`${prefix}-age-range`}
-            className="input pill-input"
             value={ageRange}
-            onChange={(event) => {
+            label="Age range"
+            placeholder="Select age range"
+            options={REGISTRATION_AGE_RANGES}
+            onChange={(value) => {
               const selectedRange = REGISTRATION_AGE_RANGES.find(
-                ([value]) => value === event.target.value,
+                ([optionValue]) => optionValue === value,
               )?.[0];
               if (!selectedRange) {
                 setAgeRange('');
@@ -132,39 +320,25 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
                 setAgeRange(selectedRange);
               }
             }}
-            required
-          >
-            <option value="">Select age range</option>
-            {REGISTRATION_AGE_RANGES.map(([value, label]) => (
-              <option value={value} key={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+          />
         </div>
         <div className="field-group">
           <label className="field-label" htmlFor={`${prefix}-gender`}>
             Gender
           </label>
-          <select
+          <ThemedSelect
             id={`${prefix}-gender`}
-            className="input pill-input"
             value={gender}
-            onChange={(event) => {
+            label="Gender"
+            placeholder="Select gender"
+            options={GENDER_OPTIONS}
+            onChange={(value) => {
               const selectedGender = GENDER_OPTIONS.find(
-                ([value]) => value === event.target.value,
+                ([optionValue]) => optionValue === value,
               )?.[0];
               setGender(selectedGender ?? '');
             }}
-            required
-          >
-            <option value="">Select gender</option>
-            {GENDER_OPTIONS.map(([value, label]) => (
-              <option value={value} key={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+          />
         </div>
       </div>
     );
@@ -198,6 +372,10 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
     e.preventDefault();
     if (!mode) return;
     setError('');
+    if (mode !== 'login' && (!ageRange || !gender)) {
+      setError('Choose an age range and gender to continue.');
+      return;
+    }
     setLoading(true);
     try {
       if (mode === 'login') {
@@ -209,7 +387,7 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
       } else if (mode === 'register') {
         const session = await apiRequest<SessionState>('/api/auth/register', {
           method: 'POST',
-          body: { username, email, displayName, password, ageRange, gender },
+          body: { username, email, password, ageRange, gender },
         });
         onAuthenticated(session);
       } else {
@@ -299,7 +477,7 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
             </div>
 
             <div>
-              <h1 className="alien-chatname">yazhichat</h1>
+              <h1 className="alien-chatname">YazhiChat</h1>
               <p className="alien-tagline">
                 <Sparkles size={13} /> Signals from a warmer orbit
               </p>
@@ -307,9 +485,8 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
           </div>
 
           <p className="alien-positive-desc">
-            A bright, welcoming space to meet friends in real time — share
-            spontaneous thoughts, music, stickers, and kind moments across a
-            calm cosmic lounge.
+            Meet friends in real time. Share thoughts, music, stickers, and kind
+            moments in a bright, calm cosmic lounge.
           </p>
         </header>
 
@@ -325,7 +502,7 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
           >
             <button
               type="button"
-              className={`segmented-tab ${mode === 'login' ? 'active' : ''}`}
+              className={`segmented-tab ${mode === 'login' ? 'active' : mode === null ? 'primary' : ''}`}
               aria-expanded={mode === 'login'}
               aria-controls="auth-inline-panel"
               onClick={() => openAuth('login')}
@@ -352,21 +529,31 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
             </button>
           </div>
 
-          <div
-            id="auth-inline-panel"
-            className="auth-inline-panel"
-            aria-labelledby="auth-inline-title"
-            hidden={!mode}
-          >
-            {mode && (
-              <>
-                <h2 id="auth-inline-title" className="auth-inline-title">
-                  {mode === 'login'
-                    ? 'Sign In'
-                    : mode === 'register'
-                      ? 'Create Account'
-                      : 'Join as Guest'}
-                </h2>
+          {mode &&
+            createPortal(
+              <div
+                id="auth-inline-panel"
+                className="auth-inline-panel"
+                aria-labelledby="auth-inline-title"
+              >
+                <span className="auth-sheet-handle" aria-hidden="true" />
+                <div className="auth-inline-heading">
+                  <h2 id="auth-inline-title" className="auth-inline-title">
+                    {mode === 'login'
+                      ? 'Sign In'
+                      : mode === 'register'
+                        ? 'Create Account'
+                        : 'Join as Guest'}
+                  </h2>
+                  <button
+                    type="button"
+                    className="auth-sheet-close"
+                    aria-label="Close account form"
+                    onClick={() => setMode(null)}
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
                 <form onSubmit={handleSubmit} className="auth-form">
                   {mode === 'login' && (
                     <>
@@ -426,22 +613,6 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
 
                   {mode === 'register' && (
                     <>
-                      <div className="field-group">
-                        <label
-                          className="field-label"
-                          htmlFor="reg-displayname"
-                        >
-                          Display Name
-                        </label>
-                        <input
-                          id="reg-displayname"
-                          className="input pill-input"
-                          value={displayName}
-                          onChange={(e) => setDisplayName(e.target.value)}
-                          placeholder="How others see you"
-                          required
-                        />
-                      </div>
                       <div className="field-group">
                         <label className="field-label" htmlFor="reg-username">
                           Username
@@ -525,9 +696,8 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
                           required
                         />
                         <span className="field-hint">
-                          Drop into the public lounge right away. Create an
-                          account later for private messages, Gold, and Ranked
-                          BGM.
+                          Join the public lounge now. Create an account later
+                          for private chats, Gold, and ranked music.
                         </span>
                       </div>
                       {renderDemographicFields('guest')}
@@ -552,59 +722,62 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
                     <ArrowRight size={15} />
                   </button>
                 </form>
-                {showUnderageConfirmation && (
-                  <div
-                    className="underage-confirm-backdrop"
-                    role="alertdialog"
-                    aria-modal="true"
-                    aria-labelledby="underage-confirm-title"
-                    aria-describedby="underage-confirm-copy"
-                  >
-                    <section className="underage-confirm-card">
-                      <div className="underage-confirm-icon" aria-hidden="true">
-                        <AlertTriangle size={20} />
-                      </div>
-                      <h3 id="underage-confirm-title">
-                        Confirm your age
-                      </h3>
-                      <p id="underage-confirm-copy">
-                        Are you sure that you are under 18? Confirming will
-                        permanently block access from this browser until an
-                        owner restores the block. The room for under-18 users is
-                        under development; check back later.
-                      </p>
-                      <p className="underage-confirm-disclosure">
-                        This block uses a random browser identifier. It cannot
-                        reliably identify the same hardware in other browsers
-                        or after site data is cleared.
-                      </p>
-                      <div className="underage-confirm-actions">
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          onClick={() => setShowUnderageConfirmation(false)}
-                          disabled={loading}
+                {showUnderageConfirmation &&
+                  createPortal(
+                    <div
+                      className="underage-confirm-backdrop"
+                      role="alertdialog"
+                      aria-modal="true"
+                      aria-labelledby="underage-confirm-title"
+                      aria-describedby="underage-confirm-copy"
+                    >
+                      <section className="underage-confirm-card">
+                        <div
+                          className="underage-confirm-icon"
+                          aria-hidden="true"
                         >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-primary"
-                          onClick={() => void confirmUnderage()}
-                          disabled={loading}
-                        >
-                          {loading ? 'Applying block…' : 'Yes, I am under 18'}
-                        </button>
-                      </div>
-                    </section>
-                  </div>
-                )}
-              </>
+                          <AlertTriangle size={20} />
+                        </div>
+                        <h3 id="underage-confirm-title">Confirm your age</h3>
+                        <p id="underage-confirm-copy">
+                          Are you sure that you are under 18? Confirming will
+                          permanently block access from this browser until an
+                          owner restores the block. The room for under-18 users
+                          is under development; check back later.
+                        </p>
+                        <p className="underage-confirm-disclosure">
+                          This block uses a random browser identifier. It cannot
+                          reliably identify the same hardware in other browsers
+                          or after site data is cleared.
+                        </p>
+                        <div className="underage-confirm-actions">
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => setShowUnderageConfirmation(false)}
+                            disabled={loading}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => void confirmUnderage()}
+                            disabled={loading}
+                          >
+                            {loading ? 'Applying block…' : 'Yes, I am under 18'}
+                          </button>
+                        </div>
+                      </section>
+                    </div>,
+                    document.body,
+                  )}
+              </div>,
+              document.body,
             )}
-          </div>
         </section>
 
-        {/* 3. FEATURES LISTED ONE BELOW ANOTHER IN ORGANIC CAPSULES */}
+        {/* 3. A QUICK LOOK AROUND THE LOUNGE */}
         <section
           className="alien-features-stack anim-rise-3"
           aria-label="Platform features"
@@ -621,7 +794,6 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
               </div>
               <div className="alien-capsule-copy">
                 <h2>{feat.title}</h2>
-                <p>{feat.desc}</p>
               </div>
             </article>
           ))}
@@ -629,22 +801,23 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
 
         {/* 4. AT LAST: COPYRIGHT AND WARNINGS */}
         <footer className="alien-footer-pod anim-rise-4">
-          <div className="alien-warning-row">
-            <AlertTriangle
-              size={15}
-              color="#d97706"
-              style={{ flexShrink: 0, marginTop: 2 }}
-            />
-            <p>
-              <strong>Community & Safety Notice:</strong> Public lounge messages
-              are temporary (latest 500 in live memory). Never share passwords
-              or sensitive personal details in public chat. Spam, harassment,
-              and unsafe links are moderated under active community rules.
-            </p>
-          </div>
-          <div className="alien-copyright-row">
-            <span>© 2026 YazhiChat · All rights reserved.</span>
-            <span>Realtime Community Platform</span>
+          <div className="alien-footer-content">
+            <div className="alien-warning-row">
+              <span className="alien-warning-icon" aria-hidden="true">
+                <AlertTriangle size={16} />
+              </span>
+              <div className="alien-warning-copy">
+                <strong>Community &amp; Safety</strong>
+                <p>
+                  Be kind. Keep personal details private. Help keep the lounge
+                  welcoming.
+                </p>
+              </div>
+            </div>
+            <div className="alien-copyright-row">
+              <span>© 2026 YazhiChat · All rights reserved.</span>
+              <span>Realtime Community Platform</span>
+            </div>
           </div>
         </footer>
       </main>

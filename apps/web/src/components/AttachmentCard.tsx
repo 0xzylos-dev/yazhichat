@@ -165,7 +165,12 @@ export function AttachmentCard({
           }}
           aria-label="View shared image"
         >
-          <Images size={72} strokeWidth={1.6} aria-hidden="true" />
+          <Images
+            size={72}
+            color="#4776b5"
+            strokeWidth={1.6}
+            aria-hidden="true"
+          />
         </button>
         {imageOpen &&
           createPortal(

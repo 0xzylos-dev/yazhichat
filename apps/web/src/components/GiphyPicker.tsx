@@ -15,7 +15,6 @@ interface GiphyApiGif {
   alt_text?: string;
   username?: string;
   user?: {
-    display_name?: string;
     username?: string;
     profile_url?: string;
   };
@@ -32,8 +31,7 @@ interface GiphyApiResponse {
 }
 
 function getAttribution(gif: GiphyApiGif): string | undefined {
-  const attribution =
-    gif.user?.display_name ?? gif.user?.username ?? gif.username;
+  const attribution = gif.user?.username ?? gif.username;
   return attribution?.trim().slice(0, 120) || undefined;
 }
 

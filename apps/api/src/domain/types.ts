@@ -140,7 +140,6 @@ export interface CommunityFeedImage {
 export interface CommunityFeedReaction {
   userId: string;
   username: string;
-  displayName: string;
   role: Role;
   avatarUrl?: string;
   reaction: CommunityReactionType;
@@ -151,7 +150,6 @@ export interface CommunityFeedComment {
   id: string;
   userId: string;
   username: string;
-  displayName: string;
   role: Role;
   avatarUrl?: string;
   content: string;
@@ -163,7 +161,6 @@ export interface CommunityFeedPost {
   feed: CommunityFeedKind;
   authorId: string;
   authorUsername: string;
-  authorDisplayName: string;
   authorRole: Role;
   authorGender?: GenderIdentity;
   isOfficial?: boolean;
@@ -177,10 +174,33 @@ export interface CommunityFeedPost {
   createdAt: string;
 }
 
+export type SupportQueryStatus = 'open' | 'answered';
+
+export interface SupportQueryReply {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  authorRole: Role;
+  content: string;
+  createdAt: string;
+}
+
+export interface SupportQueryItem {
+  id: string;
+  senderId: string;
+  senderUsername: string;
+  subject: string;
+  message: string;
+  status: SupportQueryStatus;
+  replies: SupportQueryReply[];
+  createdAt: string;
+  updatedAt: string;
+  senderLastViewedAt?: string;
+}
+
 export interface MentionRef {
   userId: string;
   username: string;
-  displayName: string;
 }
 
 export interface MessageAttachment {
@@ -201,7 +221,6 @@ export interface MessageAttachment {
 export interface ReplyRef {
   messageId: string;
   senderUsername: string;
-  senderDisplayName: string;
   excerpt: string;
 }
 
@@ -209,7 +228,6 @@ export interface PublicMessage {
   id: string;
   senderId: string;
   senderUsername: string;
-  senderDisplayName: string;
   senderRole: Role;
   senderGender?: GenderIdentity;
   senderTier: RewardTier;
@@ -248,9 +266,9 @@ export interface UserRecord {
   id: string;
   username: string;
   email: string;
-  displayName: string;
   passwordHash: string;
   role: Role;
+  previousNonStaffRole?: Role;
   status: 'active' | 'muted' | 'restricted' | 'banned';
   mutedUntil?: string;
   restrictedUntil?: string;
@@ -313,6 +331,7 @@ export interface UserRecord {
     notificationSounds?: boolean;
     usernameSounds?: boolean;
     callSounds?: boolean;
+    mainLoungeReplySounds?: boolean;
     autoPlayProfileBgm: boolean;
     compactChat: boolean;
     showGiftsOnProfile: boolean;
@@ -320,17 +339,68 @@ export interface UserRecord {
     memberTextColors?: boolean;
     friendRequestsEnabled?: boolean;
     loginMethod?: LoginMethod;
+    loungeUsernameColor?: string;
+    loungeUsernameFont?: ChatTextFont;
+    loungeMessageColor?: string;
+    loungeMessageFont?: ChatTextFont;
   };
   feedReadAt?: Partial<Record<CommunityFeedKind, string>>;
   createdAt: string;
   lastActiveAt: string;
 }
 
+export type ChatTextFont =
+  | 'default'
+  | 'sans'
+  | 'rounded'
+  | 'serif'
+  | 'elegant'
+  | 'book'
+  | 'monospace'
+  | 'typewriter'
+  | 'display'
+  | 'condensed'
+  | 'handwritten'
+  | 'bold'
+  | 'humanist';
+
+export interface ChatDisplayPreferences {
+  usernameColor: string;
+  usernameFont: ChatTextFont;
+  messageColor: string;
+  messageFont: ChatTextFont;
+}
+
+export const DEFAULT_CHAT_DISPLAY_PREFERENCES: ChatDisplayPreferences = {
+  usernameColor: '#182b43',
+  usernameFont: 'default',
+  messageColor: '#182b43',
+  messageFont: 'default',
+};
+
+export function getPublicChatDisplayPreferences(
+  preferences?: Partial<UserRecord['preferences']>,
+): ChatDisplayPreferences {
+  return {
+    usernameColor:
+      preferences?.loungeUsernameColor ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameColor,
+    usernameFont:
+      preferences?.loungeUsernameFont ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameFont,
+    messageColor:
+      preferences?.loungeMessageColor ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
+    messageFont:
+      preferences?.loungeMessageFont ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.messageFont,
+  };
+}
+
 export interface PublicUserSummary {
   id: string;
   username: string;
   email?: string;
-  displayName: string;
   role: Role;
   status: UserRecord['status'];
   mutedUntil?: string;
@@ -349,6 +419,7 @@ export interface PublicUserSummary {
   language?: string;
   profilePrivacy?: ProfilePrivacySettings;
   childSafety?: ChildSafetySettings;
+  chatDisplay?: ChatDisplayPreferences;
   currentRoom?: string;
   accentColor: string;
   rewardTier: RewardTier;
@@ -384,7 +455,6 @@ export interface GiftRecord {
   id: string;
   senderId: string;
   senderUsername: string;
-  senderDisplayName: string;
   recipientId: string;
   giftId: string;
   giftName: string;
@@ -431,13 +501,13 @@ export interface FriendshipRecord {
 export interface OnlineUserPresence {
   userId: string;
   username: string;
-  displayName: string;
   role: Role;
   gender?: GenderIdentity;
   rewardTier: RewardTier;
   avatarUrl: string;
   tagline: string;
   status: UserRecord['status'];
+  chatDisplay?: ChatDisplayPreferences;
   isGuest: boolean;
   connectedAt: string;
 }
@@ -505,7 +575,6 @@ export interface MediaMetadataItem {
 export interface ReportProfile {
   userId: string;
   username: string;
-  displayName: string;
   role: Role;
   avatarUrl?: string;
   gender?: GenderIdentity;
@@ -590,7 +659,6 @@ export interface StaffRoomMessage {
   id: string;
   senderId: string;
   senderUsername: string;
-  senderDisplayName: string;
   senderRole: Role;
   text: string;
   createdAt: string;

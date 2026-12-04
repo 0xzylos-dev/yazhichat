@@ -62,7 +62,6 @@ interface CommunityPublicationNotice {
   authorId?: string;
   authorProfile?: ReportProfile;
   authorUsername?: string;
-  authorDisplayName?: string;
   title?: string;
   contentPreview?: string;
   isOfficial?: boolean;
@@ -76,7 +75,6 @@ function getCommunityAuthorProfile(post: CommunityFeedPost) {
   return {
     userId: author.id,
     username: author.username,
-    displayName: author.displayName,
     role: author.role,
     avatarUrl: author.avatarUrl || undefined,
     gender: author.gender,
@@ -110,9 +108,6 @@ function presentCommunityFeedPost(post: CommunityFeedPost, viewerId: string) {
     ...post,
     authorId: post.isOfficial ? 'yazhichat-team' : post.authorId,
     authorUsername: post.isOfficial ? 'yazhichat' : post.authorUsername,
-    authorDisplayName: post.isOfficial
-      ? 'YazhiChat Team'
-      : post.authorDisplayName,
     authorRole: post.isOfficial ? 'REGISTERED' : post.authorRole,
     authorGender: post.isOfficial ? undefined : post.authorGender,
     authorAvatarUrl: post.isOfficial
@@ -294,7 +289,6 @@ export function createCommunityRouter(io?: Server): Router {
         postId: post.id,
         authorId: post.authorId,
         authorUsername: post.authorUsername,
-        authorDisplayName: post.authorDisplayName,
         authorProfile: getCommunityAuthorProfile(post),
         contentPreview: post.content.slice(0, 120),
       });
@@ -339,7 +333,6 @@ export function createCommunityRouter(io?: Server): Router {
       ...(post.isOfficial
         ? {
             authorUsername: 'yazhichat',
-            authorDisplayName: 'YazhiChat Team',
             isOfficial: true,
             brandLogo: true,
             excludeUserId: post.authorId,
@@ -348,7 +341,6 @@ export function createCommunityRouter(io?: Server): Router {
             authorId: post.authorId,
             authorProfile: getCommunityAuthorProfile(post),
             authorUsername: post.authorUsername,
-            authorDisplayName: post.authorDisplayName,
           }),
       title: post.title,
       contentPreview: post.content.slice(0, 120),
@@ -400,7 +392,6 @@ export function createCommunityRouter(io?: Server): Router {
         {
           userId: req.auth!.sub,
           username: req.auth!.username,
-          displayName: req.auth!.displayName,
           role: req.auth!.role,
           avatarUrl: dataStore.getUserById(req.auth!.sub)?.avatarUrl,
         },
@@ -472,7 +463,6 @@ export function createCommunityRouter(io?: Server): Router {
         {
           userId: req.auth!.sub,
           username: req.auth!.username,
-          displayName: req.auth!.displayName,
           role: req.auth!.role,
           avatarUrl: dataStore.getUserById(req.auth!.sub)?.avatarUrl,
         },
