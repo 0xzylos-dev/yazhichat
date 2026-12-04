@@ -215,6 +215,16 @@ function formatBytes(bytes: number): string {
   return `${Math.round(bytes / 1024)} KB`;
 }
 
+function getBgmTitle(sourceName: string): string {
+  const fileName = sourceName.split(/[\\/]/).pop() ?? '';
+  const title = fileName
+    .replace(/\.[^.]+$/, '')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return title || 'Profile music';
+}
+
 const GIFT_TIERS = [
   { tier: 1, title: 'Classic' },
   { tier: 2, title: 'Premium' },
@@ -710,8 +720,6 @@ export function ProfileView({
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('');
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const profileBackgroundFileInputRef = useRef<HTMLInputElement>(null);
-  const [customBgmTitle, setCustomBgmTitle] = useState('');
-  const [customBgmArtist, setCustomBgmArtist] = useState('');
   const [customBgmUrl, setCustomBgmUrl] = useState('');
   const [bgmPoolUsedBytes, setBgmPoolUsedBytes] = useState(0);
   const [bgmPoolLimitBytes, setBgmPoolLimitBytes] = useState(
@@ -1426,17 +1434,11 @@ export function ProfileView({
 
   async function handleUploadBgm(file?: File) {
     if (!file) return;
-    if (!customBgmTitle.trim() || !customBgmArtist.trim()) {
-      onNotify(
-        'Enter a track title and artist before choosing an audio file',
-        'error',
-      );
-      return;
-    }
     if (file.size > 1.5 * 1024 * 1024) {
       onNotify('Choose an audio file 1.5 MB or smaller', 'error');
       return;
     }
+    const title = getBgmTitle(file.name);
 
     const supportedTypes: Record<string, string> = {
       mp3: 'audio/mpeg',
@@ -1472,15 +1474,15 @@ export function ProfileView({
         bgmPoolUsedBytes: number;
         bgmPoolLimitBytes: number;
       }>('/api/users/me/bgm/upload', uploadFile, session.token, {
-        'X-BGM-Title': encodeURIComponent(customBgmTitle.trim()),
-        'X-BGM-Artist': encodeURIComponent(customBgmArtist.trim()),
+        'X-BGM-Title': encodeURIComponent(title),
+        'X-BGM-Artist': encodeURIComponent(session.user.username),
         'X-BGM-Duration': String(durationSec),
       });
       setProfile(response.user);
       setBgmPoolUsedBytes(response.bgmPoolUsedBytes);
       setBgmPoolLimitBytes(response.bgmPoolLimitBytes);
       onUserUpdated(response.user);
-      onNotify(`Profile music set to "${customBgmTitle.trim()}"`);
+      onNotify('Profile music updated');
     } catch (error) {
       onNotify(
         error instanceof Error
@@ -1523,18 +1525,15 @@ export function ProfileView({
 
   async function handleCustomBgm(e: React.FormEvent) {
     e.preventDefault();
-    if (
-      !customBgmTitle.trim() ||
-      !customBgmArtist.trim() ||
-      !customBgmUrl.trim()
-    ) {
-      onNotify('Enter a track title, artist, and direct audio URL', 'error');
+    if (!customBgmUrl.trim()) {
+      onNotify('Add a direct audio URL', 'error');
       return;
     }
     setSaving(true);
     try {
       const url = assertHttpsUrl(customBgmUrl, 'audio');
       const durationSec = await verifyRemoteAudio(url);
+      const title = getBgmTitle(new URL(url).pathname);
       const res = await apiRequest<{
         user: PublicUserSummary;
         bgmPoolUsedBytes: number;
@@ -1542,8 +1541,8 @@ export function ProfileView({
         method: 'POST',
         token: session.token,
         body: {
-          title: customBgmTitle.trim(),
-          artist: customBgmArtist.trim(),
+          title,
+          artist: session.user.username,
           url,
           sizeBytes: 2_100_000,
           durationSec,
@@ -1552,10 +1551,8 @@ export function ProfileView({
       setProfile(res.user);
       setBgmPoolUsedBytes(res.bgmPoolUsedBytes);
       onUserUpdated(res.user);
-      setCustomBgmTitle('');
-      setCustomBgmArtist('');
       setCustomBgmUrl('');
-      onNotify('Custom R2 BGM track attached');
+      onNotify('Profile music updated');
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Failed to attach BGM',
@@ -2976,17 +2973,19 @@ export function ProfileView({
                     <UserAvatar
                       src={profile.avatarUrl}
                       name={profile.username}
-                      size={68}
+                      size={76}
                       accentColor={accent}
                     />
                   </button>
                 </div>
-                <span
-                  className={`profile-presence-indicator ${profileIsOnline ? 'online' : 'offline'}`}
-                  role="img"
-                  aria-label={`${profile.username} is ${profileIsOnline ? 'online' : 'offline'}`}
-                  title={profileIsOnline ? 'Online' : 'Offline'}
-                />
+                {!showSettings && (
+                  <span
+                    className={`profile-presence-indicator ${profileIsOnline ? 'online' : 'offline'}`}
+                    role="img"
+                    aria-label={`${profile.username} is ${profileIsOnline ? 'online' : 'offline'}`}
+                    title={profileIsOnline ? 'Online' : 'Offline'}
+                  />
+                )}
                 {showSettings && (
                   <div
                     className="profile-media-control-pill profile-avatar-control-pill"
@@ -4741,22 +4740,26 @@ export function ProfileView({
           className="sheet-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Change Avatar"
+          aria-labelledby="profile-avatar-title"
         >
-          <form onSubmit={handleUpdateAvatar} className="sheet-panel">
+          <form
+            onSubmit={handleUpdateAvatar}
+            className="sheet-panel profile-avatar-sheet"
+          >
             <div className="sheet-header">
-              <h3>Profile Avatar</h3>
+              <h3 id="profile-avatar-title">Profile photo</h3>
               <button
                 type="button"
                 className="mini-action-btn"
                 onClick={() => setActiveSheet(null)}
+                aria-label="Close profile photo editor"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="sheet-body">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <div className="sheet-body profile-avatar-body">
+              <div className="profile-avatar-preview-row">
                 <UserAvatar
                   src={
                     avatarPreviewUrl ||
@@ -4764,20 +4767,10 @@ export function ProfileView({
                     profile.avatarUrl
                   }
                   name={profile.username}
-                  size={72}
+                  size={64}
                   accentColor={accent}
                 />
-                <div
-                  style={{
-                    fontSize: 12.5,
-                    color: 'var(--text-secondary)',
-                    lineHeight: 1.5,
-                  }}
-                >
-                  Choose a local JPEG, PNG, or WebP image up to 1 MB
-                  (automatically resized), or use a public direct HTTPS image
-                  URL.
-                </div>
+                <span>JPEG, PNG or WebP · up to 1 MB</span>
               </div>
 
               <input
@@ -4796,17 +4789,17 @@ export function ProfileView({
               />
               <button
                 type="button"
-                className="btn-secondary"
+                className="btn-secondary profile-avatar-select"
                 onClick={() => avatarFileInputRef.current?.click()}
                 disabled={saving}
               >
                 <Camera size={15} />
-                {avatarFile ? avatarFile.name : 'Choose local image'}
+                <span>{avatarFile ? avatarFile.name : 'Choose image'}</span>
               </button>
 
               <div className="field-group">
                 <label className="field-label" htmlFor="edit-avatar-url">
-                  Public HTTPS image URL
+                  Or paste image URL
                 </label>
                 <input
                   id="edit-avatar-url"
@@ -4819,10 +4812,7 @@ export function ProfileView({
                   }}
                   placeholder="https://example.com/avatar.webp"
                 />
-                <p className="media-url-help">
-                  Direct JPG, PNG, GIF, WebP, or AVIF image responses work.
-                  Share pages and private links cannot be loaded.
-                </p>
+                <p className="media-url-help">Direct HTTPS image link</p>
               </div>
             </div>
 
@@ -4839,7 +4829,7 @@ export function ProfileView({
                 className="btn-primary"
                 disabled={saving || (!avatarFile && !avatarUrlInput.trim())}
               >
-                {saving ? 'Updating...' : 'Save Avatar'}
+                {saving ? 'Saving...' : 'Save photo'}
               </button>
             </div>
           </form>
@@ -4955,107 +4945,59 @@ export function ProfileView({
           className="sheet-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="BGM Studio"
+          aria-labelledby="profile-bgm-title"
         >
-          <div className="sheet-panel">
+          <div className="sheet-panel profile-bgm-sheet">
             <div className="sheet-header">
-              <h3>Profile BGM Studio</h3>
+              <h3 id="profile-bgm-title">Profile music</h3>
               <button
                 type="button"
                 className="mini-action-btn"
                 onClick={() => setActiveSheet(null)}
+                aria-label="Close profile music"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="sheet-body">
-              <div
-                style={{
-                  padding: 12,
-                  borderRadius: 12,
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--border-subtle)',
-                  fontSize: 12,
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <strong>Pool Quota:</strong> {formatBytes(bgmPoolUsedBytes)} /{' '}
-                {formatBytes(bgmPoolLimitBytes)} (max 1.5 MB per file)
+            <div className="sheet-body profile-bgm-body">
+              <div className="profile-bgm-quota">
+                <span>Storage</span>
+                <strong>
+                  {formatBytes(bgmPoolUsedBytes)} /{' '}
+                  {formatBytes(bgmPoolLimitBytes)}
+                </strong>
+                <small>1.5 MB max per file</small>
               </div>
 
-              <div>
-                <div className="field-label" style={{ marginBottom: 8 }}>
-                  Curated Ambient Presets
-                </div>
-                <div style={{ display: 'grid', gap: 8 }}>
+              <section className="profile-bgm-presets" aria-label="Music presets">
+                <div className="field-label">Presets</div>
+                <div className="profile-bgm-preset-list">
                   {bgmPresets.map((p) => {
                     const selected = profile.bgm?.presetId === p.id;
                     return (
                       <button
                         key={p.id}
                         type="button"
+                        className={`profile-bgm-preset${selected ? ' selected' : ''}`}
+                        aria-pressed={selected}
                         onClick={() => void handleSelectBgmPreset(p)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '11px 13px',
-                          borderRadius: 12,
-                          border: `1px solid ${selected ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
-                          background: selected
-                            ? 'var(--accent-soft)'
-                            : 'var(--bg-surface)',
-                          textAlign: 'left',
-                        }}
                       >
-                        <div>
-                          <div style={{ fontSize: 13.5, fontWeight: 700 }}>
-                            {p.title}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 11.5,
-                              color: 'var(--text-muted)',
-                            }}
-                          >
-                            {p.artist} · {formatBytes(p.sizeBytes)}
-                          </div>
-                        </div>
-                        {selected && <Check size={16} color="#a991ff" />}
+                        <span>{p.title}</span>
+                        {selected && <Check size={16} aria-hidden="true" />}
                       </button>
                     );
                   })}
                 </div>
-              </div>
+              </section>
 
               <form
                 onSubmit={handleCustomBgm}
-                style={{
-                  display: 'grid',
-                  gap: 10,
-                  paddingTop: 8,
-                  borderTop: '1px solid var(--border-subtle)',
-                }}
+                className="profile-bgm-custom"
               >
-                <div className="field-label">Track details</div>
-                <input
-                  className="input"
-                  placeholder="Track title"
-                  value={customBgmTitle}
-                  onChange={(e) => setCustomBgmTitle(e.target.value)}
-                />
-                <input
-                  className="input"
-                  placeholder="Artist"
-                  value={customBgmArtist}
-                  onChange={(e) => setCustomBgmArtist(e.target.value)}
-                />
                 <label className="profile-upload-label profile-bgm-upload">
                   <Music size={15} />
-                  <span>
-                    Upload local audio (MP3, M4A, Ogg, WAV, or WebM, max 1.5 MB)
-                  </span>
+                  <span>Upload audio · 1.5 MB max</span>
                   <input
                     type="file"
                     accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.wav,.webm"
@@ -5068,26 +5010,29 @@ export function ProfileView({
                   />
                 </label>
                 <p className="media-url-help">
-                  Local and linked tracks must play in your browser and be
-                  between 5 seconds and 10 minutes.
+                  MP3, M4A, Ogg, WAV or WebM · 5 sec–10 min
                 </p>
-                <div className="field-label">Or attach a public audio URL</div>
+                <label
+                  className="field-label"
+                  htmlFor="profile-bgm-audio-url"
+                >
+                  Or paste a direct audio URL
+                </label>
                 <input
+                  id="profile-bgm-audio-url"
                   className="input"
                   type="url"
                   placeholder="https://example.com/track.mp3"
                   value={customBgmUrl}
                   onChange={(e) => setCustomBgmUrl(e.target.value.trim())}
                   inputMode="url"
-                  required
                 />
-                <p className="media-url-help">
-                  Use a direct public HTTPS audio file URL (MP3, M4A/AAC, Ogg,
-                  WAV, or WebM where supported). Streaming/share pages are not
-                  supported.
-                </p>
-                <button type="submit" className="btn-secondary">
-                  Attach Custom Track
+                <button
+                  type="submit"
+                  className="btn-secondary"
+                  disabled={saving || !customBgmUrl.trim()}
+                >
+                  {saving ? 'Saving…' : 'Use audio URL'}
                 </button>
               </form>
             </div>

@@ -1202,9 +1202,7 @@ export function StaffConsoleView({
           <div className="staff-console-hero-copy">
             <div className="staff-console-hero-meta">
               <RoleBadge role={session.user.role} />
-              <span className="staff-console-verified">
-                Backend verified
-              </span>
+              <span className="staff-console-eyebrow">STAFF OVERVIEW</span>
             </div>
             <h2 className="staff-console-title">
               {isOwner
@@ -1219,17 +1217,26 @@ export function StaffConsoleView({
                         ? 'DJ Command Center'
                         : 'Moderator Command Center'}
             </h2>
+            <p className="staff-console-subtitle">
+              Community care, moderation, and live activity
+            </p>
           </div>
 
           <div className="staff-console-metrics">
             <div className="staff-console-stat">
-              <span>Open reports</span>
+              <span className="staff-console-stat-label">
+                <Flag size={12} aria-hidden="true" />
+                Open reports
+              </span>
               <strong>
                 {data.reports.filter((r) => r.status === 'open').length}
               </strong>
             </div>
             <div className="staff-console-stat">
-              <span>Online</span>
+              <span className="staff-console-stat-label">
+                <Users size={12} aria-hidden="true" />
+                Online now
+              </span>
               <strong>{data.onlineUsers.length}</strong>
             </div>
           </div>
