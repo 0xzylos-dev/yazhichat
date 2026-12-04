@@ -24,11 +24,7 @@ import {
 import { publicRoom } from '../realtime/publicRoom.js';
 import { processPublicMessageSend } from '../realtime/publicSend.js';
 import { dataStore } from '../store/dataStore.js';
-import {
-  BGM_PRESETS,
-  GIF_CATALOG,
-  STICKER_CATALOG,
-} from '../store/seedData.js';
+import { GIF_CATALOG, STICKER_CATALOG } from '../store/seedData.js';
 import { SlidingWindowLimiter } from '../domain/security.js';
 import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
 import type { MediaMetadataItem } from '../domain/types.js';
@@ -148,7 +144,6 @@ export function createChatRouter(io: Server): Router {
       siteSettings: dataStore.getSiteSettings(),
       stickers: STICKER_CATALOG,
       gifs: GIF_CATALOG,
-      bgmPresets: BGM_PRESETS,
       bufferCapacity: 500,
     });
   });

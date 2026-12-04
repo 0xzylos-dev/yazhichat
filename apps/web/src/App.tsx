@@ -65,7 +65,6 @@ import {
 } from './lib/sound';
 import type {
   AppPage,
-  BgmPreset,
   FriendDirectoryResponse,
   GiftRecord,
   ModerationWarningNotification,
@@ -270,7 +269,6 @@ export function App() {
   );
   const [siteSettingsLoaded, setSiteSettingsLoaded] = useState(false);
   const [stickers, setStickers] = useState<StickerPackItem[]>([]);
-  const [bgmPresets, setBgmPresets] = useState<BgmPreset[]>([]);
 
   const [profileTargetId, setProfileTargetId] = useState<string>('');
   const [pmInitialPeerId, setPmInitialPeerId] = useState<string | null>(null);
@@ -1066,7 +1064,6 @@ export function App() {
       onlineUsers: OnlineUserPresence[];
       siteSettings: SiteSettingsData;
       stickers: StickerPackItem[];
-      bgmPresets: BgmPreset[];
     }>('/api/chat/bootstrap')
       .then((boot) => {
         setMessages(boot.messages);
@@ -1074,7 +1071,6 @@ export function App() {
         setSiteSettings(boot.siteSettings);
         setSiteSettingsLoaded(true);
         setStickers(boot.stickers);
-        setBgmPresets(boot.bgmPresets);
         setApiOnline(true);
         if (boot.siteSettings.maintenanceMode) {
           setAllUsers([]);
@@ -2484,7 +2480,6 @@ export function App() {
           <ProfileView
             session={session}
             targetUserId={profileTargetId || session.user.id}
-            bgmPresets={bgmPresets}
             onlineUsers={onlineUsers}
             onCloseProfile={() => {
               setProfileTargetId(session.user.id);

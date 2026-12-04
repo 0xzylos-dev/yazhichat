@@ -144,7 +144,6 @@ const UserSchema = new Schema(
       url: { type: String },
       sizeBytes: { type: Number },
       durationSec: { type: Number },
-      presetId: { type: String },
     },
     unlockedAchievements: { type: [String], default: [] },
     claimedAchievementIds: { type: [String], default: [] },

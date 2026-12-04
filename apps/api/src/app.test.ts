@@ -24,6 +24,7 @@ import {
 import {
   DataStore,
   dataStore,
+  createUserPersistenceUpdate,
   mergeAchievementsWithDefaults,
 } from './store/dataStore.js';
 import {
@@ -79,6 +80,17 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(merged.map(({ id }) => id)).toEqual(
       expect.arrayContaining(SEED_ACHIEVEMENTS.map(({ id }) => id)),
     );
+  });
+
+  it('unsets profile music from MongoDB when a user no longer has BGM', () => {
+    const user = createSeedUsers()[0];
+    if (!user) throw new Error('Expected a seeded user');
+    delete user.bgm;
+
+    const { update } = createUserPersistenceUpdate(user);
+
+    expect(update.$unset?.bgm).toBe(1);
+    expect(update.$set).not.toHaveProperty('bgm');
   });
 
   it('migrates saved permission matrices for Patrol and kick permissions', () => {
@@ -3336,7 +3348,7 @@ describe('YazhiChat API architecture & permissions', () => {
     ).toBe(readAt);
   });
 
-  it('enforces BGM 3 MB limit and Ranked+ eligibility', async () => {
+  it('requires Ranked+ eligibility for profile BGM and does not count external links', async () => {
     const regLogin = await request(app)
       .post('/api/auth/login')
       .send({ username: 'mira', password: 'YazhiDemo!2026' });
@@ -3353,16 +3365,17 @@ describe('YazhiChat API architecture & permissions', () => {
       .send({ username: 'kaito', password: 'YazhiDemo!2026' });
     const rankedToken = rankedLogin.body.token as string;
 
-    const oversizedBgm = await request(app)
+    const linkedBgm = await request(app)
       .post('/api/users/me/bgm')
       .set('Authorization', `Bearer ${rankedToken}`)
       .send({
-        title: 'Huge',
+        title: 'External track',
         artist: 'Me',
         url: 'https://cdn.example.com/huge.mp3',
         sizeBytes: 5 * 1024 * 1024,
       });
-    expect(oversizedBgm.status).toBe(413);
+    expect(linkedBgm.status).toBe(200);
+    expect(linkedBgm.body.user.bgm.sizeBytes).toBe(0);
   });
 
   it('stores, serves, and removes uploaded profile audio', async () => {
@@ -3370,6 +3383,26 @@ describe('YazhiChat API architecture & permissions', () => {
       .post('/api/auth/login')
       .send({ username: 'zylos', password: '1234567890' });
     const token = login.body.token as string;
+    const directTrack = await request(app)
+      .post('/api/users/me/bgm')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Remote Track',
+        artist: 'Test Artist',
+        url: 'https://cdn.example.com/remote.mp3',
+        durationSec: 30,
+      });
+    expect(directTrack.status).toBe(200);
+    expect(directTrack.body.user.bgm.url).toBe(
+      'https://cdn.example.com/remote.mp3',
+    );
+    expect(directTrack.body.user.bgm.sizeBytes).toBe(0);
+    const remoteMetadata = dataStore.listOwnerMediaMetadata(
+      login.body.user.id as string,
+      'bgm',
+    )[0];
+    expect(remoteMetadata).toBeDefined();
+
     const mp3Header = Buffer.from([
       0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
     ]);
@@ -3410,6 +3443,10 @@ describe('YazhiChat API architecture & permissions', () => {
       .send(mp3Header);
     expect(uploaded.status).toBe(200);
     expect(uploaded.body.user.bgm.title).toBe('Local Track');
+    expect(dataStore.getMediaMetadataById(remoteMetadata!.id)).toBeUndefined();
+    expect(
+      dataStore.listOwnerMediaMetadata(login.body.user.id, 'bgm'),
+    ).toHaveLength(1);
 
     const audioUrl = uploaded.body.user.bgm.url as string;
     if (audioUrl.startsWith('/api/users/bgm/')) {
@@ -3417,6 +3454,32 @@ describe('YazhiChat API architecture & permissions', () => {
       expect(served.status).toBe(200);
       expect(served.headers['content-type']).toContain('audio/mpeg');
       expect(served.body).toEqual(mp3Header);
+    }
+
+    const localMetadata = dataStore.listOwnerMediaMetadata(
+      login.body.user.id,
+      'bgm',
+    )[0];
+    expect(localMetadata).toBeDefined();
+    const replacedByUrl = await request(app)
+      .post('/api/users/me/bgm')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Replacement Track',
+        artist: 'Test Artist',
+        url: 'https://cdn.example.com/replacement.mp3',
+        durationSec: 45,
+      });
+    expect(replacedByUrl.status).toBe(200);
+    expect(replacedByUrl.body.user.bgm.url).toBe(
+      'https://cdn.example.com/replacement.mp3',
+    );
+    expect(dataStore.getMediaMetadataById(localMetadata!.id)).toBeUndefined();
+    expect(
+      dataStore.listOwnerMediaMetadata(login.body.user.id, 'bgm'),
+    ).toHaveLength(1);
+    if (audioUrl.startsWith('/api/users/bgm/')) {
+      expect((await request(app).get(audioUrl)).status).toBe(404);
     }
 
     const removed = await request(app)

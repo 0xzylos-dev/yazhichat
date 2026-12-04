@@ -457,6 +457,7 @@ export function createUserPersistenceUpdate(user: UserRecord): {
     'restrictedUntil',
     'kickedUntil',
     'restrictionReason',
+    'bgm',
   ] as const;
 
   for (const field of moderationFields) {
@@ -525,8 +526,30 @@ export class DataStore {
     } else {
       this.seedMemory();
     }
+    await this.removeLegacyPresetBgms();
     await this.refreshAchievementProgress();
     await this.initializeRankedActivity();
+  }
+
+  private async removeLegacyPresetBgms(): Promise<void> {
+    const presetUsers = [...this.users.values()].filter((user) =>
+      user.bgm?.url.startsWith('preset://'),
+    );
+    for (const user of presetUsers) {
+      await this.updateUser(user.id, (current) => {
+        delete current.bgm;
+      });
+    }
+
+    const presetMedia = this.mediaItems.filter(
+      (item) =>
+        item.mediaType === 'bgm' &&
+        item.status === 'active' &&
+        item.url.startsWith('preset://'),
+    );
+    for (const item of presetMedia) {
+      await this.removeMediaMetadata(item.id, item.ownerId);
+    }
   }
 
   getStorageMode(): 'memory' | 'mongodb' {

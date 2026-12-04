@@ -60,7 +60,6 @@ import {
 } from '../types';
 import type {
   AchievementDef,
-  BgmPreset,
   ChatTextFont,
   PublicUserSummary,
   GiftCatalogItem,
@@ -80,7 +79,6 @@ import { UserRankBadge } from './UserRankBadge';
 interface ProfileViewProps {
   session: SessionState;
   targetUserId: string;
-  bgmPresets: BgmPreset[];
   onlineUsers: OnlineUserPresence[];
   onCloseProfile: () => void;
   onOpenProfile: (userId: string) => void;
@@ -595,7 +593,6 @@ function verifyRemoteAudio(url: string): Promise<number> {
 export function ProfileView({
   session,
   targetUserId,
-  bgmPresets,
   onlineUsers,
   onCloseProfile,
   onOpenProfile,
@@ -1198,17 +1195,11 @@ export function ProfileView({
 
   useEffect(() => {
     if (!profile?.bgm || !session.preferences?.autoPlayProfileBgm) return;
-    const preset = bgmPresets.find((item) => item.id === profile.bgm?.presetId);
-    startBgmPlayback(profile.bgm.url, preset?.freqHz ?? 220);
+    startBgmPlayback(resolveAssetUrl(profile.bgm.url));
     setBgmPlaying(true);
     // The target-profile effect stops playback when leaving the profile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    profile?.id,
-    profile?.bgm?.url,
-    session.preferences?.autoPlayProfileBgm,
-    bgmPresets,
-  ]);
+  }, [profile?.id, profile?.bgm?.url, session.preferences?.autoPlayProfileBgm]);
 
   function openBioSheet(section: ProfileEditSection = 'identity') {
     if (!profile) return;
@@ -1230,8 +1221,7 @@ export function ProfileView({
       stopBgmPlayback();
       setBgmPlaying(false);
     } else {
-      const preset = bgmPresets.find((p) => p.id === profile.bgm?.presetId);
-      startBgmPlayback(profile.bgm.url, preset?.freqHz ?? 220);
+      startBgmPlayback(resolveAssetUrl(profile.bgm.url));
       setBgmPlaying(true);
     }
   }
@@ -1495,34 +1485,6 @@ export function ProfileView({
     }
   }
 
-  async function handleSelectBgmPreset(preset: BgmPreset) {
-    try {
-      const res = await apiRequest<{
-        user: PublicUserSummary;
-        bgmPoolUsedBytes: number;
-      }>('/api/users/me/bgm', {
-        method: 'POST',
-        token: session.token,
-        body: {
-          presetId: preset.id,
-          title: preset.title,
-          artist: preset.artist,
-          sizeBytes: preset.sizeBytes,
-          durationSec: preset.durationSec,
-        },
-      });
-      setProfile(res.user);
-      setBgmPoolUsedBytes(res.bgmPoolUsedBytes);
-      onUserUpdated(res.user);
-      onNotify(`BGM set to "${preset.title}"`);
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Could not update BGM',
-        'error',
-      );
-    }
-  }
-
   async function handleCustomBgm(e: React.FormEvent) {
     e.preventDefault();
     if (!customBgmUrl.trim()) {
@@ -1544,7 +1506,6 @@ export function ProfileView({
           title,
           artist: session.user.username,
           url,
-          sizeBytes: 2_100_000,
           durationSec,
         },
       });
@@ -4967,34 +4928,10 @@ export function ProfileView({
                   {formatBytes(bgmPoolUsedBytes)} /{' '}
                   {formatBytes(bgmPoolLimitBytes)}
                 </strong>
-                <small>1.5 MB max per file</small>
+                <small>1.5 MB max for uploads</small>
               </div>
 
-              <section className="profile-bgm-presets" aria-label="Music presets">
-                <div className="field-label">Presets</div>
-                <div className="profile-bgm-preset-list">
-                  {bgmPresets.map((p) => {
-                    const selected = profile.bgm?.presetId === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={`profile-bgm-preset${selected ? ' selected' : ''}`}
-                        aria-pressed={selected}
-                        onClick={() => void handleSelectBgmPreset(p)}
-                      >
-                        <span>{p.title}</span>
-                        {selected && <Check size={16} aria-hidden="true" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-
-              <form
-                onSubmit={handleCustomBgm}
-                className="profile-bgm-custom"
-              >
+              <form onSubmit={handleCustomBgm} className="profile-bgm-custom">
                 <label className="profile-upload-label profile-bgm-upload">
                   <Music size={15} />
                   <span>Upload audio · 1.5 MB max</span>
@@ -5012,10 +4949,10 @@ export function ProfileView({
                 <p className="media-url-help">
                   MP3, M4A, Ogg, WAV or WebM · 5 sec–10 min
                 </p>
-                <label
-                  className="field-label"
-                  htmlFor="profile-bgm-audio-url"
-                >
+                <p className="media-url-help">
+                  A new upload or URL replaces your current profile music.
+                </p>
+                <label className="field-label" htmlFor="profile-bgm-audio-url">
                   Or paste a direct audio URL
                 </label>
                 <input

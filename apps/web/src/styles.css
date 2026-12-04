@@ -8659,42 +8659,6 @@ button.community-feed-profile-link {
   font-size: 11px;
 }
 
-.profile-bgm-presets {
-  display: grid;
-  gap: 7px;
-}
-
-.profile-bgm-preset-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
-  gap: 7px;
-}
-
-.profile-bgm-preset {
-  display: flex;
-  min-width: 0;
-  min-height: 44px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 11px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  background: rgb(255 255 255 / 78%);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  text-align: left;
-  cursor: pointer;
-}
-
-.profile-bgm-preset.selected {
-  border-color: var(--border-accent);
-  background: var(--accent-soft);
-  color: var(--accent-primary);
-}
-
 .profile-bgm-custom {
   display: grid;
   gap: 8px;

@@ -985,42 +985,6 @@ export const GIF_CATALOG: GifCatalogItem[] = [
   },
 ];
 
-export interface BgmPreset {
-  id: string;
-  title: string;
-  artist: string;
-  durationSec: number;
-  sizeBytes: number;
-  freqHz: number;
-}
-
-export const BGM_PRESETS: BgmPreset[] = [
-  {
-    id: 'bgm_velvet',
-    title: 'Velvet Horizon',
-    artist: 'Yazhi Audio Lab',
-    durationSec: 142,
-    sizeBytes: 1_920_000,
-    freqHz: 220,
-  },
-  {
-    id: 'bgm_amethyst',
-    title: 'Amethyst Rain',
-    artist: 'Nocturne Collective',
-    durationSec: 178,
-    sizeBytes: 2_450_000,
-    freqHz: 261.63,
-  },
-  {
-    id: 'bgm_stargaze',
-    title: 'Stargaze Lo-Fi',
-    artist: 'Kaito Beats',
-    durationSec: 124,
-    sizeBytes: 1_640_000,
-    freqHz: 293.66,
-  },
-];
-
 export function createSeedUsers(): UserRecord[] {
   const now = new Date();
   const today = now.toISOString().slice(0, 10);
@@ -1055,15 +1019,6 @@ export function createSeedUsers(): UserRecord[] {
         gifsShared: 1185,
         validMessages: 4390,
         rankingPoints: 22850,
-        bgm: {
-          title: 'Velvet Horizon',
-          artist: 'Yazhi Audio Lab',
-          objectKey: 'bgm/usr_owner/velvet-horizon.mp3',
-          url: 'preset://bgm_velvet',
-          sizeBytes: 1_920_000,
-          durationSec: 142,
-          presetId: 'bgm_velvet',
-        },
         unlockedAchievements: [
           'likes_100',
           'likes_1000',
@@ -1110,15 +1065,6 @@ export function createSeedUsers(): UserRecord[] {
         gifsShared: 540,
         validMessages: 2650,
         rankingPoints: 11900,
-        bgm: {
-          title: 'Amethyst Rain',
-          artist: 'Nocturne Collective',
-          objectKey: 'bgm/usr_admin/amethyst-rain.mp3',
-          url: 'preset://bgm_amethyst',
-          sizeBytes: 2_450_000,
-          durationSec: 178,
-          presetId: 'bgm_amethyst',
-        },
         unlockedAchievements: [
           'likes_100',
           'likes_1000',
@@ -1163,15 +1109,6 @@ export function createSeedUsers(): UserRecord[] {
         gifsShared: 310,
         validMessages: 1940,
         rankingPoints: 6850,
-        bgm: {
-          title: 'Stargaze Lo-Fi',
-          artist: 'Kaito Beats',
-          objectKey: 'bgm/usr_mod/stargaze-lofi.mp3',
-          url: 'preset://bgm_stargaze',
-          sizeBytes: 1_640_000,
-          durationSec: 124,
-          presetId: 'bgm_stargaze',
-        },
         unlockedAchievements: [
           'likes_100',
           'likes_1000',
@@ -1215,15 +1152,6 @@ export function createSeedUsers(): UserRecord[] {
         gifsShared: 820,
         validMessages: 3180,
         rankingPoints: 16200,
-        bgm: {
-          title: 'Stargaze Lo-Fi',
-          artist: 'Kaito Beats',
-          objectKey: 'bgm/usr_ranked/stargaze-lofi.mp3',
-          url: 'preset://bgm_stargaze',
-          sizeBytes: 1_640_000,
-          durationSec: 124,
-          presetId: 'bgm_stargaze',
-        },
         unlockedAchievements: [
           'likes_100',
           'likes_1000',

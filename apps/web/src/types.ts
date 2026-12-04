@@ -224,7 +224,6 @@ export interface BgmInfo {
   url: string;
   sizeBytes: number;
   durationSec: number;
-  presetId?: string;
 }
 
 export interface PublicUserSummary {
@@ -544,15 +543,6 @@ export interface GifCatalogItem {
   title: string;
   tags: string[];
   url: string;
-}
-
-export interface BgmPreset {
-  id: string;
-  title: string;
-  artist: string;
-  durationSec: number;
-  sizeBytes: number;
-  freqHz: number;
 }
 
 export interface SiteSettingsData {

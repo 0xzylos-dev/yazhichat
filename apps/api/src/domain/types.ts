@@ -318,7 +318,6 @@ export interface UserRecord {
     url: string;
     sizeBytes: number;
     durationSec: number;
-    presetId?: string;
   };
   unlockedAchievements: string[];
   claimedAchievementIds?: string[];

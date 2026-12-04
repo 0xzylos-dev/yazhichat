@@ -23,7 +23,6 @@ import {
 } from '../middleware/auth.js';
 import { publicRoom } from '../realtime/publicRoom.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
-import { BGM_PRESETS } from '../store/seedData.js';
 import {
   deleteStoredProfileAvatar,
   deleteStoredProfileBgm,
@@ -163,22 +162,13 @@ const avatarSchema = z.object({
 
 const bgmSchema = z
   .object({
-    presetId: z.string().optional(),
     title: z.string().trim().min(1).max(80),
     artist: z.string().trim().min(1).max(80),
-    url: z.string().trim().url().max(2048).optional(),
-    sizeBytes: z.number().int().min(1),
+    url: z.string().trim().url().max(2048),
     durationSec: z.number().int().min(5).max(600).default(150),
   })
   .superRefine((data, context) => {
-    if (!data.presetId && !data.url) {
-      context.addIssue({
-        code: 'custom',
-        path: ['url'],
-        message: 'A direct HTTPS audio URL is required for custom tracks',
-      });
-    }
-    if (data.url && !isSafeHttpsUrl(data.url)) {
+    if (!isSafeHttpsUrl(data.url)) {
       context.addIssue({
         code: 'custom',
         path: ['url'],
@@ -1601,39 +1591,14 @@ export function createUsersRouter(io: Server): Router {
       }
 
       const rewardConfig = dataStore.getRewardConfig();
-      const preset = parsed.data.presetId
-        ? BGM_PRESETS.find((p) => p.id === parsed.data.presetId)
-        : undefined;
-      const externalUrl = parsed.data.url;
-      if (parsed.data.presetId && !preset) {
-        res.status(400).json({ error: 'Choose a valid BGM preset' });
-        return;
-      }
-      if (!preset && !externalUrl) {
-        res.status(400).json({
-          error: 'A direct HTTPS audio URL is required for custom tracks',
-        });
-        return;
-      }
-
-      const sizeBytes = preset ? preset.sizeBytes : parsed.data.sizeBytes;
-      const maxBgmBytes = Math.min(
-        rewardConfig.maxBgmBytes,
-        MAX_PROFILE_BGM_BYTES,
-      );
-      if (sizeBytes > maxBgmBytes) {
-        res.status(413).json({
-          error: `BGM file exceeds maximum ${maxBgmBytes / 1024 / 1024} MB limit per eligible account`,
-        });
-        return;
-      }
-
       const currentUser = dataStore.getUserById(auth.sub);
       if (!currentUser) {
         res.status(404).json({ error: 'Account not found' });
         return;
       }
 
+      const resolvedUrl = parsed.data.url;
+      const sizeBytes = 0;
       const previousMedia = dataStore.listOwnerMediaMetadata(auth.sub, 'bgm');
       const currentPoolUsage = dataStore.getBgmPoolUsageBytes();
       const existingOwnerBytes = currentUser.bgm?.sizeBytes ?? 0;
@@ -1646,26 +1611,13 @@ export function createUsersRouter(io: Server): Router {
       }
 
       const objectKey = `bgm/${auth.sub}/${randomUUID().slice(0, 8)}.mp3`;
-      let resolvedUrl: string;
-      if (preset) {
-        resolvedUrl = `preset://${preset.id}`;
-      } else if (externalUrl) {
-        resolvedUrl = externalUrl;
-      } else {
-        res.status(400).json({
-          error: 'A direct HTTPS audio URL is required for custom tracks',
-        });
-        return;
-      }
-
       const bgmEntry = {
-        title: preset ? preset.title : parsed.data.title,
-        artist: preset ? preset.artist : parsed.data.artist,
+        title: parsed.data.title,
+        artist: parsed.data.artist,
         objectKey,
         url: resolvedUrl,
         sizeBytes,
-        durationSec: preset ? preset.durationSec : parsed.data.durationSec,
-        presetId: preset?.id,
+        durationSec: parsed.data.durationSec,
       };
 
       const updated = await dataStore.updateUser(auth.sub, (u) => {

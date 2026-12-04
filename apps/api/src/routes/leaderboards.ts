@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
-import { BGM_PRESETS } from '../store/seedData.js';
 
 const querySchema = z.object({
   category: z
@@ -68,7 +67,6 @@ export function createLeaderboardsRouter(): Router {
           achievements,
           claimedAchievementIds: [],
           bgmPoolUsedBytes,
-          bgmPresets: BGM_PRESETS,
         });
         return;
       }
@@ -97,7 +95,6 @@ export function createLeaderboardsRouter(): Router {
         achievements,
         claimedAchievementIds: user.claimedAchievementIds ?? [],
         bgmPoolUsedBytes,
-        bgmPresets: BGM_PRESETS,
       });
     },
   );

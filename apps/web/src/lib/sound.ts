@@ -1,10 +1,7 @@
-// Synthesized Web Audio sound notifications and Ranked BGM ambient player
+// Synthesized Web Audio sound notifications and profile BGM playback
 
 let audioCtx: AudioContext | null = null;
-let bgmOscillators: OscillatorNode[] = [];
-let bgmMasterGain: GainNode | null = null;
 let bgmAudioEl: HTMLAudioElement | null = null;
-let bgmTimer: number | null = null;
 
 function ensureContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -136,27 +133,6 @@ export function playLoungeReplyChime(): void {
 }
 
 export function stopBgmPlayback(): void {
-  if (bgmTimer !== null) {
-    window.clearInterval(bgmTimer);
-    bgmTimer = null;
-  }
-  for (const osc of bgmOscillators) {
-    try {
-      osc.stop();
-      osc.disconnect();
-    } catch {
-      // ignore already stopped
-    }
-  }
-  bgmOscillators = [];
-  if (bgmMasterGain) {
-    try {
-      bgmMasterGain.disconnect();
-    } catch {
-      // ignore
-    }
-    bgmMasterGain = null;
-  }
   if (bgmAudioEl) {
     bgmAudioEl.pause();
     bgmAudioEl.src = '';
@@ -164,53 +140,14 @@ export function stopBgmPlayback(): void {
   }
 }
 
-export function startBgmPlayback(url: string, baseFreqHz = 220): void {
+export function startBgmPlayback(url: string): void {
   stopBgmPlayback();
 
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    bgmAudioEl = new Audio(url);
-    bgmAudioEl.loop = true;
-    bgmAudioEl.volume = 0.35;
-    void bgmAudioEl.play().catch(() => undefined);
-    return;
-  }
+  const audioUrl = new URL(url, window.location.origin);
+  if (audioUrl.protocol !== 'http:' && audioUrl.protocol !== 'https:') return;
 
-  // Ambient generative pad for preset:// BGM tracks
-  const ctx = ensureContext();
-  if (!ctx) return;
-
-  const master = ctx.createGain();
-  master.gain.setValueAtTime(0.04, ctx.currentTime);
-  master.connect(ctx.destination);
-  bgmMasterGain = master;
-
-  const ratios = [1, 1.25, 1.5, 1.875]; // Major 7th ambient pad
-  const oscs = ratios.map((ratio, idx) => {
-    const osc = ctx.createOscillator();
-    osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
-    osc.frequency.setValueAtTime(baseFreqHz * ratio, ctx.currentTime);
-    const localGain = ctx.createGain();
-    localGain.gain.setValueAtTime(0.28 / (idx + 1), ctx.currentTime);
-    osc.connect(localGain);
-    localGain.connect(master);
-    osc.start();
-    return osc;
-  });
-  bgmOscillators = oscs;
-
-  let step = 0;
-  const progressions = [1, 0.89, 1.12, 0.94];
-  bgmTimer = window.setInterval(() => {
-    if (!audioCtx || bgmOscillators.length === 0) return;
-    step = (step + 1) % progressions.length;
-    const mult = progressions[step] ?? 1;
-    bgmOscillators.forEach((osc, idx) => {
-      const ratio = ratios[idx] ?? 1;
-      osc.frequency.setTargetAtTime(
-        baseFreqHz * ratio * mult,
-        audioCtx!.currentTime,
-        0.4,
-      );
-    });
-  }, 3200);
+  bgmAudioEl = new Audio(audioUrl.toString());
+  bgmAudioEl.loop = true;
+  bgmAudioEl.volume = 0.35;
+  void bgmAudioEl.play().catch(() => undefined);
 }
