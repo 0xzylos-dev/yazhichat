@@ -504,9 +504,25 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(boot.body.bufferCapacity).toBe(500);
     expect(Array.isArray(boot.body.messages)).toBe(true);
     expect(boot.body.messages.length).toBeGreaterThan(0);
-    const nocturneStickerUrl = boot.body.stickers[0].url as string;
+    const stickers = boot.body.stickers as Array<{
+      pack: string;
+      url: string;
+    }>;
     expect(
-      decodeURIComponent(nocturneStickerUrl.split(',')[1] ?? ''),
+      [...new Set(stickers.map((sticker) => sticker.pack))].slice(0, 3),
+    ).toEqual(['Sticker Pack 1', 'Sticker Pack 2', 'Nocturne']);
+    expect(
+      stickers.filter((sticker) => sticker.pack === 'Sticker Pack 1'),
+    ).toHaveLength(120);
+    expect(
+      stickers.filter((sticker) => sticker.pack === 'Sticker Pack 2'),
+    ).toHaveLength(120);
+    const nocturneStickerUrl = stickers.find(
+      (sticker) => sticker.pack === 'Nocturne',
+    )?.url;
+    expect(nocturneStickerUrl).toBeDefined();
+    expect(
+      decodeURIComponent(nocturneStickerUrl?.split(',')[1] ?? ''),
     ).toContain('fill="#29243a"');
   });
 

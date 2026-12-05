@@ -656,7 +656,7 @@ function makeStickerSvg(
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-export const STICKER_CATALOG: StickerPackItem[] = [
+const NOCTURNE_STICKERS: StickerPackItem[] = [
   {
     id: 'stk_yazhi_spark',
     pack: 'Nocturne',
@@ -897,6 +897,30 @@ export const STICKER_CATALOG: StickerPackItem[] = [
     url: makeStickerSvg('🎭', 'PLOT TWIST', '#c4b5fd', '#7c3aed'),
     accent: '#c4b5fd',
   },
+];
+
+const STATIC_STICKER_PACKS = [
+  { slug: 'stickerpack1', label: 'Sticker Pack 1', accent: '#a991ff' },
+  { slug: 'stickerpack2', label: 'Sticker Pack 2', accent: '#38bdf8' },
+] as const;
+
+const STATIC_STICKERS_PER_PACK = 120;
+
+export const STICKER_CATALOG: StickerPackItem[] = [
+  ...STATIC_STICKER_PACKS.flatMap((pack) =>
+    Array.from({ length: STATIC_STICKERS_PER_PACK }, (_, index) => {
+      const number = String(index + 1).padStart(3, '0');
+      return {
+        id: `stk_${pack.slug}_${number}`,
+        pack: pack.label,
+        label: `${pack.label} ${number}`,
+        code: `:${pack.slug}_${number}:`,
+        url: `/stickers/${pack.slug}/${number}.webp`,
+        accent: pack.accent,
+      };
+    }),
+  ),
+  ...NOCTURNE_STICKERS,
 ];
 
 export interface GifCatalogItem {

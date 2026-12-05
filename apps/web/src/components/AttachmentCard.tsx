@@ -133,6 +133,8 @@ export function AttachmentCard({
         className={`sticker-attachment${inline ? ' inline-sticker-attachment' : ''}`}
         src={stickerUrl}
         alt="Sticker"
+        loading="lazy"
+        decoding="async"
       />,
     );
   }

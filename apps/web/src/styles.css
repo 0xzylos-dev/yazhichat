@@ -3552,6 +3552,41 @@ a:hover {
   margin-top: auto;
 }
 
+.lounge-join-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 5px 0;
+  padding: 8px 11px;
+  border: 1px solid rgb(71 118 181 / 24%);
+  border-left: 3px solid var(--accent-primary);
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgb(71 118 181 / 12%), rgb(71 118 181 / 4%));
+  color: var(--text-secondary);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.lounge-join-notice > svg {
+  color: var(--accent-primary);
+  flex: 0 0 auto;
+}
+
+.lounge-join-notice-user {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lounge-join-notice-user:hover,
+.lounge-join-notice-user:focus-visible {
+  text-decoration: underline;
+}
+
 .message-card {
   position: relative;
   display: flex;
@@ -5751,25 +5786,29 @@ button.community-feed-profile-link {
 }
 
 .sticker-pack-tabs {
-  display: flex;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
   margin: 0 0 8px;
-  overflow-x: auto;
-  padding: 2px 0;
-  scrollbar-width: thin;
+  width: 100%;
 }
 
 .sticker-pack-tab {
-  min-height: 28px;
-  flex: 0 0 auto;
-  padding: 0 10px;
+  display: flex;
+  min-width: 0;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: 10px;
   background: #fff;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 10px;
-  font-weight: 650;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .sticker-pack-tab[aria-pressed='true'] {
@@ -5778,9 +5817,32 @@ button.community-feed-profile-link {
   color: var(--accent-primary);
 }
 
+.sticker-pack-tab-icon {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+}
+
+.sticker-pack-tab-giphy-icon {
+  display: block;
+  width: 20px;
+  height: 20px;
+  object-fit: cover;
+  object-position: center;
+}
+
 .sticker-pack-tab:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
+}
+
+.sticker-pack-swipe-area {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  touch-action: pan-y;
 }
 
 .sticker-choice {
@@ -5829,7 +5891,7 @@ button.community-feed-profile-link {
   flex: 1;
 }
 
-.giphy-stickers-popover > .sticker-grid {
+.sticker-pack-swipe-area > .sticker-grid {
   min-height: 0;
   flex: 1;
   align-content: start;

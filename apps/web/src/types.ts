@@ -217,6 +217,12 @@ export interface PublicMessage {
   createdAt: string;
 }
 
+export interface PublicJoinNotice {
+  id: string;
+  username: string;
+  joinedAt: string;
+}
+
 export interface BgmInfo {
   title: string;
   artist: string;

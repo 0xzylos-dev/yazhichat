@@ -32,6 +32,19 @@ import {
 const likeLimiter = new SlidingWindowLimiter();
 const staffRoomMessageLimiter = new SlidingWindowLimiter();
 
+function broadcastPublicJoinNotice(
+  io: Server,
+  socket: Socket,
+  username: string,
+): void {
+  const joinedAt = new Date().toISOString();
+  io.to('public').emit('public:user_joined', {
+    id: `${socket.id}:${joinedAt}`,
+    username,
+    joinedAt,
+  });
+}
+
 interface AuthedSocket extends Socket {
   data: {
     session?: SessionTokenPayload;
@@ -130,6 +143,7 @@ export function attachSocketGateway(io: Server): void {
 
         publicRoom.registerSocket(socket.id, presence);
         io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+        broadcastPublicJoinNotice(io, socket, presence.username);
       }
 
       if (staffRoomAllowed) {
@@ -174,6 +188,7 @@ export function attachSocketGateway(io: Server): void {
         };
         publicRoom.registerSocket(socket.id, presence);
         io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+        broadcastPublicJoinNotice(io, socket, presence.username);
       }
       socket.emit('public:history', publicRoom.getMessages());
       socket.emit('presence:update', publicRoom.listOnlineUsers());

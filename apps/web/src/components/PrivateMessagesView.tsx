@@ -56,7 +56,10 @@ import type {
   StickerPackItem,
 } from '../types';
 import { AttachmentCard } from './AttachmentCard';
-import { StickerPackTabs } from './StickerPackTabs';
+import {
+  StickerPackSwipeArea,
+  StickerPackTabs,
+} from './StickerPackTabs';
 import { VoiceMessageRecorder } from './VoiceMessageRecorder';
 import {
   MemberDirectoryPanel,
@@ -1413,53 +1416,64 @@ export function PrivateMessagesView({
                         selectedPack={activeStickerPack}
                         onSelect={setSelectedStickerPack}
                       />
-                      {activeStickerPack === GIPHY_STICKER_PACK ? (
-                        <GiphyPicker
-                          className="giphy-sticker-picker"
-                          disabled={sending || isMuted}
-                          apiKey={
-                            import.meta.env.VITE_GIPHY_PRIVATE_STICKER_API_KEY?.trim() ??
-                            ''
-                          }
-                          envVarName="VITE_GIPHY_PRIVATE_STICKER_API_KEY"
-                          mediaType="stickers"
-                          onSelect={(sticker: GiphySelection) =>
-                            selectSticker({
-                              source: 'giphy',
-                              id: sticker.id,
-                              title: sticker.title,
-                              previewUrl: sticker.previewUrl,
-                              attribution: sticker.attribution,
-                              attributionUrl: sticker.attributionUrl,
-                            })
-                          }
-                        />
-                      ) : packStickers.length > 0 ? (
-                        <div className="sticker-grid">
-                          {packStickers.map((sticker) => (
-                            <button
-                              key={sticker.id}
-                              type="button"
-                              className={`sticker-choice${activeStickerPack === 'Nocturne' ? ' sticker-choice-nocturne' : ''}`}
-                              onClick={() =>
-                                selectSticker({
-                                  source: 'catalog',
-                                  id: sticker.id,
-                                  title: sticker.label,
-                                  code: sticker.code,
-                                  previewUrl: sticker.url,
-                                })
-                              }
-                            >
-                              <img src={sticker.url} alt={sticker.label} />
-                            </button>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="pm-composer-empty">
-                          No stickers available.
-                        </p>
-                      )}
+                      <StickerPackSwipeArea
+                        packs={availableStickerPacks}
+                        selectedPack={activeStickerPack}
+                        onSelect={setSelectedStickerPack}
+                      >
+                        {activeStickerPack === GIPHY_STICKER_PACK ? (
+                          <GiphyPicker
+                            className="giphy-sticker-picker"
+                            disabled={sending || isMuted}
+                            apiKey={
+                              import.meta.env.VITE_GIPHY_PRIVATE_STICKER_API_KEY?.trim() ??
+                              ''
+                            }
+                            envVarName="VITE_GIPHY_PRIVATE_STICKER_API_KEY"
+                            mediaType="stickers"
+                            onSelect={(sticker: GiphySelection) =>
+                              selectSticker({
+                                source: 'giphy',
+                                id: sticker.id,
+                                title: sticker.title,
+                                previewUrl: sticker.previewUrl,
+                                attribution: sticker.attribution,
+                                attributionUrl: sticker.attributionUrl,
+                              })
+                            }
+                          />
+                        ) : packStickers.length > 0 ? (
+                          <div className="sticker-grid">
+                            {packStickers.map((sticker) => (
+                              <button
+                                key={sticker.id}
+                                type="button"
+                                className={`sticker-choice${activeStickerPack === 'Nocturne' ? ' sticker-choice-nocturne' : ''}`}
+                                onClick={() =>
+                                  selectSticker({
+                                    source: 'catalog',
+                                    id: sticker.id,
+                                    title: sticker.label,
+                                    code: sticker.code,
+                                    previewUrl: sticker.url,
+                                  })
+                                }
+                              >
+                                <img
+                                  src={sticker.url}
+                                  alt={sticker.label}
+                                  loading="lazy"
+                                  decoding="async"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="pm-composer-empty">
+                            No stickers available.
+                          </p>
+                        )}
+                      </StickerPackSwipeArea>
                     </>
                   </div>
                 )}

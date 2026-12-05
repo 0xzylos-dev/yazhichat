@@ -5,6 +5,7 @@ import {
   Flag,
   Heart,
   Image as ImageIcon,
+  LogIn,
   MessageSquarePlus,
   MoreHorizontal,
   Music2,
@@ -53,6 +54,7 @@ import {
   getChatTextColorStyle,
   type ChatDisplayPreferences,
   type OnlineUserPresence,
+  type PublicJoinNotice,
   type PublicMessage,
   type PublicUserSummary,
   type Role,
@@ -62,7 +64,10 @@ import {
   type StickerPackItem,
 } from '../types';
 import { AttachmentCard } from './AttachmentCard';
-import { StickerPackTabs } from './StickerPackTabs';
+import {
+  StickerPackSwipeArea,
+  StickerPackTabs,
+} from './StickerPackTabs';
 import { VoiceMessageRecorder } from './VoiceMessageRecorder';
 import {
   MemberDirectoryPanel,
@@ -95,6 +100,7 @@ interface PublicChatViewProps {
   session: SessionState;
   socket: Socket | null;
   messages: PublicMessage[];
+  joinNotices: PublicJoinNotice[];
   onlineUsers: OnlineUserPresence[];
   allUsers: PublicUserSummary[];
   siteSettings: SiteSettingsData;
@@ -124,6 +130,20 @@ interface MemberSheetTarget {
   message?: PublicMessage;
 }
 
+type PublicFeedItem =
+  | {
+      kind: 'message';
+      id: string;
+      createdAt: string;
+      message: PublicMessage;
+    }
+  | {
+      kind: 'join';
+      id: string;
+      createdAt: string;
+      notice: PublicJoinNotice;
+    };
+
 function memberSheetTargetFromMessage(
   message: PublicMessage,
 ): MemberSheetTarget {
@@ -144,6 +164,7 @@ export function PublicChatView({
   session,
   socket,
   messages,
+  joinNotices,
   onlineUsers,
   allUsers,
   siteSettings,
@@ -197,6 +218,29 @@ export function PublicChatView({
     });
     return preferences;
   }, [allUsers, onlineUsers, session.preferences, session.user]);
+
+  const feedItems = useMemo<PublicFeedItem[]>(
+    () =>
+      [
+        ...messages.map(
+          (message): PublicFeedItem => ({
+            kind: 'message',
+            id: message.id,
+            createdAt: message.createdAt,
+            message,
+          }),
+        ),
+        ...joinNotices.map(
+          (notice): PublicFeedItem => ({
+            kind: 'join',
+            id: notice.id,
+            createdAt: notice.joinedAt,
+            notice,
+          }),
+        ),
+      ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    [joinNotices, messages],
+  );
 
   const [text, setText] = useState('');
   const [composerFocused, setComposerFocused] = useState(false);
@@ -367,7 +411,7 @@ export function PublicChatView({
     const el = feedRef.current;
     if (!el || !isAtBottom) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages.length, isAtBottom]);
+  }, [feedItems.length, isAtBottom]);
 
   function handleFeedScroll() {
     const el = feedRef.current;
@@ -1042,7 +1086,31 @@ export function PublicChatView({
     >
       <div className="chat-main">
         <div className="message-feed" ref={feedRef} onScroll={handleFeedScroll}>
-          {messages.map((msg) => {
+          {feedItems.map((item) => {
+            if (item.kind === 'join') {
+              return (
+                <div
+                  key={item.id}
+                  className="lounge-join-notice"
+                  role="status"
+                >
+                  <LogIn size={15} aria-hidden="true" />
+                  <span>
+                    <button
+                      type="button"
+                      className="lounge-join-notice-user"
+                      aria-label={`Mention @${item.notice.username}`}
+                      onClick={() => insertMention(item.notice.username)}
+                    >
+                      {item.notice.username}
+                    </button>{' '}
+                    joined the Main Lounge
+                  </span>
+                </div>
+              );
+            }
+
+            const msg = item.message;
             const isMentionedMe =
               msg.senderId !== session.user.id &&
               msg.mentions.some((m) => m.userId === session.user.id);
@@ -1446,49 +1514,60 @@ export function PublicChatView({
                   selectedPack={activeStickerPack}
                   onSelect={setSelectedStickerPack}
                 />
-                {activeStickerPack === GIPHY_STICKER_PACK ? (
-                  <GiphyPicker
-                    className="giphy-sticker-picker"
-                    disabled={sending || isMuted}
-                    apiKey={
-                      import.meta.env.VITE_GIPHY_PUBLIC_STICKER_API_KEY?.trim() ??
-                      ''
-                    }
-                    envVarName="VITE_GIPHY_PUBLIC_STICKER_API_KEY"
-                    mediaType="stickers"
-                    onSelect={(sticker: GiphySelection) =>
-                      selectSticker({
-                        source: 'giphy',
-                        id: sticker.id,
-                        title: sticker.title,
-                        previewUrl: sticker.previewUrl,
-                        attribution: sticker.attribution,
-                        attributionUrl: sticker.attributionUrl,
-                      })
-                    }
-                  />
-                ) : (
-                  <div className="sticker-grid">
-                    {packStickers.map((stk) => (
-                      <button
-                        key={stk.id}
-                        type="button"
-                        className={`sticker-choice${activeStickerPack === 'Nocturne' ? ' sticker-choice-nocturne' : ''}`}
-                        onClick={() =>
-                          selectSticker({
-                            source: 'catalog',
-                            id: stk.id,
-                            title: stk.label,
-                            code: stk.code,
-                            previewUrl: stk.url,
-                          })
-                        }
-                      >
-                        <img src={stk.url} alt={stk.label} />
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <StickerPackSwipeArea
+                  packs={availableStickerPacks}
+                  selectedPack={activeStickerPack}
+                  onSelect={setSelectedStickerPack}
+                >
+                  {activeStickerPack === GIPHY_STICKER_PACK ? (
+                    <GiphyPicker
+                      className="giphy-sticker-picker"
+                      disabled={sending || isMuted}
+                      apiKey={
+                        import.meta.env.VITE_GIPHY_PUBLIC_STICKER_API_KEY?.trim() ??
+                        ''
+                      }
+                      envVarName="VITE_GIPHY_PUBLIC_STICKER_API_KEY"
+                      mediaType="stickers"
+                      onSelect={(sticker: GiphySelection) =>
+                        selectSticker({
+                          source: 'giphy',
+                          id: sticker.id,
+                          title: sticker.title,
+                          previewUrl: sticker.previewUrl,
+                          attribution: sticker.attribution,
+                          attributionUrl: sticker.attributionUrl,
+                        })
+                      }
+                    />
+                  ) : (
+                    <div className="sticker-grid">
+                      {packStickers.map((stk) => (
+                        <button
+                          key={stk.id}
+                          type="button"
+                          className={`sticker-choice${activeStickerPack === 'Nocturne' ? ' sticker-choice-nocturne' : ''}`}
+                          onClick={() =>
+                            selectSticker({
+                              source: 'catalog',
+                              id: stk.id,
+                              title: stk.label,
+                              code: stk.code,
+                              previewUrl: stk.url,
+                            })
+                          }
+                        >
+                          <img
+                            src={stk.url}
+                            alt={stk.label}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </StickerPackSwipeArea>
               </div>
             )}
 

@@ -69,6 +69,7 @@ import type {
   GiftRecord,
   ModerationWarningNotification,
   OnlineUserPresence,
+  PublicJoinNotice,
   PublicMessage,
   PublicUserSummary,
   ReportActionItem,
@@ -259,6 +260,9 @@ export function App() {
   pageRef.current = page;
 
   const [messages, setMessages] = useState<PublicMessage[]>([]);
+  const [publicJoinNotices, setPublicJoinNotices] = useState<
+    PublicJoinNotice[]
+  >([]);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUserPresence[]>([]);
   const [onlineUsersOpen, setOnlineUsersOpen] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 980,
@@ -342,6 +346,10 @@ export function App() {
     session?.preferences,
   );
   soundPreferencesRef.current = session?.preferences;
+
+  useEffect(() => {
+    if (page !== 'chat') setPublicJoinNotices([]);
+  }, [page]);
 
   const clearTemporaryAccess = useCallback(() => {
     persistTemporaryAccessInfo(null);
@@ -1085,6 +1093,7 @@ export function App() {
 
   // Socket.IO realtime connection tied to current session token
   useEffect(() => {
+    setPublicJoinNotices([]);
     if (!session) return;
 
     const nextSocket = io(getSocketBaseUrl(), {
@@ -1278,6 +1287,10 @@ export function App() {
     nextSocket.on('public:history', (history: PublicMessage[]) =>
       setMessages(history),
     );
+    nextSocket.on('public:user_joined', (notice: PublicJoinNotice) => {
+      if (pageRef.current !== 'chat') return;
+      setPublicJoinNotices((current) => [...current.slice(-49), notice]);
+    });
     nextSocket.on('public:message', (msg: PublicMessage) => {
       setMessages((prev) => {
         if (prev.some((m) => m.id === msg.id)) return prev;
@@ -2286,6 +2299,7 @@ export function App() {
             onOpenFm={openFmRadio}
             socket={socket}
             messages={messages}
+            joinNotices={publicJoinNotices}
             onlineUsers={onlineUsers}
             allUsers={allUsers}
             siteSettings={siteSettings}
