@@ -42,6 +42,33 @@ describe('YazhiChat API architecture & permissions', () => {
     publicRoom.seed(dataStore.listUsers());
   });
 
+  it('keeps an initial gold deposit from granting earned-gold achievements', async () => {
+    const isolatedStore = new DataStore();
+    await isolatedStore.init(false);
+    await isolatedStore.updateUser('usr_owner', (owner) => {
+      owner.gold = 1_000_000;
+      owner.goldEarnedTotal = 0;
+      owner.goldEarnedToday = 0;
+      owner.goldMessageEarnedToday = 0;
+      owner.validMessages = 0;
+      owner.experiencePoints = 0;
+      owner.rankingPoints = 0;
+      owner.likesReceived = 0;
+      owner.profileLikesReceived = 0;
+      owner.gifsShared = 0;
+      owner.streakDays = 0;
+      owner.unlockedAchievements = [];
+    });
+
+    const owner = isolatedStore.getUserById('usr_owner');
+    expect(owner).toBeDefined();
+    expect(getLevelProgress(owner?.experiencePoints ?? 0).level).toBe(0);
+    expect(owner?.unlockedAchievements).not.toContain('gold_250');
+    expect(owner?.unlockedAchievements).not.toContain('gold_1000');
+    expect(owner?.unlockedAchievements).not.toContain('gold_5000');
+    expect(owner?.unlockedAchievements).not.toContain('gold_10000');
+  });
+
   it('merges new default achievements without losing saved customizations', () => {
     const baseAchievement = SEED_ACHIEVEMENTS.find(
       (achievement) => achievement.id === 'likes_25',

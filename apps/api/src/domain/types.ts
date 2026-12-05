@@ -549,6 +549,7 @@ export interface AchievementDef {
     | 'profileLikesReceived'
     | 'gifsShared'
     | 'gold'
+    | 'goldEarnedTotal'
     | 'validMessages'
     | 'streakDays'
     | 'event';

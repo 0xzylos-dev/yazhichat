@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
+import { config } from '../config.js';
 import { getLevelProgress } from '../domain/levels.js';
 import {
   DEFAULT_PERMISSION_MATRIX,
@@ -77,6 +78,7 @@ import { BUILT_IN_GIFT_CATALOG } from './giftCatalog.js';
 import { getPublicLoungeDateKey } from '../realtime/loungeDay.js';
 
 const VALID_AGE_RANGES = new Set(['18-24', '25-34', '35-44', '45-49', '50+']);
+const PRODUCTION_DATA_RESET_MARKER = 'productionDataReset:v1';
 const UNIGNORABLE_ROLES: ReadonlySet<UserRecord['role']> = new Set([
   'OWNER',
   'ADMIN',
@@ -531,6 +533,161 @@ export class DataStore {
     await this.initializeRankedActivity();
   }
 
+  async resetProductionDataOnce(): Promise<boolean> {
+    if (
+      config.NODE_ENV !== 'production' ||
+      config.STORAGE_MODE !== 'mongodb' ||
+      mongoose.connection.readyState !== 1
+    ) {
+      throw new Error(
+        'The production data reset requires a connected production MongoDB store',
+      );
+    }
+
+    if (await ConfigSingletonModel.exists({ _id: PRODUCTION_DATA_RESET_MARKER })) {
+      return false;
+    }
+
+    const owners = await UserModel.find({
+      username: 'zylos',
+      role: 'OWNER',
+    }).lean();
+    if (owners.length !== 1) {
+      throw new Error(
+        'The production data reset requires exactly one existing zylos OWNER account',
+      );
+    }
+    const owner = owners[0];
+    if (!owner) {
+      throw new Error('The production OWNER account could not be loaded');
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const today = nowIso.slice(0, 10);
+    const session = await mongoose.startSession();
+    let resetApplied = false;
+    try {
+      await session.withTransaction(async () => {
+        if (
+          await ConfigSingletonModel.findById(PRODUCTION_DATA_RESET_MARKER)
+            .session(session)
+            .lean()
+        ) {
+          return;
+        }
+
+        const currentOwner = await UserModel.findOne({
+          _id: owner._id,
+          username: 'zylos',
+          role: 'OWNER',
+        })
+          .session(session)
+          .lean();
+        if (!currentOwner) {
+          throw new Error(
+            'The production OWNER account changed before the reset could run',
+          );
+        }
+
+        await UserModel.deleteMany(
+          { _id: { $ne: owner._id } },
+          { session },
+        );
+        await UserModel.updateOne(
+          { _id: owner._id },
+          {
+            $set: {
+              username: 'zylos',
+              role: 'OWNER',
+              status: 'active',
+              avatarUrl: '',
+              avatarSizeBytes: 0,
+              bio: '',
+              tagline: '',
+              accentColor: '#a991ff',
+              rewardTier: 'BRONZE',
+              gold: 1_000_000,
+              goldEarnedTotal: 0,
+              goldEarnedToday: 0,
+              goldMessageEarnedToday: 0,
+              goldLastEarnedDate: today,
+              dailyCheckinDates: [],
+              gifsSharedToday: 0,
+              gifsLastDate: today,
+              streakDays: 0,
+              likesReceived: 0,
+              profileLikesReceived: 0,
+              profileLikedByIds: [],
+              gifsShared: 0,
+              validMessages: 0,
+              experiencePoints: 0,
+              rankingPoints: 0,
+              unlockedAchievements: [],
+              claimedAchievementIds: [],
+              seenAchievementIds: [],
+              preferences: {},
+              profilePrivacy: {},
+              childSafety: { privateMessagesFromFriendsOnly: false },
+              ignoredUserIds: [],
+              lastActiveAt: nowIso,
+              authVersion: (currentOwner.authVersion ?? 0) + 1,
+            },
+            $unset: {
+              displayName: '',
+              previousNonStaffRole: '',
+              mutedUntil: '',
+              restrictedUntil: '',
+              kickedUntil: '',
+              restrictionReason: '',
+              deletionRequestedAt: '',
+              deletionScheduledAt: '',
+              relationship: '',
+              country: '',
+              language: '',
+              ageRange: '',
+              gender: '',
+              dailyCheckinDate: '',
+              profileBackgroundUrl: '',
+              profileBackgroundType: '',
+              profileBackgroundTheme: '',
+              bgm: '',
+            },
+          },
+          { session },
+        );
+
+        await PrivateConversationModel.deleteMany({}, { session });
+        await PrivateMessageModel.deleteMany({}, { session });
+        await PublicMessageModel.deleteMany({}, { session });
+        await FriendRequestModel.deleteMany({}, { session });
+        await FriendshipModel.deleteMany({}, { session });
+        await CommunityFeedPostModel.deleteMany({}, { session });
+        await SupportQueryModel.deleteMany({}, { session });
+        await MediaMetadataModel.deleteMany({}, { session });
+        await ReportModel.deleteMany({}, { session });
+        await AuditEventModel.deleteMany({}, { session });
+        await GiftModel.deleteMany({}, { session });
+        await RankedDailyActivityModel.deleteMany({}, { session });
+        await RankedPeriodSettlementModel.deleteMany({}, { session });
+
+        await ConfigSingletonModel.create(
+          [
+            {
+              _id: PRODUCTION_DATA_RESET_MARKER,
+              payload: { completedAt: nowIso },
+            },
+          ],
+          { session },
+        );
+        resetApplied = true;
+      });
+    } finally {
+      await session.endSession();
+    }
+    return resetApplied;
+  }
+
   private async removeLegacyPresetBgms(): Promise<void> {
     const presetUsers = [...this.users.values()].filter((user) =>
       user.bgm?.url.startsWith('preset://'),
@@ -733,6 +890,11 @@ export class DataStore {
 
     const userCount = await UserModel.countDocuments();
     if (userCount === 0) {
+      if (config.NODE_ENV === 'production') {
+        throw new Error(
+          'Refusing to seed demo accounts in production; restore or create the OWNER account first',
+        );
+      }
       const seedUsers = createSeedUsers();
       await UserModel.insertMany(seedUsers.map((u) => ({ ...u, _id: u.id })));
       const { conversations, messages } = createSeedPrivateData();
@@ -751,7 +913,7 @@ export class DataStore {
       await MediaMetadataModel.insertMany(
         createSeedMediaMetadata(seedUsers).map((m) => ({ ...m, _id: m.id })),
       );
-    } else {
+    } else if (config.NODE_ENV !== 'production') {
       // Ensure default owner account (zylos@gmail.com) and seed emails exist when upgrading an existing DB
       const seedUsers = createSeedUsers();
       const zylosSeed = seedUsers.find((u) => u.id === 'usr_owner')!;

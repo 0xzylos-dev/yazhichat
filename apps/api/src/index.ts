@@ -61,8 +61,20 @@ async function start(): Promise<void> {
     }
   }
 
+  if (config.PRODUCTION_DATA_RESET_CONFIRMATION) {
+    const applied = await dataStore.resetProductionDataOnce();
+    console.info(
+      applied
+        ? 'One-time production data reset completed'
+        : 'One-time production data reset was already completed',
+    );
+  }
+
   await dataStore.init(mongoConnected);
-  if (dataStore.getStorageMode() === 'mongodb') {
+  if (
+    dataStore.getStorageMode() === 'mongodb' &&
+    config.NODE_ENV !== 'production'
+  ) {
     const seedLoungeDate = getPublicLoungeDateKey();
     await dataStore.ensurePublicMessageSeeds(
       createSeedPublicMessages(dataStore.listUsers()).map((message) => ({
@@ -80,7 +92,7 @@ async function start(): Promise<void> {
       await dataStore.listPublicMessagesForLoungeDate(activeLoungeDate);
   }
   publicRoom.replaceMessages(currentLoungeMessages);
-  if (currentLoungeMessages.length === 0) {
+  if (currentLoungeMessages.length === 0 && config.NODE_ENV !== 'production') {
     publicRoom.seed(dataStore.listUsers());
   }
   if (dataStore.getStorageMode() !== 'mongodb') {

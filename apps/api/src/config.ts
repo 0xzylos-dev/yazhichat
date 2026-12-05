@@ -22,6 +22,9 @@ const configSchema = z
     R2_BUCKET_NAME: z.string().min(1).optional(),
     YOUTUBE_KEY: z.string().min(1).optional(),
     YOUTUBE_API_KEY: z.string().min(1).optional(),
+    PRODUCTION_DATA_RESET_CONFIRMATION: z
+      .literal('RESET_YAZHICHAT_KEEP_OWNER')
+      .optional(),
     BGM_POOL_LIMIT_BYTES: z.coerce
       .number()
       .int()
