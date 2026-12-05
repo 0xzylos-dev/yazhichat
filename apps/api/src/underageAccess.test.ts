@@ -1,9 +1,13 @@
 import request from 'supertest';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.js';
+import { config } from './config.js';
+import { verifySessionToken } from './domain/security.js';
 import {
   createSignedDeviceCookie,
+  hashDeviceIdentifier,
   readSignedDeviceCookie,
+  resolveDeviceHash,
 } from './domain/underage.js';
 import { dataStore } from './store/dataStore.js';
 
@@ -31,6 +35,34 @@ describe('Underage access controls', () => {
     expect(registration.body.user.gender).toBe('NON_BINARY');
     expect(registration.body.user.username).toBe(`age${suffix}`);
     expect(registration.body.user).not.toHaveProperty('displayName');
+    const tokenPayload = verifySessionToken(
+      registration.body.token as string,
+    );
+    const cookieHeader = registration.headers['set-cookie']?.[0];
+    const deviceId = readSignedDeviceCookie(
+      cookieHeader,
+      config.SESSION_SECRET,
+    );
+    expect(tokenPayload?.deviceHash).toBe(
+      hashDeviceIdentifier(deviceId ?? undefined),
+    );
+    expect(tokenPayload?.deviceHash).toEqual(expect.any(String));
+
+    const deviceBlockLookup = vi.spyOn(
+      dataStore,
+      'getActiveUnderageDeviceBlock',
+    );
+    try {
+      const authenticatedRequest = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${registration.body.token as string}`);
+      expect(authenticatedRequest.status).toBe(200);
+      expect(deviceBlockLookup).toHaveBeenCalledWith(
+        tokenPayload?.deviceHash,
+      );
+    } finally {
+      deviceBlockLookup.mockRestore();
+    }
 
     const missingDemographics = await request(app)
       .post('/api/auth/guest')
@@ -75,6 +107,14 @@ describe('Underage access controls', () => {
         secret,
       ),
     ).toBeNull();
+  });
+
+  it('resolves the signed session device identity when the cookie is unavailable', () => {
+    const secret = 'test-secret-for-underage-cookie';
+    const deviceHash = 'a'.repeat(64);
+
+    expect(resolveDeviceHash(undefined, secret, deviceHash)).toBe(deviceHash);
+    expect(resolveDeviceHash(undefined, secret)).toBeNull();
   });
 
   it('permanently blocks a confirmed underage device until owner restoration', async () => {

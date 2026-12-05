@@ -12,6 +12,7 @@ const DEVICE_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_COOKIE_NAME = 'yazhichat_device';
 const DEVICE_SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const DEVICE_HASH_PATTERN = /^[a-f0-9]{64}$/;
 
 export function createSignedDeviceCookie(secret: string): {
   deviceId: string;
@@ -64,4 +65,16 @@ export function hashDeviceIdentifier(
 ): string | null {
   if (!deviceId || !DEVICE_ID_PATTERN.test(deviceId)) return null;
   return createHash('sha256').update(deviceId).digest('hex');
+}
+
+export function resolveDeviceHash(
+  cookieHeader: string | undefined,
+  secret: string,
+  sessionDeviceHash?: string,
+): string | null {
+  if (sessionDeviceHash && DEVICE_HASH_PATTERN.test(sessionDeviceHash)) {
+    return sessionDeviceHash;
+  }
+  const deviceId = readSignedDeviceCookie(cookieHeader, secret);
+  return hashDeviceIdentifier(deviceId ?? undefined);
 }

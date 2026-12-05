@@ -95,6 +95,14 @@ function getDeviceHash(res: Response): string | null {
   return typeof deviceHash === 'string' ? deviceHash : null;
 }
 
+function requireDeviceHash(res: Response): string {
+  const deviceHash = getDeviceHash(res);
+  if (!deviceHash) {
+    throw new Error('Could not establish a valid underage-device identity');
+  }
+  return deviceHash;
+}
+
 function sendUnderageBlock(res: Response): void {
   res.status(403).json({
     error: UNDERAGE_BLOCK_REASON,
@@ -317,6 +325,7 @@ export function createAuthRouter(io: Server): Router {
       role: user.role,
       isGuest: false,
       authVersion: user.authVersion ?? 0,
+      deviceHash: requireDeviceHash(res),
     });
 
     res
@@ -405,6 +414,7 @@ export function createAuthRouter(io: Server): Router {
       role: user.role,
       isGuest: false,
       authVersion: user.authVersion ?? 0,
+      deviceHash: requireDeviceHash(res),
     });
 
     res.json(buildSessionPayload(toPublicUser(user, user.id), false, token));
@@ -508,6 +518,7 @@ export function createAuthRouter(io: Server): Router {
       isGuest: false,
       authVersion: user.authVersion ?? 0,
       staffRoomAccessVersion: staffRoomSecret.version,
+      deviceHash: requireDeviceHash(res),
     });
     res.json(
       buildSessionPayload(toPublicUser(user, user.id), false, token, true),
@@ -697,6 +708,7 @@ export function createAuthRouter(io: Server): Router {
         isGuest: true,
         ageRange: parsed.data.ageRange,
         gender: parsed.data.gender,
+        deviceHash: requireDeviceHash(res),
       },
       60 * 60 * 12,
     );

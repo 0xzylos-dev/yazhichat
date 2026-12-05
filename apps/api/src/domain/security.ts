@@ -21,6 +21,7 @@ export interface SessionTokenPayload {
   gender?: GenderIdentity;
   authVersion?: number;
   staffRoomAccessVersion?: number;
+  deviceHash?: string;
   exp: number;
 }
 
@@ -78,6 +79,13 @@ export function verifySessionToken(token: string): SessionTokenPayload | null {
       Buffer.from(encoded, 'base64url').toString('utf8'),
     ) as SessionTokenPayload;
     if (!decoded.sub || !decoded.username || !decoded.role) return null;
+    if (
+      decoded.deviceHash !== undefined &&
+      (typeof decoded.deviceHash !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(decoded.deviceHash))
+    ) {
+      return null;
+    }
     if (decoded.exp < Math.floor(Date.now() / 1000)) return null;
     return decoded;
   } catch {

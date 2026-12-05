@@ -15,8 +15,7 @@ import {
 } from '../domain/security.js';
 import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
 import {
-  hashDeviceIdentifier,
-  readSignedDeviceCookie,
+  resolveDeviceHash,
   UNDERAGE_BLOCK_REASON,
 } from '../domain/underage.js';
 import { getPublicChatDisplayPreferences } from '../domain/types.js';
@@ -43,11 +42,25 @@ interface AuthedSocket extends Socket {
 export function attachSocketGateway(io: Server): void {
   io.use((socket: AuthedSocket, next) => {
     const cookieHeader = socket.handshake.headers.cookie;
-    const deviceId = readSignedDeviceCookie(
+    const token =
+      typeof socket.handshake.auth?.token === 'string'
+        ? socket.handshake.auth.token
+        : undefined;
+
+    let payload: SessionTokenPayload | undefined;
+    if (token) {
+      payload = verifySessionToken(token) ?? undefined;
+      if (!payload) {
+        next(new Error('Invalid or revoked session'));
+        return;
+      }
+    }
+
+    const deviceHash = resolveDeviceHash(
       typeof cookieHeader === 'string' ? cookieHeader : undefined,
       config.SESSION_SECRET,
+      payload?.deviceHash,
     );
-    const deviceHash = hashDeviceIdentifier(deviceId ?? undefined);
     if (!deviceHash) {
       next(new Error('Signed device cookie required'));
       return;
@@ -58,17 +71,7 @@ export function attachSocketGateway(io: Server): void {
     }
     socket.data.deviceHash = deviceHash;
 
-    const token =
-      typeof socket.handshake.auth?.token === 'string'
-        ? socket.handshake.auth.token
-        : undefined;
-
-    if (token) {
-      const payload = verifySessionToken(token);
-      if (!payload) {
-        next(new Error('Invalid or revoked session'));
-        return;
-      }
+    if (payload) {
       if (!payload.isGuest) {
         const user = dataStore.getUserById(payload.sub);
         if (

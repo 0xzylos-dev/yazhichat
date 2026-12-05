@@ -6,10 +6,11 @@ import helmet from 'helmet';
 import mongoose from 'mongoose';
 import type { Server } from 'socket.io';
 import { config } from './config.js';
+import { verifySessionToken } from './domain/security.js';
 import {
   createSignedDeviceCookie,
   hashDeviceIdentifier,
-  readSignedDeviceCookie,
+  resolveDeviceHash,
   UNDERAGE_BLOCK_REASON,
 } from './domain/underage.js';
 import { publicRoom } from './realtime/publicRoom.js';
@@ -97,13 +98,23 @@ export function createApp(io?: Server): Application {
     }),
   );
   app.use('/api', (req, res, next) => {
-    let deviceId = readSignedDeviceCookie(
+    const bearerToken = req
+      .get('authorization')
+      ?.match(/^Bearer\s+(.+)$/i)?.[1];
+    const sessionDeviceHash = bearerToken
+      ? verifySessionToken(bearerToken)?.deviceHash
+      : undefined;
+    let deviceHash = resolveDeviceHash(
       req.get('cookie'),
       config.SESSION_SECRET,
+      sessionDeviceHash,
     );
-    if (!deviceId) {
+    if (!deviceHash) {
       const issued = createSignedDeviceCookie(config.SESSION_SECRET);
-      deviceId = issued.deviceId;
+      deviceHash = hashDeviceIdentifier(issued.deviceId);
+      if (!deviceHash) {
+        throw new Error('Could not establish a valid underage-device identity');
+      }
       const sameSite = config.NODE_ENV === 'production' ? 'None' : 'Lax';
       const secure = config.NODE_ENV === 'production' ? '; Secure' : '';
       res.append(
@@ -112,10 +123,6 @@ export function createApp(io?: Server): Application {
       );
     }
 
-    const deviceHash = hashDeviceIdentifier(deviceId);
-    if (!deviceHash) {
-      throw new Error('Could not establish a valid underage-device identity');
-    }
     res.locals.underageDeviceHash = deviceHash;
     if (dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
       res.status(403).json({

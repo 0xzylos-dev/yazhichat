@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { config } from './config.js';
 import { PublicMessageModel } from './models/mongoose.js';
 import { getLevelProgress } from './domain/levels.js';
+import { verifySessionToken } from './domain/security.js';
 import {
   DEFAULT_PERMISSION_MATRIX,
   getPermissionsForRole,
@@ -538,6 +539,9 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(loginEmail.body.user.username).toBe('zylos');
     expect(loginEmail.body.user.email).toBe('zylos@gmail.com');
     expect(loginEmail.body.user.role).toBe('OWNER');
+    expect(
+      verifySessionToken(loginEmail.body.token as string)?.deviceHash,
+    ).toEqual(expect.any(String));
 
     const loginUsername = await request(app)
       .post('/api/auth/login')
