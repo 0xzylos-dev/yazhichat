@@ -178,9 +178,13 @@ export function AttachmentCard({
           createPortal(
             <div
               className="chat-image-viewer-backdrop"
+              data-preserve-nav-drawer
+              onPointerDown={(event) => event.stopPropagation()}
               onMouseDown={(event) => {
+                event.stopPropagation();
                 if (event.target === event.currentTarget) setImageOpen(false);
               }}
+              onClick={(event) => event.stopPropagation()}
             >
               <section
                 className="chat-image-viewer"
@@ -367,10 +371,7 @@ function GiphyStickerAttachment({
           onError={() => setImageFailed(true)}
         />
       ) : (
-        <div
-          className="giphy-sticker-message-status"
-          role="status"
-        >
+        <div className="giphy-sticker-message-status" role="status">
           Sticker unavailable
         </div>
       )}

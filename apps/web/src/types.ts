@@ -81,13 +81,8 @@ export type AppPage =
   | 'staff-room'
   | 'pm'
   | 'leaderboards'
-  | 'rewards'
   | 'reports'
-  | 'friends_wall'
-  | 'news'
   | 'queries'
-  | 'query-inbox'
-  | 'premium'
   | 'profile'
   | 'staff';
 

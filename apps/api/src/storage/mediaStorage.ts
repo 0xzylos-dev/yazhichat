@@ -9,6 +9,7 @@ import {
 import { config, isR2Configured } from '../config.js';
 
 export const MAX_PUBLIC_IMAGE_BYTES = 1.5 * 1024 * 1024;
+export const MAX_COMMUNITY_FEED_IMAGE_BYTES = 2.5 * 1024 * 1024;
 export const MAX_PUBLIC_AUDIO_BYTES = 3.5 * 1024 * 1024;
 export const MAX_PUBLIC_VIDEO_BYTES = 5 * 1024 * 1024;
 export const MAX_PUBLIC_CHAT_MEDIA_BYTES = MAX_PUBLIC_VIDEO_BYTES;

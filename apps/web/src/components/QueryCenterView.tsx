@@ -1,5 +1,19 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { MessageSquare, RefreshCw, Send } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
+import {
+  ChevronDown,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Send,
+  X,
+} from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { apiRequest } from '../lib/api';
 import type { SessionState, SupportQueryItem } from '../types';
@@ -12,20 +26,27 @@ export function QueryCenterView({
   onNotify,
   onSenderQueriesRead,
   socket,
+  inDrawer = false,
 }: {
   mode: QueryCenterMode;
   session: SessionState;
   onNotify: (message: string, kind?: 'info' | 'error') => void;
   onSenderQueriesRead?: () => void;
   socket: Socket | null;
+  inDrawer?: boolean;
 }) {
   const [queries, setQueries] = useState<SupportQueryItem[]>([]);
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [expandedQueryId, setExpandedQueryId] = useState<string | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const composeTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const composerCloseRef = useRef<HTMLButtonElement | null>(null);
+  const composerWasOpenRef = useRef(false);
   const isInbox = mode === 'inbox';
 
   const loadQueries = useCallback(async () => {
@@ -74,6 +95,31 @@ export function QueryCenterView({
     };
   }, [isInbox, loadQueries, socket]);
 
+  useEffect(() => {
+    if (!composerOpen) return;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    composerCloseRef.current?.focus();
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setComposerOpen(false);
+      }
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [composerOpen]);
+
+  useEffect(() => {
+    if (composerWasOpenRef.current && !composerOpen) {
+      composeTriggerRef.current?.focus();
+    }
+    composerWasOpenRef.current = composerOpen;
+  }, [composerOpen]);
+
   async function submitQuery(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitting(true);
@@ -89,6 +135,7 @@ export function QueryCenterView({
       setQueries((current) => [response.query, ...current]);
       setSubject('');
       setMessage('');
+      setComposerOpen(false);
       onNotify('Your query was sent to the Owner and Admin team');
     } catch (err) {
       onNotify(
@@ -134,10 +181,14 @@ export function QueryCenterView({
 
   return (
     <section
-      className={`${isInbox ? '' : 'page-scroll '}query-center-view`}
+      className={`${!isInbox && !inDrawer ? 'page-scroll ' : ''}query-center-view`}
       aria-labelledby="query-center-title"
     >
-      <div className={isInbox ? 'query-center-content' : 'page-container'}>
+      <div
+        className={
+          isInbox || inDrawer ? 'query-center-content' : 'page-container'
+        }
+      >
         <header className="query-center-header">
           <div>
             <h2 id="query-center-title">
@@ -149,56 +200,36 @@ export function QueryCenterView({
                 : 'Send a question to the Owner and Admin team and check replies here.'}
             </p>
           </div>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => void loadQueries()}
-            disabled={loading}
-            aria-label="Refresh queries"
-            title="Refresh queries"
-          >
-            <RefreshCw size={15} />
-          </button>
+          <div className="query-center-actions">
+            {!isInbox && !session.isGuest && (
+              <button
+                ref={composeTriggerRef}
+                type="button"
+                className="icon-btn"
+                onClick={() => setComposerOpen(true)}
+                aria-label="Create a query"
+                title="Create a query"
+              >
+                <Plus size={16} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void loadQueries()}
+              disabled={loading}
+              aria-label="Refresh queries"
+              title="Refresh queries"
+            >
+              <RefreshCw size={15} />
+            </button>
+          </div>
         </header>
 
         {!isInbox && session.isGuest && (
           <div className="card query-center-note">
             Sign in with a registered account to raise and track a query.
           </div>
-        )}
-
-        {!isInbox && !session.isGuest && (
-          <form className="card query-compose" onSubmit={submitQuery}>
-            <label>
-              <span>Subject</span>
-              <input
-                className="input"
-                value={subject}
-                onChange={(event) => setSubject(event.target.value)}
-                placeholder="What do you need help with?"
-                maxLength={120}
-                minLength={3}
-                required
-              />
-            </label>
-            <label>
-              <span>Your question</span>
-              <textarea
-                className="input"
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-                placeholder="Describe your question or issue."
-                maxLength={2000}
-                minLength={5}
-                rows={4}
-                required
-              />
-            </label>
-            <button type="submit" className="btn-primary" disabled={submitting}>
-              <Send size={14} />
-              {submitting ? 'Sending…' : 'Send query'}
-            </button>
-          </form>
         )}
 
         {error && (
@@ -214,7 +245,10 @@ export function QueryCenterView({
           </div>
         )}
 
-        <div className="query-list" aria-live="polite">
+        <div
+          className={`query-list${queries.length > 0 ? ' has-items' : ''}`}
+          aria-live="polite"
+        >
           {loading && queries.length === 0 ? (
             <div className="card">Loading queries…</div>
           ) : queries.length === 0 ? (
@@ -227,80 +261,215 @@ export function QueryCenterView({
               </span>
             </div>
           ) : (
-            queries.map((query) => (
-              <article className="card query-card" key={query.id}>
-                <header className="query-card-header">
-                  <div>
-                    <h3>{query.subject}</h3>
-                    {isInbox && (
-                      <span className="query-sender">
-                        From {query.senderUsername}
+            queries.map((query) => {
+              const expanded = expandedQueryId === query.id;
+              const hasReplies = query.replies.length > 0;
+              const indicator = isInbox
+                ? query.status === 'answered'
+                  ? 'answered'
+                  : 'unanswered'
+                : hasReplies
+                  ? 'reply-received'
+                  : 'awaiting';
+              const indicatorLabel =
+                indicator === 'reply-received'
+                  ? 'Reply received'
+                  : indicator === 'unanswered'
+                    ? 'Unanswered'
+                    : indicator === 'answered'
+                      ? 'Answered'
+                      : 'Awaiting reply';
+              const detailsId = `query-details-${query.id}`;
+
+              return (
+                <article className="query-list-item" key={query.id}>
+                  <div className="query-list-row">
+                    <span className="query-list-identity">
+                      <span className="query-list-username">
+                        {query.senderUsername}
                       </span>
+                      <strong className="query-list-subject">
+                        {query.subject}
+                      </strong>
+                    </span>
+                    <span
+                      className={`query-indicator ${indicator}`}
+                      role="img"
+                      aria-label={indicatorLabel}
+                      title={indicatorLabel}
+                    />
+                    <button
+                      type="button"
+                      className={`query-list-expand${expanded ? ' is-expanded' : ''}`}
+                      onClick={() =>
+                        setExpandedQueryId(expanded ? null : query.id)
+                      }
+                      aria-label={`${expanded ? 'Hide' : 'Show'} details for ${query.subject}`}
+                      aria-expanded={expanded}
+                      aria-controls={detailsId}
+                    >
+                      <ChevronDown size={16} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div
+                    id={detailsId}
+                    className="query-list-details"
+                    hidden={!expanded}
+                  >
+                    <p className="query-message">{query.message}</p>
+                    <time
+                      className="query-timestamp"
+                      dateTime={query.createdAt}
+                    >
+                      Sent {new Date(query.createdAt).toLocaleString()}
+                    </time>
+
+                    {hasReplies && (
+                      <div className="query-replies">
+                        {query.replies.map((reply) => (
+                          <article className="query-reply" key={reply.id}>
+                            <header>
+                              <strong>{reply.authorUsername}</strong>
+                              <time dateTime={reply.createdAt}>
+                                {new Date(reply.createdAt).toLocaleString()}
+                              </time>
+                            </header>
+                            <p>{reply.content}</p>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+
+                    {isInbox && (
+                      <form
+                        className="query-reply-form"
+                        onSubmit={(event) => void submitReply(event, query.id)}
+                      >
+                        <label>
+                          <span>Reply to {query.senderUsername}</span>
+                          <textarea
+                            className="input"
+                            value={replyDrafts[query.id] ?? ''}
+                            onChange={(event) =>
+                              setReplyDrafts((current) => ({
+                                ...current,
+                                [query.id]: event.target.value,
+                              }))
+                            }
+                            maxLength={2000}
+                            rows={3}
+                            required
+                          />
+                        </label>
+                        <button
+                          type="submit"
+                          className="btn-secondary"
+                          disabled={
+                            submitting || !replyDrafts[query.id]?.trim()
+                          }
+                        >
+                          <Send size={14} />
+                          Reply
+                        </button>
+                      </form>
                     )}
                   </div>
-                  <span
-                    className={`query-status ${query.status === 'answered' ? 'answered' : ''}`}
-                  >
-                    {query.status === 'answered' ? 'Answered' : 'Open'}
-                  </span>
-                </header>
-                <p className="query-message">{query.message}</p>
-                <time className="query-timestamp" dateTime={query.createdAt}>
-                  Sent {new Date(query.createdAt).toLocaleString()}
-                </time>
-
-                {query.replies.length > 0 && (
-                  <div className="query-replies">
-                    {query.replies.map((reply) => (
-                      <article className="query-reply" key={reply.id}>
-                        <header>
-                          <strong>{reply.authorUsername}</strong>
-                          <time dateTime={reply.createdAt}>
-                            {new Date(reply.createdAt).toLocaleString()}
-                          </time>
-                        </header>
-                        <p>{reply.content}</p>
-                      </article>
-                    ))}
-                  </div>
-                )}
-
-                {isInbox && (
-                  <form
-                    className="query-reply-form"
-                    onSubmit={(event) => void submitReply(event, query.id)}
-                  >
-                    <label>
-                      <span>Reply to {query.senderUsername}</span>
-                      <textarea
-                        className="input"
-                        value={replyDrafts[query.id] ?? ''}
-                        onChange={(event) =>
-                          setReplyDrafts((current) => ({
-                            ...current,
-                            [query.id]: event.target.value,
-                          }))
-                        }
-                        maxLength={2000}
-                        rows={3}
-                        required
-                      />
-                    </label>
-                    <button
-                      type="submit"
-                      className="btn-secondary"
-                      disabled={submitting || !replyDrafts[query.id]?.trim()}
-                    >
-                      <Send size={14} />
-                      Reply
-                    </button>
-                  </form>
-                )}
-              </article>
-            ))
+                </article>
+              );
+            })
           )}
         </div>
       </div>
+
+      {composerOpen &&
+        !isInbox &&
+        !session.isGuest &&
+        createPortal(
+          <div
+            className="community-feed-modal-backdrop"
+            data-preserve-nav-drawer
+            onPointerDown={(event) => event.stopPropagation()}
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                setComposerOpen(false);
+              }
+            }}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) {
+                setComposerOpen(false);
+              }
+            }}
+          >
+            <section
+              className="community-feed-modal query-compose-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="query-compose-title"
+            >
+              <header className="community-feed-modal-header">
+                <h2 id="query-compose-title">Raise a query</h2>
+                <button
+                  ref={composerCloseRef}
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setComposerOpen(false)}
+                  aria-label="Close query composer"
+                  title="Close"
+                >
+                  <X size={16} />
+                </button>
+              </header>
+              <form
+                className="query-compose query-compose-modal-form"
+                onSubmit={submitQuery}
+              >
+                <label>
+                  <span>Subject</span>
+                  <input
+                    className="input"
+                    value={subject}
+                    onChange={(event) => setSubject(event.target.value)}
+                    placeholder="What do you need help with?"
+                    maxLength={120}
+                    minLength={3}
+                    required
+                  />
+                </label>
+                <label>
+                  <span>Your question</span>
+                  <textarea
+                    className="input"
+                    value={message}
+                    onChange={(event) => setMessage(event.target.value)}
+                    placeholder="Describe your question or issue."
+                    maxLength={2000}
+                    minLength={5}
+                    rows={4}
+                    required
+                  />
+                </label>
+                <div className="query-compose-modal-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setComposerOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={submitting}
+                  >
+                    <Send size={14} />
+                    {submitting ? 'Sending…' : 'Send query'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>,
+          document.body,
+        )}
     </section>
   );
 }

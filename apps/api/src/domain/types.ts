@@ -574,7 +574,13 @@ export interface MediaMetadataItem {
   objectKey: string;
   url: string;
   mediaType:
-    'avatar' | 'bgm' | 'sticker' | 'gif' | 'public_chat' | 'profile_background';
+    | 'avatar'
+    | 'bgm'
+    | 'sticker'
+    | 'gif'
+    | 'public_chat'
+    | 'community_feed'
+    | 'profile_background';
   sizeBytes: number;
   mimeType?: string;
   title?: string;

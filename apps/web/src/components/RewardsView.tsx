@@ -1,17 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  Award,
-  CalendarDays,
-  CheckCircle2,
-  Coins,
-  Flame,
-  Film,
-  Gift,
-  Heart,
-  MessageCircle,
-  Sparkles,
-} from 'lucide-react';
+import { Award, ChevronDown, Coins, Flame } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type {
   AchievementDef,
@@ -34,16 +22,83 @@ interface RewardsOverviewResponse {
 const ACHIEVEMENT_CATEGORIES: Array<{
   id: 'all' | AchievementDef['category'];
   label: string;
-  icon: React.ReactNode;
 }> = [
-  { id: 'all', label: 'All', icon: <Sparkles size={14} /> },
-  { id: 'likes', label: 'Likes', icon: <Heart size={14} /> },
-  { id: 'gifs', label: 'GIFs', icon: <Film size={14} /> },
-  { id: 'gold', label: 'Gold', icon: <Coins size={14} /> },
-  { id: 'messages', label: 'Messages', icon: <MessageCircle size={14} /> },
-  { id: 'streak', label: 'Streak', icon: <Flame size={14} /> },
-  { id: 'events', label: 'Events', icon: <CalendarDays size={14} /> },
+  { id: 'all', label: 'All rewards' },
+  { id: 'likes', label: 'Likes' },
+  { id: 'gifs', label: 'GIFs' },
+  { id: 'gold', label: 'Gold' },
+  { id: 'messages', label: 'Messages' },
+  { id: 'streak', label: 'Streak' },
+  { id: 'events', label: 'Events' },
 ];
+
+function RewardsListItem({
+  id,
+  title,
+  goldAmount,
+  description,
+  progress,
+  claimLabel,
+  claimDisabled,
+  onClaim,
+  expanded,
+  onToggle,
+}: {
+  id: string;
+  title: string;
+  goldAmount: number;
+  description: string;
+  progress?: string;
+  claimLabel: string;
+  claimDisabled: boolean;
+  onClaim: () => void;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const descriptionId = `reward-description-${id}`;
+
+  return (
+    <article className="rewards-list-item">
+      <div className="rewards-list-row">
+        <div className="rewards-list-copy">
+          <strong className="rewards-list-title" title={title}>
+            {title}
+          </strong>
+          <span className="rewards-list-amount">
+            +{goldAmount.toLocaleString()} Gold
+          </span>
+        </div>
+        <button
+          type="button"
+          className="rewards-list-claim"
+          disabled={claimDisabled}
+          onClick={onClaim}
+          aria-label={`${claimLabel} ${title} reward`}
+        >
+          {claimLabel}
+        </button>
+        <button
+          type="button"
+          className={`rewards-list-expand${expanded ? ' is-expanded' : ''}`}
+          aria-label={`${expanded ? 'Hide' : 'Show'} ${title} description`}
+          aria-expanded={expanded}
+          aria-controls={descriptionId}
+          onClick={onToggle}
+        >
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+      </div>
+      <div
+        id={descriptionId}
+        className="rewards-list-description"
+        hidden={!expanded}
+      >
+        <p>{description}</p>
+        {progress && <span>{progress}</span>}
+      </div>
+    </article>
+  );
+}
 
 export function RewardsView({
   session,
@@ -63,6 +118,7 @@ export function RewardsView({
   const [claimingAchievementId, setClaimingAchievementId] = useState<
     string | null
   >(null);
+  const [expandedRewardId, setExpandedRewardId] = useState<string | null>(null);
   const overviewLoadErrorShown = useRef(false);
 
   async function loadOverview() {
@@ -161,9 +217,9 @@ export function RewardsView({
 
   if (!data) {
     return (
-      <div className="page-scroll">
-        <div className="page-container">
-          <div className="card">Loading rewards...</div>
+      <div className="page-scroll rewards-page-scroll">
+        <div className="page-container rewards-page-container">
+          <p className="rewards-loading">Loading rewards…</p>
         </div>
       </div>
     );
@@ -176,14 +232,6 @@ export function RewardsView({
       user.unlockedAchievements.includes(achievement.id) &&
       !claimedAchievementIds.includes(achievement.id),
   );
-  const hasUnclaimedInCategory = (categoryId: string) =>
-    unclaimedAchievements.some(
-      (achievement) =>
-        categoryId === 'all' ||
-        achievement.category === categoryId ||
-        (categoryId === 'likes' && achievement.category === 'profileLikes'),
-    );
-
   const filteredAchievements = showUnclaimedOnly
     ? unclaimedAchievements
     : data.achievements.filter(
@@ -194,247 +242,147 @@ export function RewardsView({
       );
 
   return (
-    <div className="page-scroll">
-      <div className="page-container">
-        <div
-          className="card-elevated"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 20,
-            background:
-              'radial-gradient(circle at top right, rgb(245 185 71 / 16%), transparent 55%), var(--bg-surface)',
-          }}
-        >
+    <div className="page-scroll rewards-page-scroll">
+      <div className="page-container rewards-page-container">
+        <header className="rewards-view-header">
+          <h2>
+            <Award size={17} aria-hidden="true" />
+            Rewards
+          </h2>
+          <TierBadge tier={user.rewardTier} />
+        </header>
+
+        <div className="rewards-balance-summary">
           <div>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                marginBottom: 8,
-              }}
-            >
-              <span className="pill-chip gold">
-                <Coins size={13} /> Bounded Gold Economy
-              </span>
-              <TierBadge tier={user.rewardTier} />
-            </div>
-            <h2
-              style={{
-                fontFamily: 'var(--font-display)',
-                margin: '0 0 6px',
-                fontSize: 26,
-              }}
-            >
-              {user.gold.toLocaleString()} Gold Balance
-            </h2>
-            <p
-              style={{
-                margin: 0,
-                fontSize: 13,
-                color: 'var(--text-secondary)',
-              }}
-            >
-              Start with 50 Gold. Earn more from daily check-ins, eligible public
-              lounge messages, and likes on public messages. Private chats,
-              profile likes, sent gifts, and XP earn no Gold.
-            </p>
+            <span>Gold balance</span>
+            <strong>
+              <Coins size={13} aria-hidden="true" />
+              {user.gold.toLocaleString()}
+            </strong>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div
-              className="card"
-              style={{ padding: '12px 16px', textAlign: 'center' }}
-            >
-              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                Active Streak
-              </div>
-              <div style={{ fontSize: 20, fontWeight: 800 }}>
-                <Flame
-                  size={16}
-                  color="#f59e0b"
-                  style={{ verticalAlign: 'middle' }}
-                />{' '}
-                {user.streakDays}d
-              </div>
-            </div>
-
-            {!session.isGuest && (
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={Boolean(data.checkedInToday) || claiming}
-                onClick={() => void handleCheckin()}
-                style={{ height: 44, padding: '0 18px' }}
-              >
-                {data.checkedInToday ? (
-                  <>
-                    <CheckCircle2 size={16} /> Checked In Today
-                  </>
-                ) : (
-                  <>
-                    <Gift size={16} /> Claim +{data.rewardConfig.goldPerCheckin}{' '}
-                    Gold
-                  </>
-                )}
-              </button>
-            )}
+          <div>
+            <span>Active streak</span>
+            <strong>
+              <Flame size={13} aria-hidden="true" />
+              {user.streakDays} days
+            </strong>
           </div>
         </div>
-
-        <section className="rewards-achievements-section">
-          <div className="rewards-achievements-header">
-            <div className="rewards-achievements-heading-group">
-              <div className="rewards-achievements-title-row">
-                <h3 className="rewards-achievements-title">
-                  <Award size={17} aria-hidden="true" />
-                  {showUnclaimedOnly
-                    ? `Unclaimed Rewards (${unclaimedAchievements.length})`
-                    : `Achievements (${user.unlockedAchievements.length}/${data.achievements.length})`}
-                </h3>
-                {showUnclaimedOnly ? (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setShowUnclaimedOnly(false)}
-                  >
-                    <ArrowLeft size={14} aria-hidden="true" />
-                    Back
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-secondary rewards-unclaimed-button"
-                    disabled={unclaimedAchievements.length === 0}
-                    onClick={() => setShowUnclaimedOnly(true)}
-                  >
-                    <Gift size={14} aria-hidden="true" />
-                    Unclaimed
-                    <span className="rewards-unclaimed-count">
-                      {unclaimedAchievements.length}
-                    </span>
-                  </button>
-                )}
-              </div>
-              <p className="reward-claim-note">
-                {showUnclaimedOnly
-                  ? 'All your unlocked rewards that are waiting to be claimed.'
-                  : 'Achievement Gold is a one-time bonus and does not use your daily Gold cap.'}
-              </p>
+        {!session.isGuest && (
+          <section className="rewards-list-section">
+            <h3>Daily reward</h3>
+            <div className="rewards-list">
+              <RewardsListItem
+                id="daily-checkin"
+                title="Daily check-in"
+                goldAmount={data.rewardConfig.goldPerCheckin}
+                description="Claim once each day to earn Gold and maintain your daily streak."
+                progress={`${user.streakDays} day${user.streakDays === 1 ? '' : 's'} in your current streak`}
+                claimLabel={
+                  claiming
+                    ? 'Claiming…'
+                    : data.checkedInToday
+                      ? 'Claimed'
+                      : 'Claim'
+                }
+                claimDisabled={Boolean(data.checkedInToday) || claiming}
+                onClaim={() => void handleCheckin()}
+                expanded={expandedRewardId === 'daily-checkin'}
+                onToggle={() =>
+                  setExpandedRewardId((current) =>
+                    current === 'daily-checkin' ? null : 'daily-checkin',
+                  )
+                }
+              />
             </div>
-            {!showUnclaimedOnly && (
-              <div
-                className="rewards-category-pill"
-                role="group"
-                aria-label="Filter achievements by category"
-              >
-                {ACHIEVEMENT_CATEGORIES.map((cat) => {
-                  const hasUnclaimed = hasUnclaimedInCategory(cat.id);
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      className={`rewards-category-button${achCategory === cat.id ? ' active' : ''}`}
-                      onClick={() => setAchCategory(cat.id)}
-                      aria-label={`${cat.label}${hasUnclaimed ? ', unclaimed rewards available' : ''}`}
-                      aria-pressed={achCategory === cat.id}
-                      title={`${cat.label}${hasUnclaimed ? ' — unclaimed rewards available' : ''}`}
-                    >
-                      {cat.icon}
-                      {hasUnclaimed && (
-                        <span
-                          className="rewards-category-dot"
-                          aria-hidden="true"
-                        />
-                      )}
-                      {achCategory === cat.id && <span>{cat.label}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          </section>
+        )}
 
-          <div className="grid-3 rewards-achievement-grid">
+        <section className="rewards-list-section">
+          <div className="rewards-list-heading">
+            <div>
+              <h3>Achievement rewards</h3>
+              <span>
+                {user.unlockedAchievements.length} of {data.achievements.length}{' '}
+                unlocked
+              </span>
+            </div>
+          </div>
+          <div className="rewards-list-filters">
+            {!showUnclaimedOnly && (
+              <select
+                className="rewards-category-select"
+                value={achCategory}
+                onChange={(event) => setAchCategory(event.target.value)}
+                aria-label="Filter rewards by category"
+              >
+                {ACHIEVEMENT_CATEGORIES.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              className={`rewards-ready-filter${showUnclaimedOnly ? ' active' : ''}`}
+              disabled={
+                !showUnclaimedOnly && unclaimedAchievements.length === 0
+              }
+              onClick={() => setShowUnclaimedOnly((current) => !current)}
+              aria-pressed={showUnclaimedOnly}
+            >
+              {showUnclaimedOnly
+                ? 'Show all'
+                : `Ready ${unclaimedAchievements.length}`}
+            </button>
+          </div>
+          <div className="rewards-list">
             {showUnclaimedOnly && filteredAchievements.length === 0 ? (
-              <div className="card rewards-unclaimed-empty">
-                You have no unclaimed rewards right now.
-              </div>
+              <p className="rewards-list-empty">
+                No unclaimed rewards right now.
+              </p>
             ) : (
-              filteredAchievements.map((ach) => {
-                const unlocked = user.unlockedAchievements.includes(ach.id);
-                const claimed = claimedAchievementIds.includes(ach.id);
+              filteredAchievements.map((achievement) => {
+                const unlocked = user.unlockedAchievements.includes(
+                  achievement.id,
+                );
+                const claimed = claimedAchievementIds.includes(achievement.id);
                 const currentMetric =
-                  ach.metric === 'event'
+                  achievement.metric === 'event'
                     ? unlocked
                       ? 1
                       : 0
                     : ((user as unknown as Record<string, number>)[
-                        ach.metric
+                        achievement.metric
                       ] ?? 0);
-                const pct = Math.min(
-                  100,
-                  Math.round((currentMetric / ach.target) * 100),
-                );
 
                 return (
-                  <div
-                    key={ach.id}
-                    className={`card reward-achievement-card${unlocked ? ' unlocked' : ''}${claimed ? ' claimed' : ''}`}
-                  >
-                    <div className="reward-achievement-card-header">
-                      <span className="reward-achievement-title">
-                        {ach.title}
-                      </span>
-                      <span
-                        className={`pill-chip ${claimed ? 'emerald' : unlocked ? 'gold' : ''}`}
-                      >
-                        {claimed ? (
-                          <>
-                            <CheckCircle2 size={11} /> Claimed
-                          </>
-                        ) : unlocked ? (
-                          <>
-                            <Gift size={11} /> Ready
-                          </>
-                        ) : (
-                          `+${ach.goldBonus} Gold`
-                        )}
-                      </span>
-                    </div>
-                    <p className="reward-achievement-description">
-                      {ach.description}
-                    </p>
-                    <div className="progress-track">
-                      <div
-                        className="progress-fill"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <div className="reward-achievement-progress-label">
-                      <span>
-                        {Math.min(currentMetric, ach.target).toLocaleString()} /{' '}
-                        {ach.target.toLocaleString()}
-                      </span>
-                      <span>{pct}%</span>
-                    </div>
-                    {unlocked && !claimed && (
-                      <button
-                        type="button"
-                        className="btn-primary reward-claim-button"
-                        disabled={claimingAchievementId !== null}
-                        onClick={() => void handleClaimAchievement(ach)}
-                      >
-                        <Gift size={14} />
-                        {claimingAchievementId === ach.id
-                          ? 'Claiming...'
-                          : `Claim +${ach.goldBonus} Gold`}
-                      </button>
-                    )}
-                  </div>
+                  <RewardsListItem
+                    key={achievement.id}
+                    id={achievement.id}
+                    title={achievement.title}
+                    goldAmount={achievement.goldBonus}
+                    description={achievement.description}
+                    progress={`${Math.min(currentMetric, achievement.target).toLocaleString()} / ${achievement.target.toLocaleString()} progress`}
+                    claimLabel={
+                      claimingAchievementId === achievement.id
+                        ? 'Claiming…'
+                        : claimed
+                          ? 'Claimed'
+                          : 'Claim'
+                    }
+                    claimDisabled={
+                      !unlocked || claimed || claimingAchievementId !== null
+                    }
+                    onClaim={() => void handleClaimAchievement(achievement)}
+                    expanded={expandedRewardId === achievement.id}
+                    onToggle={() =>
+                      setExpandedRewardId((current) =>
+                        current === achievement.id ? null : achievement.id,
+                      )
+                    }
+                  />
                 );
               })
             )}

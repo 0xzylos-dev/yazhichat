@@ -11,6 +11,7 @@ import type {
 } from '../domain/types.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { dataStore } from '../store/dataStore.js';
+import { MAX_COMMUNITY_FEED_IMAGE_BYTES } from '../storage/mediaStorage.js';
 
 const communityInteractionLimiter = new SlidingWindowLimiter();
 const ownerMessageLimiter = new SlidingWindowLimiter();
@@ -25,7 +26,7 @@ const NEWS_REACTION_TYPES = [
 
 const wallPostSchema = z.object({
   content: z.string().trim().min(1).max(2000),
-  imageIds: z.array(z.uuid()).max(4).default([]),
+  imageIds: z.array(z.uuid()).max(1).default([]),
   allowComments: z.boolean().default(true),
   showReactionDetails: z.boolean().default(true),
 });
@@ -33,7 +34,7 @@ const wallPostSchema = z.object({
 const newsPostSchema = z.object({
   title: z.string().trim().min(3).max(120),
   content: z.string().trim().min(1).max(2000),
-  imageIds: z.array(z.uuid()).max(4).default([]),
+  imageIds: z.array(z.uuid()).max(1).default([]),
   allowComments: z.boolean().default(true),
   showReactionDetails: z.boolean().default(true),
   isOfficial: z.boolean().default(true),
@@ -45,6 +46,11 @@ const reactionSchema = z.object({
 
 const commentSchema = z.object({
   content: z.string().trim().min(1).max(1000),
+});
+
+const editPostSchema = z.object({
+  title: z.string().trim().min(3).max(120).optional(),
+  content: z.string().trim().min(1).max(2000),
 });
 
 const ownerMessageSchema = z.object({
@@ -139,8 +145,9 @@ function getImageAttachments(
       (media) =>
         !media ||
         media.ownerId !== authorId ||
-        media.mediaType !== 'public_chat' ||
-        !media.mimeType?.startsWith('image/'),
+        !['public_chat', 'community_feed'].includes(media.mediaType) ||
+        !media.mimeType?.startsWith('image/') ||
+        media.sizeBytes > MAX_COMMUNITY_FEED_IMAGE_BYTES,
     )
   ) {
     res.status(400).json({
@@ -390,6 +397,70 @@ export function createCommunityRouter(io?: Server): Router {
       .status(201)
       .json({ post: presentCommunityFeedPost(post, req.auth!.sub) });
   });
+
+  router.patch(
+    '/:feed/:postId',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const feedPath = feedPathSchema.safeParse(req.params.feed);
+      const postId = communityPostIdSchema.safeParse(req.params.postId);
+      if (!feedPath.success || !postId.success) {
+        res.status(404).json({ error: 'Post not found' });
+        return;
+      }
+      const feed: CommunityFeedKind =
+        feedPath.data === 'news' ? 'news' : 'friends_wall';
+      if (feed === 'friends_wall' && req.auth!.isGuest) {
+        res.status(404).json({ error: 'Post not found' });
+        return;
+      }
+      const currentPost = dataStore.getCommunityFeedPostById(feed, postId.data);
+      if (
+        !currentPost ||
+        !dataStore.canViewCommunityFeedPost(req.auth!.sub, currentPost)
+      ) {
+        res.status(404).json({ error: 'Post not found' });
+        return;
+      }
+      if (
+        (feed === 'news' && !NEWS_PUBLISHER_ROLES.has(req.auth!.role)) ||
+        (feed === 'friends_wall' && currentPost.authorId !== req.auth!.sub)
+      ) {
+        res.status(403).json({ error: 'You cannot edit this post' });
+        return;
+      }
+
+      const parsed = editPostSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid post edit',
+        });
+        return;
+      }
+      if (feed === 'news' && !parsed.data.title) {
+        res.status(400).json({ error: 'News posts need a title' });
+        return;
+      }
+
+      const post = await dataStore.updateCommunityFeedPost(
+        feed,
+        postId.data,
+        parsed.data.content,
+        parsed.data.title,
+      );
+      if (!post) {
+        res.status(404).json({ error: 'Post not found' });
+        return;
+      }
+      emitToPostAudience(
+        io,
+        post,
+        feed === 'news' ? 'community:news_updated' : 'community:wall_updated',
+        { postId: post.id },
+      );
+      res.json({ post: presentCommunityFeedPost(post, req.auth!.sub) });
+    },
+  );
 
   router.post(
     '/:feed/:postId/reactions',

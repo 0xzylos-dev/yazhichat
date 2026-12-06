@@ -2770,9 +2770,22 @@ describe('YazhiChat API architecture & permissions', () => {
       'base64',
     );
     let mediaId: string | undefined;
+    let boundaryMediaId: string | undefined;
+    let feedBoundaryMediaId: string | undefined;
     let messageId: string | undefined;
 
     try {
+      const maxSizeImage = Buffer.alloc(1.5 * 1024 * 1024);
+      png.copy(maxSizeImage);
+      const withinLimit = await request(app)
+        .post('/api/chat/media')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'image/png')
+        .send(maxSizeImage);
+      expect(withinLimit.status).toBe(201);
+      boundaryMediaId = withinLimit.body.attachment.id as string;
+
       const oversizedImage = Buffer.alloc(1.5 * 1024 * 1024 + 1);
       png.copy(oversizedImage);
       const tooLargeImage = await request(app)
@@ -2783,6 +2796,33 @@ describe('YazhiChat API architecture & permissions', () => {
         .send(oversizedImage);
       expect(tooLargeImage.status).toBe(413);
       expect(tooLargeImage.body.error).toContain('1.5 MB');
+
+      const maxFeedImage = Buffer.alloc(2.5 * 1024 * 1024);
+      png.copy(maxFeedImage);
+      const feedWithinLimit = await request(app)
+        .post('/api/chat/media?purpose=community-feed')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'image/png')
+        .send(maxFeedImage);
+      expect(feedWithinLimit.status).toBe(201);
+      feedBoundaryMediaId = feedWithinLimit.body.attachment.id as string;
+
+      const oversizedFeedImage = Buffer.alloc(2.5 * 1024 * 1024 + 1);
+      png.copy(oversizedFeedImage);
+      const tooLargeFeedImage = await request(app)
+        .post('/api/chat/media?purpose=community-feed')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'image/png')
+        .send(oversizedFeedImage);
+      expect(tooLargeFeedImage.status).toBe(413);
+      expect(tooLargeFeedImage.body.error).toContain('2.5 MB');
+      const feedImageChatShare = await request(app)
+        .post('/api/chat/public-messages')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ text: '', mediaIds: [feedBoundaryMediaId] });
+      expect(feedImageChatShare.status).toBe(403);
 
       const unauthenticatedUpload = await request(app)
         .post('/api/chat/media')
@@ -2844,6 +2884,16 @@ describe('YazhiChat API architecture & permissions', () => {
       if (mediaId) {
         await request(app)
           .delete(`/api/chat/media/${mediaId}`)
+          .set('Authorization', `Bearer ${token}`);
+      }
+      if (boundaryMediaId) {
+        await request(app)
+          .delete(`/api/chat/media/${boundaryMediaId}`)
+          .set('Authorization', `Bearer ${token}`);
+      }
+      if (feedBoundaryMediaId) {
+        await request(app)
+          .delete(`/api/chat/media/${feedBoundaryMediaId}`)
           .set('Authorization', `Bearer ${token}`);
       }
     }
@@ -3059,6 +3109,18 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(wallPost.body.post.feed).toBe('friends_wall');
     expect(wallPost.body.post.showReactionDetails).toBe(true);
     expect(wallPost.body.post.authorAvatarUrl).toBe(member.avatarUrl);
+    const wallPostId = wallPost.body.post.id as string;
+    const forbiddenWallEdit = await request(app)
+      .patch(`/api/community/friends-wall/${wallPostId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ content: 'Someone else edited this post.' });
+    expect(forbiddenWallEdit.status).toBe(403);
+    const wallEdit = await request(app)
+      .patch(`/api/community/friends-wall/${wallPostId}`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ content: 'Edited wall post content' });
+    expect(wallEdit.status).toBe(200);
+    expect(wallEdit.body.post.content).toBe('Edited wall post content');
 
     const privateWall = await request(app)
       .get('/api/community/friends-wall')
@@ -3078,8 +3140,7 @@ describe('YazhiChat API architecture & permissions', () => {
     const wall = await request(app)
       .get('/api/community/friends-wall')
       .set('Authorization', `Bearer ${ownerToken}`);
-    expect(wall.body.posts[0].content).toBe('A message for the community');
-    const wallPostId = wall.body.posts[0].id as string;
+    expect(wall.body.posts[0].content).toBe('Edited wall post content');
     const wallReaction = await request(app)
       .post(`/api/community/friends-wall/${wallPostId}/reactions`)
       .set('Authorization', `Bearer ${ownerToken}`)
@@ -3146,6 +3207,25 @@ describe('YazhiChat API architecture & permissions', () => {
 
     const firstPostId = publishedNewsIds[0];
     if (!firstPostId) throw new Error('Expected a published News post');
+    const forbiddenNewsEdit = await request(app)
+      .patch(`/api/community/news/${firstPostId}`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({
+        title: 'Unauthorized edit',
+        content: 'A member cannot edit staff news.',
+      });
+    expect(forbiddenNewsEdit.status).toBe(403);
+    const newsEdit = await request(app)
+      .patch(`/api/community/news/${firstPostId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        title: 'Edited community update',
+        content: 'Edited official update',
+      });
+    expect(newsEdit.status).toBe(200);
+    expect(newsEdit.body.post.title).toBe('Edited community update');
+    expect(newsEdit.body.post.content).toBe('Edited official update');
+
     const memberReaction = await request(app)
       .post(`/api/community/news/${firstPostId}/reactions`)
       .set('Authorization', `Bearer ${memberToken}`)
@@ -3336,7 +3416,7 @@ describe('YazhiChat API architecture & permissions', () => {
 
     try {
       const upload = await request(app)
-        .post('/api/chat/media')
+        .post('/api/chat/media?purpose=community-feed')
         .set('Authorization', `Bearer ${token}`)
         .set('Content-Type', 'application/octet-stream')
         .set('X-File-Type', 'image/png')
@@ -3344,6 +3424,16 @@ describe('YazhiChat API architecture & permissions', () => {
         .send(png);
       expect(upload.status).toBe(201);
       mediaId = upload.body.attachment.id as string;
+
+      const multipleImages = await request(app)
+        .post('/api/community/news')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          title: 'Multiple images',
+          content: 'Only one image is allowed.',
+          imageIds: [mediaId, mediaId],
+        });
+      expect(multipleImages.status).toBe(400);
 
       const adminLogin = await request(app)
         .post('/api/auth/login')

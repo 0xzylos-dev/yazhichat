@@ -3068,11 +3068,15 @@ export function ProfileView({
           createPortal(
             <div
               className="chat-image-viewer-backdrop"
+              data-preserve-nav-drawer
+              onPointerDown={(event) => event.stopPropagation()}
               onMouseDown={(event) => {
+                event.stopPropagation();
                 if (event.target === event.currentTarget) {
                   setAvatarViewerOpen(false);
                 }
               }}
+              onClick={(event) => event.stopPropagation()}
             >
               <section
                 className="chat-image-viewer profile-avatar-viewer"

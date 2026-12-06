@@ -2317,6 +2317,32 @@ export class DataStore {
     return post;
   }
 
+  async updateCommunityFeedPost(
+    feed: CommunityFeedKind,
+    postId: string,
+    content: string,
+    title?: string,
+  ): Promise<CommunityFeedPost | undefined> {
+    const post = this.getCommunityFeedPostById(feed, postId);
+    if (!post) return undefined;
+
+    if (this.mode === 'mongodb') {
+      const $set: { content: string; title?: string } = { content };
+      if (title !== undefined) $set.title = title;
+      const result = await CommunityFeedPostModel.updateOne(
+        { _id: post.id },
+        { $set },
+      );
+      if (result.matchedCount !== 1) {
+        throw new Error('Community post disappeared while saving its edit');
+      }
+    }
+
+    post.content = content;
+    if (title !== undefined) post.title = title;
+    return post;
+  }
+
   async setCommunityFeedReaction(
     feed: CommunityFeedKind,
     postId: string,

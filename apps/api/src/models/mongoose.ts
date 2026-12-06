@@ -491,6 +491,7 @@ const MediaMetadataSchema = new Schema(
         'sticker',
         'gif',
         'public_chat',
+        'community_feed',
         'profile_background',
       ],
       required: true,

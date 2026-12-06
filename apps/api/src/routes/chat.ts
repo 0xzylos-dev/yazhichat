@@ -16,6 +16,7 @@ import {
   MAX_PUBLIC_AUDIO_BYTES,
   MAX_PUBLIC_CHAT_MEDIA_BYTES,
   MAX_PUBLIC_IMAGE_BYTES,
+  MAX_COMMUNITY_FEED_IMAGE_BYTES,
   MAX_PUBLIC_VIDEO_BYTES,
   normalizePublicChatMediaMimeType,
   readLocalPublicChatMedia,
@@ -223,6 +224,7 @@ export function createChatRouter(io: Server): Router {
     parseChatMediaBody,
     async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
+      const isCommunityFeedUpload = req.query.purpose === 'community-feed';
       const user = dataStore.getUserById(auth.sub);
       if (!user || isUserRestricted(user)) {
         res
@@ -258,15 +260,22 @@ export function createChatRouter(io: Server): Router {
         });
         return;
       }
+      if (isCommunityFeedUpload && !mimeType.startsWith('image/')) {
+        res.status(415).json({ error: 'Choose a supported image file' });
+        return;
+      }
 
+      const maxImageBytes = isCommunityFeedUpload
+        ? MAX_COMMUNITY_FEED_IMAGE_BYTES
+        : MAX_PUBLIC_IMAGE_BYTES;
       const maxBytes = mimeType.startsWith('image/')
-        ? MAX_PUBLIC_IMAGE_BYTES
+        ? maxImageBytes
         : mimeType.startsWith('audio/')
           ? MAX_PUBLIC_AUDIO_BYTES
           : MAX_PUBLIC_VIDEO_BYTES;
       if (req.body.length > maxBytes) {
         const maxMegabytes = mimeType.startsWith('image/')
-          ? '1.5'
+          ? String(maxImageBytes / 1024 / 1024)
           : mimeType.startsWith('audio/')
             ? '3.5'
             : '5';
@@ -284,7 +293,7 @@ export function createChatRouter(io: Server): Router {
         ownerUsername: user.username,
         objectKey: stored.objectKey,
         url: stored.url,
-        mediaType: 'public_chat',
+        mediaType: isCommunityFeedUpload ? 'community_feed' : 'public_chat',
         sizeBytes: req.body.length,
         mimeType,
         title,
@@ -424,7 +433,7 @@ export function createChatRouter(io: Server): Router {
     const media = dataStore.getMediaMetadataById(mediaId);
     if (
       !media ||
-      media.mediaType !== 'public_chat' ||
+      !['public_chat', 'community_feed'].includes(media.mediaType) ||
       !media.mimeType ||
       !isPublicChatMediaMimeType(media.mimeType)
     ) {
@@ -488,7 +497,7 @@ export function createChatRouter(io: Server): Router {
       if (
         !media ||
         media.ownerId !== req.auth!.sub ||
-        media.mediaType !== 'public_chat'
+        !['public_chat', 'community_feed'].includes(media.mediaType)
       ) {
         res.status(404).json({ error: 'Media not found' });
         return;
