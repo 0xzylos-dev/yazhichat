@@ -66,6 +66,12 @@ export const AUTHORITY_LEVEL: Record<Role, number> = {
 
 export type RewardTier = 'BRONZE' | 'SILVER' | 'GOLD' | 'PLATINUM' | 'DIAMOND';
 
+export interface AvatarCrop {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
 export type AgeRange = '18-24' | '25-34' | '35-44' | '45-49' | '50+';
 export type GenderIdentity =
   'WOMAN' | 'MAN' | 'NON_BINARY' | 'SELF_DESCRIBED' | 'PREFER_NOT_TO_SAY';
@@ -232,6 +238,7 @@ export interface PublicMessage {
   senderGender?: GenderIdentity;
   senderTier: RewardTier;
   senderAvatarUrl: string;
+  senderAvatarCrop?: AvatarCrop;
   text: string;
   mentions: MentionRef[];
   attachments: MessageAttachment[];
@@ -277,6 +284,7 @@ export interface UserRecord {
   deletionRequestedAt?: string;
   deletionScheduledAt?: string;
   avatarUrl: string;
+  avatarCrop?: AvatarCrop;
   avatarSizeBytes: number;
   bio: string;
   tagline: string;
@@ -409,6 +417,7 @@ export interface PublicUserSummary {
   deletionRequestedAt?: string;
   deletionScheduledAt?: string;
   avatarUrl: string;
+  avatarCrop?: AvatarCrop;
   bio: string;
   tagline: string;
   ageRange?: AgeRange;
@@ -504,6 +513,7 @@ export interface OnlineUserPresence {
   gender?: GenderIdentity;
   rewardTier: RewardTier;
   avatarUrl: string;
+  avatarCrop?: AvatarCrop;
   tagline: string;
   status: UserRecord['status'];
   chatDisplay?: ChatDisplayPreferences;

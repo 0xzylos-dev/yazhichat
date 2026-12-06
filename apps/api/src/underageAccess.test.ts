@@ -89,6 +89,39 @@ describe('Underage access controls', () => {
     expect(guestMe.body.user.gender).toBe('PREFER_NOT_TO_SAY');
   });
 
+  it('allows internal spaces in registered usernames but rejects edge spaces', async () => {
+    const suffix = Date.now().toString().slice(-8);
+    const registration = await request(app)
+      .post('/api/auth/register')
+      .send({
+        username: `New User${suffix}`,
+        email: `spaced${suffix}@example.test`,
+        password: 'StrongPass123',
+        ageRange: '25-34',
+        gender: 'NON_BINARY',
+      });
+
+    expect(registration.status).toBe(201);
+    expect(registration.body.user.username).toBe(`new user${suffix}`);
+
+    for (const [edgeSpacedUsername, emailPrefix] of [
+      [` Leading${suffix}`, 'leading'],
+      [`Trailing${suffix} `, 'trailing'],
+    ]) {
+      const invalid = await request(app)
+        .post('/api/auth/register')
+        .send({
+          username: edgeSpacedUsername,
+          email: `${emailPrefix}${suffix}@example.test`,
+          password: 'StrongPass123',
+          ageRange: '25-34',
+          gender: 'NON_BINARY',
+        });
+
+      expect(invalid.status).toBe(400);
+    }
+  });
+
   it('rejects tampered signed device cookies', () => {
     const secret = 'test-secret-for-underage-cookie';
     const issued = createSignedDeviceCookie(secret);

@@ -286,8 +286,8 @@ export const SEED_REWARD_CONFIG: RewardConfigData = {
   goldPerLikeReceived: 3,
   goldPerValidMessage: 2,
   dailyMessageGoldCap: 40,
-  maxBgmBytes: 1.5 * 1024 * 1024,
-  maxAvatarBytes: 1 * 1024 * 1024,
+  maxBgmBytes: 3 * 1024 * 1024,
+  maxAvatarBytes: 2 * 1024 * 1024,
   bgmPoolLimitBytes: 10 * 1024 * 1024 * 1024,
 };
 
@@ -900,15 +900,29 @@ const NOCTURNE_STICKERS: StickerPackItem[] = [
 ];
 
 const STATIC_STICKER_PACKS = [
-  { slug: 'stickerpack1', label: 'Sticker Pack 1', accent: '#a991ff' },
-  { slug: 'stickerpack2', label: 'Sticker Pack 2', accent: '#38bdf8' },
+  {
+    slug: 'stickerpack0',
+    label: 'Sticker Pack 0',
+    accent: '#f472b6',
+    count: 49,
+  },
+  {
+    slug: 'stickerpack1',
+    label: 'Sticker Pack 1',
+    accent: '#a991ff',
+    count: 120,
+  },
+  {
+    slug: 'stickerpack2',
+    label: 'Sticker Pack 2',
+    accent: '#38bdf8',
+    count: 120,
+  },
 ] as const;
-
-const STATIC_STICKERS_PER_PACK = 120;
 
 export const STICKER_CATALOG: StickerPackItem[] = [
   ...STATIC_STICKER_PACKS.flatMap((pack) =>
-    Array.from({ length: STATIC_STICKERS_PER_PACK }, (_, index) => {
+    Array.from({ length: pack.count }, (_, index) => {
       const number = String(index + 1).padStart(3, '0');
       return {
         id: `stk_${pack.slug}_${number}`,

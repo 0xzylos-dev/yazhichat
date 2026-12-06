@@ -144,6 +144,7 @@ export class PublicRoomState {
       | 'gender'
       | 'rewardTier'
       | 'avatarUrl'
+      | 'avatarCrop'
       | 'tagline'
       | 'status'
       | 'preferences'
@@ -152,6 +153,7 @@ export class PublicRoomState {
     for (const message of this.messages) {
       if (message.senderId === user.id) {
         message.senderAvatarUrl = user.avatarUrl;
+        message.senderAvatarCrop = user.avatarCrop;
         message.senderRole = user.role;
         message.senderGender = user.gender;
       }
@@ -162,6 +164,7 @@ export class PublicRoomState {
         entry.presence.gender = user.gender;
         entry.presence.rewardTier = user.rewardTier;
         entry.presence.avatarUrl = user.avatarUrl;
+        entry.presence.avatarCrop = user.avatarCrop;
         entry.presence.tagline = user.tagline;
         entry.presence.status = user.status;
         entry.presence.chatDisplay = getPublicChatDisplayPreferences(
@@ -239,29 +242,29 @@ export class PublicRoomState {
       }
     }
 
-    const textLower = text.toLowerCase();
     const usernames = Array.from(usersByUsername.keys())
-      .filter((username) => textLower.includes(`@${username}`))
       .sort((a, b) => b.length - a.length)
-      .map((username) => username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    if (usernames.length === 0) return [];
-
-    const mentionPattern = new RegExp(
-      `@(${usernames.join('|')})(?=$|[^a-zA-Z0-9_])`,
-      'gi',
-    );
     const seen = new Set<string>();
     const mentions: MentionRef[] = [];
-    for (const match of text.matchAll(mentionPattern)) {
-      const matchedUsername = match[1];
-      if (!matchedUsername) continue;
-      const username = matchedUsername.toLowerCase();
-      if (seen.has(username)) continue;
-      seen.add(username);
-      const user = usersByUsername.get(username);
-      if (user) mentions.push(user);
+    for (const match of text.matchAll(/@/g)) {
+      const start = match.index + 1;
+      const remaining = text.slice(start).toLowerCase();
+      for (const username of usernames) {
+        if (!remaining.startsWith(username)) continue;
+        const nextCharacter = text[start + username.length];
+        if (nextCharacter && /[a-zA-Z0-9_]/.test(nextCharacter)) {
+          break;
+        }
+        if (!seen.has(username)) {
+          seen.add(username);
+          const user = usersByUsername.get(username);
+          if (user) mentions.push(user);
+        }
+        break;
+      }
+      if (mentions.length === 6) break;
     }
-    return mentions.slice(0, 6);
+    return mentions;
   }
 }
 

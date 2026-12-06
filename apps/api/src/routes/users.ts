@@ -158,6 +158,20 @@ const updateProfileSchema = z.object({
 const avatarSchema = z.object({
   avatarUrl: z.string().trim().min(1).max(300_000),
   sizeBytes: z.number().int().min(1),
+  avatarCrop: z
+    .object({
+      x: z.number().min(-1).max(1),
+      y: z.number().min(-1).max(1),
+      zoom: z.number().min(1).max(3),
+    })
+    .optional(),
+});
+
+const defaultAvatarCrop = { x: 0, y: 0, zoom: 1 };
+const avatarCropHeaderSchema = z.object({
+  x: z.number().min(-1).max(1),
+  y: z.number().min(-1).max(1),
+  zoom: z.number().min(1).max(3),
 });
 
 const bgmSchema = z
@@ -193,7 +207,7 @@ function parseProfileBackgroundBody(
       error.type === 'entity.too.large'
     ) {
       res.status(413).json({
-        error: 'Profile background file exceeds the 2.5 MB limit',
+        error: 'Profile background file exceeds the 3 MB limit',
       });
       return;
     }
@@ -220,7 +234,7 @@ function parseProfileBgmBody(
       'type' in error &&
       error.type === 'entity.too.large'
     ) {
-      res.status(413).json({ error: 'Profile music exceeds the 1.5 MB limit' });
+      res.status(413).json({ error: 'Profile music exceeds the 3 MB limit' });
       return;
     }
     if (error) {
@@ -246,7 +260,7 @@ function parseProfileAvatarBody(
       'type' in error &&
       error.type === 'entity.too.large'
     ) {
-      res.status(413).json({ error: 'Profile avatar exceeds the 1 MB limit' });
+      res.status(413).json({ error: 'Profile avatar exceeds the 2 MB limit' });
       return;
     }
     if (error) {
@@ -697,6 +711,11 @@ export function createUsersRouter(io: Server): Router {
         return;
       }
 
+      io.to(`user:${recipient.id}`).emit('notification:gold_received', {
+        amount: parsed.data.amount,
+        sender: toPublicUser(sender),
+      });
+
       res.status(201).json({
         sender: toPublicUser(result.sender),
         recipient: toPublicUser(result.recipient),
@@ -886,6 +905,12 @@ export function createUsersRouter(io: Server): Router {
         userId: targetId,
         profileLikesReceived: result.profileLikesReceived,
       });
+      if (result.added) {
+        const liker = dataStore.getUserById(auth.sub);
+        io.to(`user:${targetId}`).emit('notification:profile_like_received', {
+          actor: liker ? toPublicUser(liker, targetId) : undefined,
+        });
+      }
       res.json({
         liked: true,
         added: result.added,
@@ -1152,7 +1177,7 @@ export function createUsersRouter(io: Server): Router {
         : MAX_PROFILE_BACKGROUND_IMAGE_BYTES;
       if (req.body.length > maxBytes) {
         res.status(413).json({
-          error: 'Profile background file exceeds the 2.5 MB limit',
+          error: 'Profile background file exceeds the 3 MB limit',
         });
         return;
       }
@@ -1238,11 +1263,7 @@ export function createUsersRouter(io: Server): Router {
         return;
       }
 
-      const rewardConfig = dataStore.getRewardConfig();
-      const maxAvatarBytes = Math.min(
-        rewardConfig.maxAvatarBytes,
-        MAX_PROFILE_AVATAR_BYTES,
-      );
+      const maxAvatarBytes = MAX_PROFILE_AVATAR_BYTES;
       if (parsed.data.sizeBytes > maxAvatarBytes) {
         res.status(413).json({
           error: `Avatar exceeds maximum limit of ${maxAvatarBytes / 1024 / 1024} MB`,
@@ -1251,6 +1272,7 @@ export function createUsersRouter(io: Server): Router {
       }
 
       const { avatarUrl } = parsed.data;
+      const avatarCrop = parsed.data.avatarCrop ?? defaultAvatarCrop;
       const isDataSvgOrImg = avatarUrl.startsWith('data:image/');
       if (!isDataSvgOrImg && !isSafeHttpsUrl(avatarUrl)) {
         res.status(400).json({
@@ -1265,6 +1287,7 @@ export function createUsersRouter(io: Server): Router {
       );
       const updated = await dataStore.updateUser(auth.sub, (u) => {
         u.avatarUrl = avatarUrl;
+        u.avatarCrop = avatarCrop;
         u.avatarSizeBytes = parsed.data.sizeBytes;
       });
 
@@ -1331,16 +1354,29 @@ export function createUsersRouter(io: Server): Router {
         return;
       }
 
-      const rewardConfig = dataStore.getRewardConfig();
-      const maxAvatarBytes = Math.min(
-        rewardConfig.maxAvatarBytes,
-        MAX_PROFILE_AVATAR_BYTES,
-      );
+      const maxAvatarBytes = MAX_PROFILE_AVATAR_BYTES;
       if (req.body.length > maxAvatarBytes) {
         res.status(413).json({
           error: `Avatar exceeds maximum limit of ${maxAvatarBytes / 1024 / 1024} MB`,
         });
         return;
+      }
+      let avatarCrop = defaultAvatarCrop;
+      const avatarCropHeader = req.get('x-avatar-crop');
+      if (avatarCropHeader) {
+        let cropPayload: unknown;
+        try {
+          cropPayload = JSON.parse(avatarCropHeader);
+        } catch {
+          res.status(400).json({ error: 'Invalid avatar crop settings' });
+          return;
+        }
+        const parsedCrop = avatarCropHeaderSchema.safeParse(cropPayload);
+        if (!parsedCrop.success) {
+          res.status(400).json({ error: 'Invalid avatar crop settings' });
+          return;
+        }
+        avatarCrop = parsedCrop.data;
       }
       const current = dataStore.getUserById(req.auth!.sub);
       if (!current) {
@@ -1355,6 +1391,7 @@ export function createUsersRouter(io: Server): Router {
       const stored = await storeProfileAvatar(req.body, mimeType);
       const updated = await dataStore.updateUser(req.auth!.sub, (user) => {
         user.avatarUrl = stored.url;
+        user.avatarCrop = avatarCrop;
         user.avatarSizeBytes = req.body.length;
       });
       if (!updated) {
@@ -1379,6 +1416,7 @@ export function createUsersRouter(io: Server): Router {
       } catch (error) {
         await dataStore.updateUser(req.auth!.sub, (user) => {
           user.avatarUrl = current.avatarUrl;
+          user.avatarCrop = current.avatarCrop;
           user.avatarSizeBytes = current.avatarSizeBytes;
         });
         await deleteStoredProfileAvatar(stored.id, stored.objectKey, mimeType);
@@ -1416,6 +1454,7 @@ export function createUsersRouter(io: Server): Router {
       );
       const updated = await dataStore.updateUser(req.auth!.sub, (user) => {
         user.avatarUrl = '';
+        delete user.avatarCrop;
         user.avatarSizeBytes = 0;
       });
       if (!updated) {

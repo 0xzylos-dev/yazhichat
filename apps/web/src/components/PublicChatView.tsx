@@ -125,6 +125,7 @@ interface MemberSheetTarget {
   role: Role;
   rewardTier: PublicMessage['senderTier'];
   avatarUrl: string;
+  avatarCrop?: PublicMessage['senderAvatarCrop'];
   gender?: PublicMessage['senderGender'];
   isGuest: boolean;
   message?: PublicMessage;
@@ -153,6 +154,7 @@ function memberSheetTargetFromMessage(
     role: message.senderRole,
     rewardTier: message.senderTier,
     avatarUrl: message.senderAvatarUrl,
+    avatarCrop: message.senderAvatarCrop,
     gender: message.senderGender,
     isGuest:
       message.senderRole === 'GUEST' || message.senderId.startsWith('guest_'),
@@ -437,6 +439,7 @@ export function PublicChatView({
         username: string;
         role: Role;
         avatarUrl: string;
+        avatarCrop: OnlineUserPresence['avatarCrop'];
         gender: OnlineUserPresence['gender'];
       }
     >();
@@ -447,6 +450,7 @@ export function PublicChatView({
         username: u.username,
         role: u.role,
         avatarUrl: u.avatarUrl,
+        avatarCrop: u.avatarCrop,
         gender: u.gender,
       });
     }
@@ -457,6 +461,7 @@ export function PublicChatView({
           username: o.username,
           role: o.role,
           avatarUrl: o.avatarUrl,
+          avatarCrop: o.avatarCrop,
           gender: o.gender,
         });
       }
@@ -1164,6 +1169,7 @@ export function PublicChatView({
                       size={36}
                       role={msg.senderRole}
                       gender={msg.senderGender}
+                      crop={msg.senderAvatarCrop}
                     />
                   </button>
                   {canLikeMessage && !isOwn && (
@@ -1425,6 +1431,7 @@ export function PublicChatView({
                         size={26}
                         role={cand.role}
                         gender={cand.gender}
+                        crop={cand.avatarCrop}
                       />
                       <span style={{ minWidth: 0 }}>
                         <span
@@ -2046,6 +2053,7 @@ export function PublicChatView({
                   size={60}
                   role={memberSheetTarget.role}
                   gender={memberSheetTarget.gender}
+                  crop={memberSheetTarget.avatarCrop}
                 />
                 <strong>{memberSheetTarget.username}</strong>
               </div>

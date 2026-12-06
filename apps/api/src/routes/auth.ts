@@ -24,12 +24,11 @@ import { dataStore, toPublicUser } from '../store/dataStore.js';
 const registerSchema = z.object({
   username: z
     .string()
-    .trim()
     .min(3)
     .max(20)
     .regex(
-      /^[a-zA-Z0-9_]+$/,
-      'Username may contain letters, numbers, and underscores',
+      /^[a-zA-Z0-9_](?:[a-zA-Z0-9_ ]*[a-zA-Z0-9_])?$/,
+      'Username may contain letters, numbers, underscores, and spaces, but cannot start or end with a space',
     ),
   email: z.email('Please enter a valid email address').trim().toLowerCase(),
   password: z.string().min(6).max(128),

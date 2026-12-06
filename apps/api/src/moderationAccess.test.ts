@@ -236,7 +236,7 @@ describe('temporary moderation access', () => {
     }
   });
 
-  it('unsets cleared moderation fields in MongoDB user updates', () => {
+  it('unsets cleared moderation and optional profile media fields in MongoDB updates', () => {
     const user = dataStore.getUserByUsername('mira');
     if (!user) throw new Error('Expected the login user to exist');
     const restoredUser = { ...user };
@@ -251,6 +251,8 @@ describe('temporary moderation access', () => {
       restrictedUntil: 1,
       kickedUntil: 1,
       restrictionReason: 1,
+      bgm: 1,
+      avatarCrop: 1,
     });
   });
 

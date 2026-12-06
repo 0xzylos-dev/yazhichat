@@ -397,6 +397,7 @@ export function toPublicUser(
     deletionRequestedAt: isOwner ? user.deletionRequestedAt : undefined,
     deletionScheduledAt: isOwner ? user.deletionScheduledAt : undefined,
     avatarUrl: user.avatarUrl,
+    avatarCrop: user.avatarCrop,
     bio: user.bio,
     tagline: user.tagline,
     ageRange: isOwner || privacy.showAge ? ageRange : undefined,
@@ -460,6 +461,7 @@ export function createUserPersistenceUpdate(user: UserRecord): {
     'kickedUntil',
     'restrictionReason',
     'bgm',
+    'avatarCrop',
   ] as const;
 
   for (const field of moderationFields) {
@@ -544,7 +546,9 @@ export class DataStore {
       );
     }
 
-    if (await ConfigSingletonModel.exists({ _id: PRODUCTION_DATA_RESET_MARKER })) {
+    if (
+      await ConfigSingletonModel.exists({ _id: PRODUCTION_DATA_RESET_MARKER })
+    ) {
       return false;
     }
 
@@ -590,10 +594,7 @@ export class DataStore {
           );
         }
 
-        await UserModel.deleteMany(
-          { _id: { $ne: owner._id } },
-          { session },
-        );
+        await UserModel.deleteMany({ _id: { $ne: owner._id } }, { session });
         await UserModel.updateOne(
           { _id: owner._id },
           {
@@ -2024,7 +2025,14 @@ export class DataStore {
     if (this.mode === 'mongodb') {
       await FriendRequestModel.deleteOne({ _id: request.id });
     }
-    this.friendRequests.delete(request.id);
+    for (const [id, storedRequest] of this.friendRequests) {
+      if (
+        storedRequest.requesterId === request.requesterId &&
+        storedRequest.recipientId === request.recipientId
+      ) {
+        this.friendRequests.delete(id);
+      }
+    }
     return true;
   }
 
@@ -2046,8 +2054,13 @@ export class DataStore {
     requesterId: string,
     recipientId: string,
   ): FriendRequestRecord | undefined {
-    return this.friendRequests.get(
-      this.friendRequestId(requesterId, recipientId),
+    return (
+      this.friendRequests.get(this.friendRequestId(requesterId, recipientId)) ??
+      Array.from(this.friendRequests.values()).find(
+        (request) =>
+          request.requesterId === requesterId &&
+          request.recipientId === recipientId,
+      )
     );
   }
 

@@ -18,7 +18,6 @@ import {
   Smile,
   Sticker,
   Trash2,
-  UserPlus,
   Users,
   Video,
   X,
@@ -56,10 +55,7 @@ import type {
   StickerPackItem,
 } from '../types';
 import { AttachmentCard } from './AttachmentCard';
-import {
-  StickerPackSwipeArea,
-  StickerPackTabs,
-} from './StickerPackTabs';
+import { StickerPackSwipeArea, StickerPackTabs } from './StickerPackTabs';
 import { VoiceMessageRecorder } from './VoiceMessageRecorder';
 import {
   MemberDirectoryPanel,
@@ -98,6 +94,8 @@ interface PrivateMessagesViewProps {
   onReportUser: (peer: PublicUserSummary) => void;
   onConversationDeleted: (peerId: string) => void;
   onMobileThreadOpenChange: (open: boolean) => void;
+  initialInboxOnly: boolean;
+  onCloseInbox: () => void;
   onNotify: (msg: string, kind?: 'info' | 'error') => void;
 }
 
@@ -121,6 +119,8 @@ export function PrivateMessagesView({
   onReportUser,
   onConversationDeleted,
   onMobileThreadOpenChange,
+  initialInboxOnly,
+  onCloseInbox,
   onNotify,
 }: PrivateMessagesViewProps) {
   const canAccessPrivateMessages = session.permissions.includes('pm:access');
@@ -156,7 +156,8 @@ export function PrivateMessagesView({
   const [confirmDeleteConversation, setConfirmDeleteConversation] =
     useState(false);
   const [profileActionsOpen, setProfileActionsOpen] = useState(false);
-  const [showDirectory, setShowDirectory] = useState(false);
+  const [inboxOnly, setInboxOnly] = useState(initialInboxOnly);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [mobileThreadOpen, setMobileThreadOpen] = useState(
     Boolean(initialPeerId),
   );
@@ -333,6 +334,15 @@ export function PrivateMessagesView({
     };
   }, [showOnlineUsers, onCloseOnlineUsers]);
 
+  useEffect(() => {
+    if (!inboxOnly) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCloseInbox();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [inboxOnly, onCloseInbox]);
+
   async function loadConversations() {
     if (!canAccessPrivateMessages) return;
     try {
@@ -356,6 +366,7 @@ export function PrivateMessagesView({
           setMobileThreadOpen(true);
         }
       } else if (
+        !inboxOnly &&
         !selectedPeer &&
         data.conversations[0] &&
         window.innerWidth >= 768
@@ -896,13 +907,20 @@ export function PrivateMessagesView({
     }
   }
 
-  const filteredConversations = useMemo(() => {
+  const filteredPmUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return conversations;
-    return conversations.filter((c) =>
-      c.peer.username.toLowerCase().includes(q),
-    );
-  }, [conversations, search]);
+    const users = q
+      ? directory.filter((user) => user.username.toLowerCase().includes(q))
+      : conversations.map((conversation) => conversation.peer);
+    return users
+      .filter((user) => user.role !== 'GUEST')
+      .map((user) => ({
+        user,
+        conversation: conversations.find(
+          (conversation) => conversation.peer.id === user.id,
+        ),
+      }));
+  }, [conversations, directory, search]);
   const stickerPacks = useMemo(
     () => Array.from(new Set(stickers.map((sticker) => sticker.pack))),
     [stickers],
@@ -922,6 +940,7 @@ export function PrivateMessagesView({
     if (!peer || peer.role === 'GUEST') return;
     setSelectedPeer(peer);
     setMobileThreadOpen(true);
+    setInboxOnly(false);
     onCloseOnlineUsers();
   }
 
@@ -983,134 +1002,90 @@ export function PrivateMessagesView({
 
   return (
     <div
-      className={`pm-shell ${
+      className={`pm-shell ${inboxOnly ? 'pm-inbox-only' : ''} ${
         mobileThreadOpen && selectedPeer ? 'mobile-thread-active' : ''
       } ${showOnlineUsers ? 'pm-online-open' : ''}`}
     >
+      {inboxOnly && (
+        <div
+          className="drawer-backdrop pm-inbox-backdrop"
+          onClick={onCloseInbox}
+        />
+      )}
       <aside className="pm-sidebar">
         <div className="sidebar-header">
           <h3>Direct Inbox</h3>
           <button
             type="button"
-            className={`icon-btn ${showDirectory ? 'active' : ''}`}
-            style={{ height: 28 }}
-            onClick={() => setShowDirectory((v) => !v)}
-            title="Start new conversation"
+            className={`pm-search-toggle ${searchOpen ? 'active' : ''}`}
+            onClick={() => setSearchOpen((open) => !open)}
+            title={searchOpen ? 'Close user search' : 'Search users'}
+            aria-label={searchOpen ? 'Close user search' : 'Search users'}
+            aria-expanded={searchOpen}
           >
-            <UserPlus size={13} /> New
+            <Search size={14} />
           </button>
         </div>
 
-        <div
-          style={{
-            padding: '10px 12px',
-            borderBottom: '1px solid var(--border-subtle)',
-          }}
-        >
-          <div style={{ position: 'relative' }}>
-            <Search
-              size={14}
-              style={{
-                position: 'absolute',
-                left: 10,
-                top: 11,
-                color: 'var(--text-muted)',
-              }}
-            />
+        {searchOpen && (
+          <div className="pm-search-field">
             <input
               className="input"
-              style={{
-                width: '100%',
-                paddingLeft: 32,
-                height: 34,
-                fontSize: 12,
-              }}
-              placeholder="Search conversations..."
+              autoFocus
+              aria-label="Search users and conversations"
+              placeholder="Search users..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-        </div>
+        )}
 
         <div className="sidebar-scroll">
-          {showDirectory && (
+          {filteredPmUsers.map(({ user, conversation }) => (
             <div
-              style={{
-                padding: 8,
-                borderRadius: 12,
-                background: 'var(--bg-surface)',
-                border: '1px solid var(--border-accent)',
-              }}
-            >
-              <div className="presence-group-title" style={{ marginBottom: 8 }}>
-                Start Conversation
-              </div>
-              {directory.map((u) => (
-                <button
-                  key={u.id}
-                  type="button"
-                  className="pm-conv-item"
-                  onClick={() => {
-                    setSelectedPeer(u);
-                    setMobileThreadOpen(true);
-                    setShowDirectory(false);
-                  }}
-                >
-                  <UserAvatar
-                    src={u.avatarUrl}
-                    name={u.username}
-                    size={30}
-                    role={u.role}
-                    gender={u.gender}
-                  />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>
-                      {u.username}
-                    </div>
-                  </div>
-                  <RoleBadge role={u.role} />
-                </button>
-              ))}
-            </div>
-          )}
-
-          {filteredConversations.map((conv) => (
-            <div
-              key={conv.conversationId}
-              className={`pm-conv-item ${selectedPeer?.id === conv.peer.id ? 'active' : ''}`}
+              key={user.id}
+              className={`pm-conv-item ${selectedPeer?.id === user.id ? 'active' : ''}`}
             >
               <button
                 type="button"
                 className="pm-conv-avatar-trigger"
-                aria-label={`View ${conv.peer.username}'s profile`}
-                title={`View ${conv.peer.username}'s profile`}
-                onClick={() => onOpenProfile(conv.peer.id)}
+                aria-label={`View ${user.username}'s profile`}
+                title={`View ${user.username}'s profile`}
+                onClick={() => onOpenProfile(user.id)}
               >
                 <UserAvatar
-                  src={conv.peer.avatarUrl}
-                  name={conv.peer.username}
+                  src={user.avatarUrl}
+                  name={user.username}
                   size={38}
-                  role={conv.peer.role}
-                  gender={conv.peer.gender}
+                  role={user.role}
+                  gender={user.gender}
                 />
               </button>
               <button
                 type="button"
                 className="pm-conv-open"
-                aria-label={`Open conversation with ${conv.peer.username}`}
+                aria-label={`Open conversation with ${user.username}`}
                 onClick={() => {
-                  setSelectedPeer(conv.peer);
+                  setSelectedPeer(user);
                   setMobileThreadOpen(true);
+                  setInboxOnly(false);
                 }}
               >
                 <span className="pm-conv-name-row">
-                  <span className="pm-conv-name">{conv.peer.username}</span>
-                  {conv.unreadCount > 0 && (
-                    <span className="pm-conv-unread">{conv.unreadCount}</span>
+                  <UserRankBadge
+                    role={user.role}
+                    size={22}
+                    className="pm-conv-rank-badge"
+                  />
+                  <span className="pm-conv-name">{user.username}</span>
+                  {conversation && conversation.unreadCount > 0 && (
+                    <span className="pm-conv-unread">
+                      {conversation.unreadCount}
+                    </span>
                   )}
                 </span>
                 <span className="pm-conv-last-message">
-                  {conv.lastMessageText}
+                  {conversation?.lastMessageText ?? 'Start a conversation'}
                 </span>
               </button>
             </div>

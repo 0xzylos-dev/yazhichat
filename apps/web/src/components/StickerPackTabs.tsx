@@ -4,9 +4,15 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { Moon, Sparkles, Sticker } from 'lucide-react';
 import giphyPoweredBy from '../assets/giphy-powered-by.png';
 import { GIPHY_STICKER_PACK } from '../lib/stickerDraft';
+
+const STICKER_PACK_EMOJIS: Record<string, string> = {
+  'Sticker Pack 0': '😀',
+  'Sticker Pack 1': '🥰',
+  'Sticker Pack 2': '✨',
+  Nocturne: '🌙',
+};
 
 export function StickerPackTabs({
   packs,
@@ -77,12 +83,10 @@ export function StickerPackTabs({
               alt=""
               aria-hidden="true"
             />
-          ) : pack === 'Nocturne' ? (
-            <Moon className="sticker-pack-tab-icon" aria-hidden="true" />
-          ) : pack === 'Sticker Pack 2' ? (
-            <Sparkles className="sticker-pack-tab-icon" aria-hidden="true" />
           ) : (
-            <Sticker className="sticker-pack-tab-icon" aria-hidden="true" />
+            <span className="sticker-pack-tab-emoji" aria-hidden="true">
+              {STICKER_PACK_EMOJIS[pack] ?? '🎨'}
+            </span>
           )}
         </button>
       ))}

@@ -15,6 +15,12 @@ export type Role =
   | 'REGISTERED'
   | 'GUEST';
 
+export interface AvatarCrop {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
 export type ProfileBackgroundTheme =
   | 'aurora'
   | 'solar'
@@ -208,6 +214,7 @@ export interface PublicMessage {
   senderGender?: GenderIdentity;
   senderTier: RewardTier;
   senderAvatarUrl: string;
+  senderAvatarCrop?: AvatarCrop;
   text: string;
   mentions: MentionRef[];
   attachments: MessageAttachment[];
@@ -244,6 +251,7 @@ export interface PublicUserSummary {
   deletionRequestedAt?: string;
   deletionScheduledAt?: string;
   avatarUrl: string;
+  avatarCrop?: AvatarCrop;
   bio: string;
   tagline: string;
   ageRange?: AgeRange;
@@ -458,6 +466,7 @@ export interface OnlineUserPresence {
   gender?: GenderIdentity;
   rewardTier: RewardTier;
   avatarUrl: string;
+  avatarCrop?: AvatarCrop;
   tagline: string;
   status: PublicUserSummary['status'];
   chatDisplay?: ChatDisplayPreferences;

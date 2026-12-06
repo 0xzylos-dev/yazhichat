@@ -131,6 +131,7 @@ export function attachSocketGateway(io: Server): void {
           gender: durableUser?.gender ?? session.gender,
           rewardTier: durableUser?.rewardTier ?? 'BRONZE',
           avatarUrl: durableUser?.avatarUrl ?? '',
+          avatarCrop: durableUser?.avatarCrop,
           tagline:
             durableUser?.tagline ?? (session.isGuest ? 'Guest visitor' : ''),
           status: durableUser?.status ?? 'active',
@@ -177,6 +178,7 @@ export function attachSocketGateway(io: Server): void {
           gender: durableUser?.gender ?? session.gender,
           rewardTier: durableUser?.rewardTier ?? 'BRONZE',
           avatarUrl: durableUser?.avatarUrl ?? '',
+          avatarCrop: durableUser?.avatarCrop,
           tagline:
             durableUser?.tagline ?? (session.isGuest ? 'Guest visitor' : ''),
           status: durableUser?.status ?? 'active',

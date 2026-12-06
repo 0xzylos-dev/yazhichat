@@ -5,26 +5,34 @@ import {
   useEffect,
   useRef,
   useState,
+  type FormEvent,
 } from 'react';
 import {
   Award,
   Bell,
   Check,
   CircleArrowLeft,
-  CircleArrowRight,
   ChevronLeft,
+  Coins,
   DoorOpen,
   Flag,
   Gamepad2,
   Gift,
+  Heart,
+  LogOut,
   Megaphone,
+  Menu,
   MessageCircle,
   MessageSquare,
+  Plus,
+  Settings,
   Shield,
   Sparkles,
   Trophy,
   UserPlus,
+  UserRound,
   Users,
+  Volume2,
   X,
 } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
@@ -35,7 +43,7 @@ import { QueryCenterView } from './components/QueryCenterView';
 import { MaintenanceScreen } from './components/MaintenanceScreen';
 import { LeaderboardsView } from './components/LeaderboardsView';
 import { PrivateMessagesView } from './components/PrivateMessagesView';
-import { ProfileView } from './components/ProfileView';
+import { ProfileView, type ProfileQuickAction } from './components/ProfileView';
 import { ProfileAvatarLink } from './components/ProfileAvatarLink';
 import { ReportModal } from './components/ReportModal';
 import { ReportsInboxView } from './components/ReportsInboxView';
@@ -139,7 +147,24 @@ type NotificationCategory =
   | 'friends_wall'
   | 'news'
   | 'moderation'
-  | 'account';
+  | 'account'
+  | 'profile_like'
+  | 'role_change'
+  | 'owner_message'
+  | 'gold_received'
+  | 'mute'
+  | 'warning';
+
+const NOTIFICATION_CENTER_CATEGORIES = new Set<NotificationCategory>([
+  'profile_like',
+  'gift',
+  'role_change',
+  'owner_message',
+  'friend',
+  'gold_received',
+  'mute',
+  'warning',
+]);
 
 function getNotificationStorageKey(userId: string): string {
   return `${NOTIFICATION_STORAGE_PREFIX}${encodeURIComponent(userId)}`;
@@ -158,6 +183,12 @@ function isNotificationItem(value: unknown): value is NotificationItem {
     'news',
     'moderation',
     'account',
+    'profile_like',
+    'role_change',
+    'owner_message',
+    'gold_received',
+    'mute',
+    'warning',
   ];
   return (
     typeof item.id === 'string' &&
@@ -275,6 +306,9 @@ export function App() {
   const [stickers, setStickers] = useState<StickerPackItem[]>([]);
 
   const [profileTargetId, setProfileTargetId] = useState<string>('');
+  const [profileQuickAction, setProfileQuickAction] =
+    useState<ProfileQuickAction | null>(null);
+  const profileQuickActionIdRef = useRef(0);
   const [pmInitialPeerId, setPmInitialPeerId] = useState<string | null>(null);
   const [pmViewKey, setPmViewKey] = useState(0);
   const [minimizedPmPeer, setMinimizedPmPeer] =
@@ -290,6 +324,8 @@ export function App() {
   const backGuardInitializedRef = useRef(false);
   const notificationsRef = useRef<HTMLDivElement | null>(null);
   const notificationsPopoverRef = useRef<HTMLElement | null>(null);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const accountMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const friendRequestsRef = useRef<HTMLDivElement | null>(null);
   const friendRequestsPopoverRef = useRef<HTMLElement | null>(null);
   const welcomeRulesCloseRef = useRef<HTMLButtonElement | null>(null);
@@ -304,7 +340,19 @@ export function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const notificationItemsRef = useRef<NotificationItem[]>([]);
   notificationItemsRef.current = notifications;
+  const notificationCenterItems = notifications.filter((item) =>
+    NOTIFICATION_CENTER_CATEGORIES.has(item.category),
+  );
+  const unreadNotificationCount = notificationCenterItems.filter(
+    (item) => !item.read,
+  ).length;
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [ownerMessageComposerOpen, setOwnerMessageComposerOpen] =
+    useState(false);
+  const [ownerMessageDraft, setOwnerMessageDraft] = useState('');
+  const [ownerMessageError, setOwnerMessageError] = useState('');
+  const [ownerMessageSending, setOwnerMessageSending] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [giftNotification, setGiftNotification] =
     useState<NotificationItem | null>(null);
   const [welcomeRulesMode, setWelcomeRulesMode] = useState<
@@ -316,6 +364,11 @@ export function App() {
 
   const updatePmMobileThreadState = useCallback((open: boolean) => {
     pmMobileThreadOpenRef.current = open;
+  }, []);
+  const handleProfileQuickActionDismissed = useCallback((requestId: number) => {
+    setProfileQuickAction((current) =>
+      current?.requestId === requestId ? null : current,
+    );
   }, []);
   const [friendRequests, setFriendRequests] = useState<FriendDirectoryResponse>(
     { friends: [], incomingRequests: [], outgoingRequests: [] },
@@ -395,6 +448,31 @@ export function App() {
   );
 
   const sessionToken = session?.token;
+  async function sendOwnerMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || session.user.role !== 'OWNER') return;
+    const message = ownerMessageDraft.trim();
+    if (!message) return;
+
+    setOwnerMessageSending(true);
+    setOwnerMessageError('');
+    try {
+      await apiRequest<{ sent: boolean }>('/api/community/owner-message', {
+        method: 'POST',
+        token: session.token,
+        body: { message },
+      });
+      setOwnerMessageDraft('');
+      setOwnerMessageComposerOpen(false);
+    } catch (error) {
+      setOwnerMessageError(
+        error instanceof Error ? error.message : 'Could not send message',
+      );
+    } finally {
+      setOwnerMessageSending(false);
+    }
+  }
+
   const openProfileFromNotification = (
     userId: string,
     notificationId?: string,
@@ -866,6 +944,30 @@ export function App() {
   }, [notificationsOpen]);
 
   useEffect(() => {
+    if (!accountMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !accountMenuRef.current?.contains(event.target)
+      ) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAccountMenuOpen(false);
+        accountMenuTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [accountMenuOpen]);
+
+  useEffect(() => {
     if (!welcomeRulesMode) return;
 
     if (welcomeRulesMode === 'login' && !ALLOW_EARLY_WELCOME_RULES_DISMISSAL) {
@@ -954,8 +1056,11 @@ export function App() {
   }, [friendRequestsOpen]);
 
   useEffect(() => {
-    setFriendRequestsOpen(false);
-    setNotificationsOpen(false);
+    if (page !== 'chat') {
+      setFriendRequestsOpen(false);
+      setNotificationsOpen(false);
+    }
+    setAccountMenuOpen(false);
   }, [page]);
 
   useEffect(() => {
@@ -1174,7 +1279,7 @@ export function App() {
           `You received a staff warning for ${warning.categoryLabel}${warning.note ? `: ${warning.note}` : ''}.`,
           'error',
           [warning.actorProfile],
-          { category: 'moderation' },
+          { category: 'warning' },
         );
       },
     );
@@ -1227,6 +1332,21 @@ export function App() {
           { category: 'friend' },
         );
         void refreshFriendRequests();
+      },
+    );
+    nextSocket.on(
+      'notification:gold_received',
+      (payload: { amount: number; sender?: PublicUserSummary }) => {
+        if (!Number.isFinite(payload.amount) || payload.amount <= 0) return;
+        if (soundPreferencesRef.current?.notificationSounds !== false) {
+          playNotificationChime();
+        }
+        notify(
+          `${payload.sender?.username ?? 'Someone'} shared ${payload.amount.toLocaleString()} Gold with you.`,
+          'info',
+          profileFromPublicUser(payload.sender),
+          { category: 'gold_received' },
+        );
       },
     );
     nextSocket.on(
@@ -1457,6 +1577,54 @@ export function App() {
       });
     });
 
+    nextSocket.on(
+      'notification:profile_like_received',
+      (payload: { actor?: PublicUserSummary }) => {
+        notify(
+          payload.actor
+            ? `${payload.actor.username} liked your profile`
+            : 'Someone liked your profile',
+          'info',
+          profileFromPublicUser(payload.actor),
+          { category: 'profile_like' },
+        );
+      },
+    );
+    nextSocket.on(
+      'notification:owner_message',
+      (payload: { message: string }) => {
+        if (typeof payload.message !== 'string' || !payload.message.trim()) {
+          return;
+        }
+        notify(`Message from Owner: ${payload.message.trim()}`, 'info', [], {
+          category: 'owner_message',
+          brandLogo: true,
+        });
+      },
+    );
+    nextSocket.on('account:role', async (payload: { role: Role }) => {
+      notify(`Your role changed to ${payload.role}.`, 'info', undefined, {
+        category: 'role_change',
+      });
+      try {
+        const updatedSession = await apiRequest<Omit<SessionState, 'token'>>(
+          '/api/auth/me',
+          { token: session.token },
+        );
+        setSession((current) => {
+          if (!current || current.token !== session.token) return current;
+          const next = { ...updatedSession, token: current.token };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          return next;
+        });
+      } catch (error) {
+        console.error(
+          'Unable to refresh the session after a role change.',
+          error,
+        );
+      }
+    });
+
     nextSocket.on('mention:notify', () => {
       const soundPreferences = soundPreferencesRef.current;
       if (
@@ -1561,7 +1729,7 @@ export function App() {
             payload.reason || 'Your account is temporarily muted',
             'error',
             undefined,
-            { category: 'account' },
+            { category: 'mute' },
           );
         } else {
           persistTemporaryAccessInfo(null);
@@ -1702,6 +1870,25 @@ export function App() {
     setPage('chat');
   }
 
+  function navigateToOwnProfile(action: ProfileQuickAction['action']) {
+    if (!session) return;
+    setAccountMenuOpen(false);
+
+    if (action === 'view') {
+      setProfileQuickAction(null);
+      setProfileTargetId(session.user.id);
+      setPage('profile');
+      return;
+    }
+
+    profileQuickActionIdRef.current += 1;
+    setProfileQuickAction({
+      action,
+      requestId: profileQuickActionIdRef.current,
+    });
+    setPage('chat');
+  }
+
   function collapseNavShortcuts() {
     setNavExpanded(false);
   }
@@ -1714,7 +1901,26 @@ export function App() {
   function openInbox() {
     setPmInitialPeerId(null);
     setPmViewKey((key) => key + 1);
+    setOnlineUsersOpen(false);
+    setFriendRequestsOpen(false);
+    setNotificationsOpen(false);
     setPage('pm');
+  }
+
+  function closePmInboxSheet() {
+    if (pageRef.current !== 'pm' || pmMobileThreadOpenRef.current) return;
+    setPmInitialPeerId(null);
+    setPage('chat');
+  }
+
+  function toggleOnlineUsersSheet() {
+    const opening = !onlineUsersOpen;
+    setOnlineUsersOpen(opening);
+    if (opening) {
+      setFriendRequestsOpen(false);
+      setNotificationsOpen(false);
+      closePmInboxSheet();
+    }
   }
 
   async function handleFriendRequestAction(
@@ -2073,9 +2279,9 @@ export function App() {
               aria-controls="primary-navigation"
             >
               {navExpanded ? (
-                <CircleArrowLeft size={22} />
+                <CircleArrowLeft size={18} />
               ) : (
-                <CircleArrowRight size={22} />
+                <Menu size={18} />
               )}
             </button>
             <button
@@ -2177,71 +2383,6 @@ export function App() {
                 )}
               </button>
             )}
-            {!session.isGuest && (
-              <div
-                className="topbar-friend-requests-anchor"
-                ref={friendRequestsRef}
-              >
-                <button
-                  type="button"
-                  className={`icon-btn topbar-action-btn ${friendRequestsOpen ? 'active' : ''}`}
-                  onClick={() => {
-                    const opening = !friendRequestsOpen;
-                    setFriendRequestsOpen(opening);
-                    setNotificationsOpen(false);
-                    if (opening) void refreshFriendRequests();
-                  }}
-                  title={
-                    pendingFriendRequests > 0
-                      ? `${pendingFriendRequests} friend request${pendingFriendRequests === 1 ? '' : 's'}`
-                      : 'Friend requests'
-                  }
-                  aria-label={`Friend requests${pendingFriendRequests > 0 ? ` (${pendingFriendRequests} pending)` : ''}`}
-                  aria-expanded={friendRequestsOpen}
-                  aria-haspopup="dialog"
-                >
-                  <UserPlus size={21} />
-                  {pendingFriendRequests > 0 && (
-                    <span className="topbar-notification-badge">
-                      {Math.min(9, pendingFriendRequests)}
-                    </span>
-                  )}
-                </button>
-              </div>
-            )}
-            <div className="topbar-notifications-anchor" ref={notificationsRef}>
-              <button
-                type="button"
-                className={`icon-btn topbar-action-btn ${notificationsOpen ? 'active' : ''}`}
-                onClick={() => {
-                  const opening = !notificationsOpen;
-                  setNotificationsOpen(opening);
-                  setFriendRequestsOpen(false);
-                  if (opening) {
-                    setNotifications((current) =>
-                      current.map((notification) => ({
-                        ...notification,
-                        read: true,
-                      })),
-                    );
-                  }
-                }}
-                title="Notifications"
-                aria-label={`Notifications${notifications.some((item) => !item.read) ? ` (${notifications.filter((item) => !item.read).length} unread)` : ''}`}
-                aria-expanded={notificationsOpen}
-                aria-haspopup="dialog"
-              >
-                <Bell size={22} />
-                {notifications.some((item) => !item.read) && (
-                  <span className="topbar-notification-badge">
-                    {Math.min(
-                      9,
-                      notifications.filter((item) => !item.read).length,
-                    )}
-                  </span>
-                )}
-              </button>
-            </div>
             <button
               type="button"
               className={`icon-btn topbar-action-btn topbar-pm-btn ${page === 'pm' ? 'active' : ''}`}
@@ -2268,28 +2409,169 @@ export function App() {
                 </span>
               )}
             </button>
-            <button
-              type="button"
-              className={`profile-open-btn ${page === 'profile' ? 'active' : ''}`}
-              onClick={() => {
-                if (page === 'profile') {
-                  setPage('chat');
-                } else {
-                  setProfileTargetId(session.user.id);
-                  setPage('profile');
-                }
-              }}
-              title={page === 'profile' ? 'Close profile' : 'Profile'}
-              aria-label={page === 'profile' ? 'Close profile' : 'Open profile'}
-              aria-current={page === 'profile' ? 'page' : undefined}
+            {!session.isGuest && (
+              <div
+                className="topbar-friend-requests-anchor"
+                ref={friendRequestsRef}
+              >
+                <button
+                  type="button"
+                  className={`icon-btn topbar-action-btn ${friendRequestsOpen ? 'active' : ''}`}
+                  onClick={() => {
+                    const opening = !friendRequestsOpen;
+                    setFriendRequestsOpen(opening);
+                    if (opening) {
+                      setNotificationsOpen(false);
+                      setOnlineUsersOpen(false);
+                      closePmInboxSheet();
+                      void refreshFriendRequests();
+                    }
+                  }}
+                  title={
+                    pendingFriendRequests > 0
+                      ? `${pendingFriendRequests} friend request${pendingFriendRequests === 1 ? '' : 's'}`
+                      : 'Friend requests'
+                  }
+                  aria-label={`Friend requests${pendingFriendRequests > 0 ? ` (${pendingFriendRequests} pending)` : ''}`}
+                  aria-expanded={friendRequestsOpen}
+                  aria-haspopup="dialog"
+                >
+                  <UserPlus size={21} />
+                  {pendingFriendRequests > 0 && (
+                    <span className="topbar-notification-badge">
+                      {Math.min(9, pendingFriendRequests)}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
+            <div className="topbar-notifications-anchor" ref={notificationsRef}>
+              <button
+                type="button"
+                className={`icon-btn topbar-action-btn ${notificationsOpen ? 'active' : ''}`}
+                onClick={() => {
+                  const opening = !notificationsOpen;
+                  setNotificationsOpen(opening);
+                  if (opening) {
+                    setFriendRequestsOpen(false);
+                    setOnlineUsersOpen(false);
+                    closePmInboxSheet();
+                    setNotifications((current) =>
+                      current.map((notification) =>
+                        NOTIFICATION_CENTER_CATEGORIES.has(
+                          notification.category,
+                        )
+                          ? { ...notification, read: true }
+                          : notification,
+                      ),
+                    );
+                  }
+                }}
+                title="Notifications"
+                aria-label={`Notifications${unreadNotificationCount ? ` (${unreadNotificationCount} unread)` : ''}`}
+                aria-expanded={notificationsOpen}
+                aria-haspopup="dialog"
+              >
+                <Bell size={22} />
+                {unreadNotificationCount > 0 && (
+                  <span className="topbar-notification-badge">
+                    {Math.min(9, unreadNotificationCount)}
+                  </span>
+                )}
+              </button>
+            </div>
+            <div
+              className={`account-menu-anchor${accountMenuOpen ? ' is-open' : ''}`}
+              ref={accountMenuRef}
             >
-              <UserAvatar
-                src={session.user.avatarUrl}
-                name={session.user.username}
-                size={32}
-                accentColor={session.user.accentColor}
-              />
-            </button>
+              <button
+                ref={accountMenuTriggerRef}
+                type="button"
+                className={`profile-open-btn ${page === 'profile' || accountMenuOpen ? 'active' : ''}`}
+                onClick={() => {
+                  setAccountMenuOpen((open) => !open);
+                  setNotificationsOpen(false);
+                  setFriendRequestsOpen(false);
+                }}
+                title="Account options"
+                aria-label="Account options"
+                aria-expanded={accountMenuOpen}
+                aria-controls={accountMenuOpen ? 'account-menu' : undefined}
+              >
+                <UserAvatar
+                  src={session.user.avatarUrl}
+                  name={session.user.username}
+                  size={32}
+                  accentColor={session.user.accentColor}
+                />
+              </button>
+              {accountMenuOpen && (
+                <div
+                  className="account-menu-card"
+                  id="account-menu"
+                  role="group"
+                  aria-label="Account options"
+                >
+                  <div className="account-menu-heading">
+                    <strong>{session.user.username}</strong>
+                    <span>Account</span>
+                  </div>
+                  <div className="account-menu-items">
+                    <button
+                      type="button"
+                      className="account-menu-item"
+                      onClick={() => navigateToOwnProfile('view')}
+                    >
+                      <UserRound size={17} aria-hidden="true" />
+                      <span>View profile</span>
+                    </button>
+                    {!session.isGuest && (
+                      <>
+                        <button
+                          type="button"
+                          className="account-menu-item"
+                          onClick={() => navigateToOwnProfile('sounds')}
+                        >
+                          <Volume2 size={17} aria-hidden="true" />
+                          <span>Sound preferences</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="account-menu-item"
+                          onClick={() =>
+                            navigateToOwnProfile('chat-preferences')
+                          }
+                        >
+                          <MessageSquare size={17} aria-hidden="true" />
+                          <span>Chat preferences</span>
+                        </button>
+                        <div className="account-menu-divider" />
+                        <button
+                          type="button"
+                          className="account-menu-item"
+                          onClick={() => navigateToOwnProfile('settings')}
+                        >
+                          <Settings size={17} aria-hidden="true" />
+                          <span>Settings</span>
+                        </button>
+                      </>
+                    )}
+                    <div className="account-menu-divider" />
+                    <button
+                      type="button"
+                      className="account-menu-item account-menu-item-danger"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        handleLogout();
+                      }}
+                    >
+                      <LogOut size={17} aria-hidden="true" />
+                      <span>Log out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -2309,11 +2591,7 @@ export function App() {
             minimizedPmPeer={minimizedPmPeer}
             minimizedPmHasUnread={minimizedPmHasUnread}
             onResumeMinimizedPmChat={resumeMinimizedPmChat}
-            onToggleOnlineUsers={() => {
-              setOnlineUsersOpen((open) => !open);
-              setFriendRequestsOpen(false);
-              setNotificationsOpen(false);
-            }}
+            onToggleOnlineUsers={toggleOnlineUsersSheet}
             onOpenProfile={(uid) => {
               setProfileTargetId(uid);
               setPage('profile');
@@ -2358,11 +2636,7 @@ export function App() {
             allUsers={allUsers}
             stickers={stickers}
             showOnlineUsers={onlineUsersOpen}
-            onToggleOnlineUsers={() => {
-              setOnlineUsersOpen((open) => !open);
-              setFriendRequestsOpen(false);
-              setNotificationsOpen(false);
-            }}
+            onToggleOnlineUsers={toggleOnlineUsersSheet}
             onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
             onOpenProfile={(userId) => {
               setProfileTargetId(userId);
@@ -2401,6 +2675,8 @@ export function App() {
               );
             }}
             onMobileThreadOpenChange={updatePmMobileThreadState}
+            initialInboxOnly={pmInitialPeerId === null}
+            onCloseInbox={() => setPage('chat')}
             onNotify={notify}
           />
         )}
@@ -2490,10 +2766,19 @@ export function App() {
           />
         )}
 
-        {page === 'profile' && (
+        {(page === 'profile' || profileQuickAction !== null) && (
           <ProfileView
             session={session}
-            targetUserId={profileTargetId || session.user.id}
+            targetUserId={
+              profileQuickAction
+                ? session.user.id
+                : profileTargetId || session.user.id
+            }
+            quickActionOnly={
+              profileQuickAction !== null &&
+              (page !== 'profile' ||
+                (profileTargetId !== '' && profileTargetId !== session.user.id))
+            }
             onlineUsers={onlineUsers}
             onCloseProfile={() => {
               setProfileTargetId(session.user.id);
@@ -2510,6 +2795,8 @@ export function App() {
             onUserUpdated={(user, prefs) => handleUserUpdated(user, prefs)}
             onSwitchAccount={handleLogout}
             onNotify={notify}
+            quickAction={profileQuickAction}
+            onQuickActionDismissed={handleProfileQuickActionDismissed}
           />
         )}
 
@@ -2652,89 +2939,206 @@ export function App() {
 
       {notificationsOpen &&
         createPortal(
-          <section
-            ref={notificationsPopoverRef}
-            className="topbar-notification-popover"
-            role="dialog"
-            aria-label="Notifications"
-            aria-live="polite"
-          >
-            <header className="topbar-notification-header">
-              <strong>Notifications</strong>
-              <button
-                type="button"
-                className="mini-action-btn"
-                onClick={() => setNotificationsOpen(false)}
-                aria-label="Close notifications"
-                title="Close notifications"
-              >
-                <X size={14} />
-              </button>
-            </header>
-            {notifications.length === 0 && (
-              <p className="topbar-notification-empty">You’re all caught up.</p>
-            )}
-            {notifications.length > 0 && (
-              <div className="topbar-notification-list">
-                {notifications.map((notification) => (
-                  <article
-                    key={notification.id}
-                    className={`topbar-notification-item ${notification.kind} notification-${notification.category} ${notification.read ? '' : 'unread'}`}
+          <>
+            <div
+              className="drawer-backdrop topbar-sheet-backdrop"
+              onClick={() => setNotificationsOpen(false)}
+            />
+            <section
+              ref={notificationsPopoverRef}
+              className="topbar-notification-popover topbar-side-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Notifications"
+              aria-live="polite"
+            >
+              <header className="topbar-notification-header">
+                <strong>Notifications</strong>
+                {session.user.role === 'OWNER' && (
+                  <button
+                    type="button"
+                    className={`icon-btn owner-message-compose-toggle ${ownerMessageComposerOpen ? 'active' : ''}`}
+                    onClick={() => {
+                      setOwnerMessageComposerOpen((open) => !open);
+                      setOwnerMessageError('');
+                    }}
+                    aria-label={
+                      ownerMessageComposerOpen
+                        ? 'Close owner message composer'
+                        : 'Compose message from Owner'
+                    }
+                    title="Message everyone"
+                    aria-expanded={ownerMessageComposerOpen}
                   >
-                    {notification.profiles &&
-                      notification.profiles.length > 0 && (
-                        <div className="notification-profiles">
-                          {notification.profiles.map((profile, index) => (
-                            <ProfileAvatarLink
-                              key={`${profile.userId}-${index}`}
-                              profile={profile}
-                              onOpenProfile={(userId) =>
-                                openProfileFromNotification(
-                                  userId,
-                                  notification.id,
-                                )
-                              }
-                              size={30}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    {notification.brandLogo && (
-                      <span
-                        className="notification-brand-avatar"
-                        aria-hidden="true"
-                      >
-                        <img src={yazhiChatLogo} alt="" />
-                      </span>
-                    )}
+                    <Plus size={17} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="mini-action-btn"
+                  onClick={() => setNotificationsOpen(false)}
+                  aria-label="Close notifications"
+                  title="Close notifications"
+                >
+                  <X size={14} />
+                </button>
+              </header>
+              {ownerMessageComposerOpen && session.user.role === 'OWNER' && (
+                <form
+                  className="owner-message-composer"
+                  onSubmit={sendOwnerMessage}
+                >
+                  <label htmlFor="owner-message-draft">Message everyone</label>
+                  <textarea
+                    id="owner-message-draft"
+                    value={ownerMessageDraft}
+                    onChange={(event) =>
+                      setOwnerMessageDraft(event.target.value)
+                    }
+                    placeholder="Write a short message or emoji..."
+                    maxLength={280}
+                    rows={3}
+                    autoFocus
+                    disabled={ownerMessageSending}
+                  />
+                  <div className="owner-message-composer-footer">
+                    <span>{ownerMessageDraft.length}/280</span>
                     <button
                       type="button"
-                      className="notification-content-button"
-                      onClick={() => openNotification(notification)}
+                      className="btn-secondary"
+                      onClick={() => {
+                        setOwnerMessageComposerOpen(false);
+                        setOwnerMessageDraft('');
+                        setOwnerMessageError('');
+                      }}
+                      disabled={ownerMessageSending}
                     >
-                      {notification.text}
+                      Cancel
                     </button>
-                    <time
-                      dateTime={notification.createdAt}
-                      title={new Date(notification.createdAt).toLocaleString()}
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={
+                        ownerMessageSending || !ownerMessageDraft.trim()
+                      }
                     >
-                      {new Date(notification.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </time>
-                    {!notification.opened && (
-                      <span
-                        className={`notification-unopened-dot ${notification.category}`}
-                        aria-label="Not opened"
-                        title="Not opened"
-                      />
-                    )}
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>,
+                      {ownerMessageSending ? 'Sending…' : 'Send'}
+                    </button>
+                  </div>
+                  {ownerMessageError && (
+                    <p className="owner-message-error" role="alert">
+                      {ownerMessageError}
+                    </p>
+                  )}
+                </form>
+              )}
+              {notificationCenterItems.length === 0 && (
+                <p className="topbar-notification-empty">
+                  You’re all caught up.
+                </p>
+              )}
+              {notificationCenterItems.length > 0 && (
+                <div className="topbar-notification-list">
+                  {notificationCenterItems.map((notification) => (
+                    <article
+                      key={notification.id}
+                      className={`topbar-notification-item ${notification.kind} notification-${notification.category} ${notification.read ? '' : 'unread'}`}
+                    >
+                      {notification.category === 'role_change' && (
+                        <span className="notification-category-icon role-change">
+                          <Shield size={15} aria-hidden="true" />
+                        </span>
+                      )}
+                      {notification.category === 'profile_like' &&
+                        !notification.profiles?.length && (
+                          <span className="notification-category-icon profile-like">
+                            <Heart size={15} aria-hidden="true" />
+                          </span>
+                        )}
+                      {notification.category === 'gift' &&
+                        !notification.profiles?.length && (
+                          <span className="notification-category-icon gift">
+                            <Gift size={15} aria-hidden="true" />
+                          </span>
+                        )}
+                      {notification.category === 'gold_received' &&
+                        !notification.profiles?.length && (
+                          <span className="notification-category-icon gold">
+                            <Coins size={15} aria-hidden="true" />
+                          </span>
+                        )}
+                      {notification.category === 'mute' &&
+                        !notification.profiles?.length && (
+                          <span className="notification-category-icon moderation">
+                            <Volume2 size={15} aria-hidden="true" />
+                          </span>
+                        )}
+                      {notification.category === 'warning' &&
+                        !notification.profiles?.length && (
+                          <span className="notification-category-icon moderation">
+                            <Flag size={15} aria-hidden="true" />
+                          </span>
+                        )}
+                      {notification.profiles &&
+                        notification.profiles.length > 0 && (
+                          <div className="notification-profiles">
+                            {notification.profiles.map((profile, index) => (
+                              <ProfileAvatarLink
+                                key={`${profile.userId}-${index}`}
+                                profile={profile}
+                                onOpenProfile={(userId) =>
+                                  openProfileFromNotification(
+                                    userId,
+                                    notification.id,
+                                  )
+                                }
+                                size={30}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      {notification.brandLogo && (
+                        <span
+                          className="notification-brand-avatar"
+                          aria-hidden="true"
+                        >
+                          <img src={yazhiChatLogo} alt="" />
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="notification-content-button"
+                        onClick={() => openNotification(notification)}
+                      >
+                        {notification.text}
+                      </button>
+                      <time
+                        dateTime={notification.createdAt}
+                        title={new Date(
+                          notification.createdAt,
+                        ).toLocaleString()}
+                      >
+                        {new Date(notification.createdAt).toLocaleTimeString(
+                          [],
+                          {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          },
+                        )}
+                      </time>
+                      {!notification.opened && (
+                        <span
+                          className={`notification-unopened-dot ${notification.category}`}
+                          aria-label="Not opened"
+                          title="Not opened"
+                        />
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>,
           document.body,
         )}
 
@@ -2817,138 +3221,145 @@ export function App() {
       {friendRequestsOpen &&
         !session.isGuest &&
         createPortal(
-          <section
-            ref={friendRequestsPopoverRef}
-            className="topbar-notification-popover topbar-friend-requests-popover"
-            role="dialog"
-            aria-label="Friend requests"
-          >
-            <header className="topbar-notification-header">
-              <strong>Friend requests</strong>
-              <button
-                type="button"
-                className="mini-action-btn"
-                onClick={() => setFriendRequestsOpen(false)}
-                aria-label="Close friend requests"
-                title="Close"
-              >
-                <X size={14} />
-              </button>
-            </header>
-            <div className="topbar-friend-request-list">
-              {friendRequests.incomingRequests.length > 0 && (
-                <section>
-                  <h3>Received</h3>
-                  {friendRequests.incomingRequests.map((user) => (
-                    <article
-                      key={user.id}
-                      className="topbar-friend-request-item"
-                    >
-                      <button
-                        type="button"
-                        className="topbar-friend-request-profile"
-                        onClick={() => {
-                          setProfileTargetId(user.id);
-                          setFriendRequestsOpen(false);
-                          setPage('profile');
-                        }}
+          <>
+            <div
+              className="drawer-backdrop topbar-sheet-backdrop"
+              onClick={() => setFriendRequestsOpen(false)}
+            />
+            <section
+              ref={friendRequestsPopoverRef}
+              className="topbar-notification-popover topbar-side-sheet topbar-friend-requests-popover"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Friend requests"
+            >
+              <header className="topbar-notification-header">
+                <strong>Friend requests</strong>
+                <button
+                  type="button"
+                  className="mini-action-btn"
+                  onClick={() => setFriendRequestsOpen(false)}
+                  aria-label="Close friend requests"
+                  title="Close"
+                >
+                  <X size={14} />
+                </button>
+              </header>
+              <div className="topbar-friend-request-list">
+                {friendRequests.incomingRequests.length > 0 && (
+                  <section>
+                    <h3>Received</h3>
+                    {friendRequests.incomingRequests.map((user) => (
+                      <article
+                        key={user.id}
+                        className="topbar-friend-request-item"
                       >
-                        <UserAvatar
-                          src={user.avatarUrl}
-                          name={user.username}
-                          size={34}
-                          role={user.role}
-                          gender={user.gender}
-                        />
-                        <span className="topbar-friend-request-identity">
-                          <strong>{user.username}</strong>
-                        </span>
-                        <RoleBadge role={user.role} />
-                      </button>
-                      <div className="topbar-friend-request-actions">
                         <button
                           type="button"
-                          className="mini-action-btn accept"
-                          onClick={() =>
-                            void handleFriendRequestAction(user.id, 'accept')
-                          }
-                          disabled={friendRequestBusyId === user.id}
-                          aria-label={`Accept friend request from ${user.username}`}
-                          title="Accept"
+                          className="topbar-friend-request-profile"
+                          onClick={() => {
+                            setProfileTargetId(user.id);
+                            setFriendRequestsOpen(false);
+                            setPage('profile');
+                          }}
                         >
-                          <Check size={14} />
+                          <UserAvatar
+                            src={user.avatarUrl}
+                            name={user.username}
+                            size={34}
+                            role={user.role}
+                            gender={user.gender}
+                          />
+                          <span className="topbar-friend-request-identity">
+                            <strong>{user.username}</strong>
+                          </span>
+                          <RoleBadge role={user.role} />
                         </button>
-                        <button
-                          type="button"
-                          className="mini-action-btn"
-                          onClick={() =>
-                            void handleFriendRequestAction(user.id, 'remove')
-                          }
-                          disabled={friendRequestBusyId === user.id}
-                          aria-label={`Decline friend request from ${user.username}`}
-                          title="Decline"
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-                    </article>
-                  ))}
-                </section>
-              )}
-              {friendRequests.outgoingRequests.length > 0 && (
-                <section>
-                  <h3>Sent</h3>
-                  {friendRequests.outgoingRequests.map((user) => (
-                    <article
-                      key={user.id}
-                      className="topbar-friend-request-item"
-                    >
-                      <button
-                        type="button"
-                        className="topbar-friend-request-profile"
-                        onClick={() => {
-                          setProfileTargetId(user.id);
-                          setFriendRequestsOpen(false);
-                          setPage('profile');
-                        }}
+                        <div className="topbar-friend-request-actions">
+                          <button
+                            type="button"
+                            className="mini-action-btn accept"
+                            onClick={() =>
+                              void handleFriendRequestAction(user.id, 'accept')
+                            }
+                            disabled={friendRequestBusyId === user.id}
+                            aria-label={`Accept friend request from ${user.username}`}
+                            title="Accept"
+                          >
+                            <Check size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="mini-action-btn"
+                            onClick={() =>
+                              void handleFriendRequestAction(user.id, 'remove')
+                            }
+                            disabled={friendRequestBusyId === user.id}
+                            aria-label={`Decline friend request from ${user.username}`}
+                            title="Decline"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </section>
+                )}
+                {friendRequests.outgoingRequests.length > 0 && (
+                  <section>
+                    <h3>Sent</h3>
+                    {friendRequests.outgoingRequests.map((user) => (
+                      <article
+                        key={user.id}
+                        className="topbar-friend-request-item"
                       >
-                        <UserAvatar
-                          src={user.avatarUrl}
-                          name={user.username}
-                          size={34}
-                          role={user.role}
-                          gender={user.gender}
-                        />
-                        <span className="topbar-friend-request-identity">
-                          <strong>{user.username}</strong>
-                        </span>
-                        <RoleBadge role={user.role} />
-                      </button>
-                      <div className="topbar-friend-request-actions">
                         <button
                           type="button"
-                          className="mini-action-btn"
-                          onClick={() =>
-                            void handleFriendRequestAction(user.id, 'remove')
-                          }
-                          disabled={friendRequestBusyId === user.id}
-                          aria-label={`Cancel friend request to ${user.username}`}
-                          title="Cancel request"
+                          className="topbar-friend-request-profile"
+                          onClick={() => {
+                            setProfileTargetId(user.id);
+                            setFriendRequestsOpen(false);
+                            setPage('profile');
+                          }}
                         >
-                          <X size={14} />
+                          <UserAvatar
+                            src={user.avatarUrl}
+                            name={user.username}
+                            size={34}
+                            role={user.role}
+                            gender={user.gender}
+                          />
+                          <span className="topbar-friend-request-identity">
+                            <strong>{user.username}</strong>
+                          </span>
+                          <RoleBadge role={user.role} />
                         </button>
-                      </div>
-                    </article>
-                  ))}
-                </section>
-              )}
-              {pendingFriendRequests === 0 && (
-                <p className="topbar-notification-empty">
-                  No pending friend requests.
-                </p>
-              )}
-            </div>
-          </section>,
+                        <div className="topbar-friend-request-actions">
+                          <button
+                            type="button"
+                            className="mini-action-btn"
+                            onClick={() =>
+                              void handleFriendRequestAction(user.id, 'remove')
+                            }
+                            disabled={friendRequestBusyId === user.id}
+                            aria-label={`Cancel friend request to ${user.username}`}
+                            title="Cancel request"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </section>
+                )}
+                {pendingFriendRequests === 0 && (
+                  <p className="topbar-notification-empty">
+                    No pending friend requests.
+                  </p>
+                )}
+              </div>
+            </section>
+          </>,
           document.body,
         )}
 

@@ -465,6 +465,7 @@ export async function processPublicMessageSend(
     senderGender: durableUser?.gender,
     senderTier: durableUser?.rewardTier ?? 'BRONZE',
     senderAvatarUrl: durableUser?.avatarUrl ?? '',
+    senderAvatarCrop: durableUser?.avatarCrop,
     text,
     mentions,
     attachments,

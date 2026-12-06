@@ -13,6 +13,7 @@ import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { dataStore } from '../store/dataStore.js';
 
 const communityInteractionLimiter = new SlidingWindowLimiter();
+const ownerMessageLimiter = new SlidingWindowLimiter();
 const NEWS_REACTION_TYPES = [
   'like',
   'dislike',
@@ -44,6 +45,10 @@ const reactionSchema = z.object({
 
 const commentSchema = z.object({
   content: z.string().trim().min(1).max(1000),
+});
+
+const ownerMessageSchema = z.object({
+  message: z.string().trim().min(1).max(280),
 });
 
 const communityPostIdSchema = z.string().regex(/^feed_[a-f0-9]{32}$/);
@@ -205,6 +210,42 @@ function getPostableUser(req: AuthenticatedRequest, res: Response) {
 
 export function createCommunityRouter(io?: Server): Router {
   const router = Router();
+
+  router.post(
+    '/owner-message',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const owner = dataStore.getUserById(req.auth!.sub);
+      if (!owner || owner.status !== 'active' || owner.role !== 'OWNER') {
+        res.status(403).json({ error: 'Only the owner can message everyone' });
+        return;
+      }
+
+      const parsed = ownerMessageSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid owner message',
+        });
+        return;
+      }
+      if (!ownerMessageLimiter.consume(owner.id, 5, 60_000)) {
+        res.status(429).json({
+          error: 'Please wait before sending another owner message',
+        });
+        return;
+      }
+      if (!io) {
+        res.status(503).json({ error: 'Realtime delivery is unavailable' });
+        return;
+      }
+
+      io.emit('notification:owner_message', {
+        message: parsed.data.message,
+        sentAt: new Date().toISOString(),
+      });
+      res.status(201).json({ sent: true });
+    },
+  );
 
   router.get('/unread', requireAuth, (req: AuthenticatedRequest, res) => {
     res.json({

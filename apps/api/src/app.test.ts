@@ -110,15 +110,18 @@ describe('YazhiChat API architecture & permissions', () => {
     );
   });
 
-  it('unsets profile music from MongoDB when a user no longer has BGM', () => {
+  it('unsets optional profile media fields from MongoDB when removed', () => {
     const user = createSeedUsers()[0];
     if (!user) throw new Error('Expected a seeded user');
     delete user.bgm;
+    delete user.avatarCrop;
 
     const { update } = createUserPersistenceUpdate(user);
 
     expect(update.$unset?.bgm).toBe(1);
     expect(update.$set).not.toHaveProperty('bgm');
+    expect(update.$unset?.avatarCrop).toBe(1);
+    expect(update.$set).not.toHaveProperty('avatarCrop');
   });
 
   it('migrates saved permission matrices for Patrol and kick permissions', () => {
@@ -509,8 +512,19 @@ describe('YazhiChat API architecture & permissions', () => {
       url: string;
     }>;
     expect(
-      [...new Set(stickers.map((sticker) => sticker.pack))].slice(0, 3),
-    ).toEqual(['Sticker Pack 1', 'Sticker Pack 2', 'Nocturne']);
+      [...new Set(stickers.map((sticker) => sticker.pack))].slice(0, 4),
+    ).toEqual([
+      'Sticker Pack 0',
+      'Sticker Pack 1',
+      'Sticker Pack 2',
+      'Nocturne',
+    ]);
+    expect(
+      stickers.filter((sticker) => sticker.pack === 'Sticker Pack 0'),
+    ).toHaveLength(49);
+    expect(
+      stickers.find((sticker) => sticker.pack === 'Sticker Pack 0')?.url,
+    ).toBe('/stickers/stickerpack0/001.webp');
     expect(
       stickers.filter((sticker) => sticker.pack === 'Sticker Pack 1'),
     ).toHaveLength(120);
@@ -941,6 +955,28 @@ describe('YazhiChat API architecture & permissions', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(removed.status).toBe(200);
     expect(removed.body.status).toBe('removed');
+  });
+
+  it('removes persisted friend requests whose database key is legacy', async () => {
+    const isolatedStore = new DataStore();
+    await isolatedStore.init(false);
+    await isolatedStore.sendFriendRequest('usr_owner', 'usr_reg_2');
+    const request = isolatedStore.listFriendRequests('usr_owner').outgoing[0];
+    if (!request) throw new Error('Expected the friend request to be stored');
+
+    const storedRequests = Reflect.get(isolatedStore, 'friendRequests');
+    if (!(storedRequests instanceof Map)) {
+      throw new Error('Expected the friend request map to be available');
+    }
+    storedRequests.delete(request.id);
+    storedRequests.set('legacy_friend_request_key', request);
+
+    expect(
+      await isolatedStore.deleteFriendRequest('usr_owner', 'usr_reg_2'),
+    ).toBe(true);
+    expect(isolatedStore.listFriendRequests('usr_owner').outgoing).toHaveLength(
+      0,
+    );
   });
 
   it('notifies both users when friend requests change', async () => {
@@ -2079,6 +2115,12 @@ describe('YazhiChat API architecture & permissions', () => {
     const recipientGoldBefore = recipient.gold;
     const senderEarnedBefore = sender.goldEarnedTotal ?? sender.gold;
     const recipientEarnedBefore = recipient.goldEarnedTotal ?? recipient.gold;
+    const emit = vi.fn();
+    const io = {
+      to: vi.fn(() => ({ emit })),
+      in: vi.fn(() => ({ disconnectSockets: vi.fn() })),
+    } as unknown as Server;
+    const realtimeApp = createApp(io);
 
     try {
       const tooSmall = await request(app)
@@ -2093,11 +2135,19 @@ describe('YazhiChat API architecture & permissions', () => {
         .send({ recipientId: sender.id, amount: 1000 });
       expect(selfTransfer.status).toBe(400);
 
-      const transfer = await request(app)
+      const transfer = await request(realtimeApp)
         .post('/api/users/me/gold/transfer')
         .set('Authorization', `Bearer ${token}`)
         .send({ recipientId: recipient.id, amount: 1000 });
       expect(transfer.status).toBe(201);
+      expect(io.to).toHaveBeenCalledWith(`user:${recipient.id}`);
+      expect(emit).toHaveBeenCalledWith(
+        'notification:gold_received',
+        expect.objectContaining({
+          amount: 1000,
+          sender: expect.objectContaining({ id: sender.id }),
+        }),
+      );
       expect(transfer.body.sender.gold).toBe(senderGoldBefore - 1000);
       expect(transfer.body.recipient.gold).toBe(recipientGoldBefore + 1000);
       expect(sender.goldEarnedTotal).toBe(senderEarnedBefore);
@@ -2564,9 +2614,9 @@ describe('YazhiChat API architecture & permissions', () => {
       .set('Authorization', `Bearer ${token}`)
       .set('Content-Type', 'application/octet-stream')
       .set('X-File-Type', 'image/png')
-      .send(Buffer.alloc(2.5 * 1024 * 1024 + 1));
+      .send(Buffer.alloc(3 * 1024 * 1024 + 1));
     expect(oversizedUpload.status).toBe(413);
-    expect(oversizedUpload.body.error).toContain('2.5 MB');
+    expect(oversizedUpload.body.error).toContain('3 MB');
 
     const upload = await request(app)
       .post('/api/users/me/background/upload')
@@ -2621,7 +2671,26 @@ describe('YazhiChat API architecture & permissions', () => {
       'base64',
     );
 
-    const oversizedAvatar = Buffer.alloc(1024 * 1024 + 1);
+    const savedRewardConfig = dataStore.getRewardConfig();
+    await dataStore.updateRewardConfig({
+      ...savedRewardConfig,
+      maxAvatarBytes: 512_000,
+    });
+    try {
+      const avatarAboveLegacyLimit = Buffer.alloc(1024 * 1024 + 1);
+      png.copy(avatarAboveLegacyLimit);
+      const allowedByTwoMbLimit = await request(app)
+        .post('/api/users/me/avatar/upload')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Type', 'image/png')
+        .send(avatarAboveLegacyLimit);
+      expect(allowedByTwoMbLimit.status).toBe(200);
+    } finally {
+      await dataStore.updateRewardConfig(savedRewardConfig);
+    }
+
+    const oversizedAvatar = Buffer.alloc(2 * 1024 * 1024 + 1);
     png.copy(oversizedAvatar);
     const tooLarge = await request(app)
       .post('/api/users/me/avatar/upload')
@@ -2630,15 +2699,27 @@ describe('YazhiChat API architecture & permissions', () => {
       .set('X-File-Type', 'image/png')
       .send(oversizedAvatar);
     expect(tooLarge.status).toBe(413);
-    expect(tooLarge.body.error).toContain('1 MB');
+    expect(tooLarge.body.error).toContain('2 MB');
 
+    const invalidCrop = await request(app)
+      .post('/api/users/me/avatar/upload')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Type', 'image/png')
+      .set('X-Avatar-Crop', JSON.stringify({ x: 2, y: 0, zoom: 1 }))
+      .send(png);
+    expect(invalidCrop.status).toBe(400);
+
+    const avatarCrop = { x: 0.25, y: -0.2, zoom: 1.8 };
     const uploaded = await request(app)
       .post('/api/users/me/avatar/upload')
       .set('Authorization', `Bearer ${token}`)
       .set('Content-Type', 'application/octet-stream')
       .set('X-File-Type', 'image/png')
+      .set('X-Avatar-Crop', JSON.stringify(avatarCrop))
       .send(png);
     expect(uploaded.status).toBe(200);
+    expect(uploaded.body.user.avatarCrop).toEqual(avatarCrop);
     const avatarUrl = uploaded.body.user.avatarUrl as string;
 
     if (avatarUrl.startsWith('/api/users/avatar/')) {
@@ -2656,6 +2737,7 @@ describe('YazhiChat API architecture & permissions', () => {
       .send({ avatarUrl: originalAvatar, sizeBytes: 180_000 });
     expect(restored.status).toBe(200);
     expect(restored.body.user.avatarUrl).toBe(originalAvatar);
+    expect(restored.body.user.avatarCrop).toEqual({ x: 0, y: 0, zoom: 1 });
 
     const secondUpload = await request(app)
       .post('/api/users/me/avatar/upload')
@@ -2671,6 +2753,7 @@ describe('YazhiChat API architecture & permissions', () => {
       .set('Authorization', `Bearer ${token}`);
     expect(removed.status).toBe(200);
     expect(removed.body.user.avatarUrl).toBe('');
+    expect(removed.body.user.avatarCrop).toBeUndefined();
     if (removedAvatarUrl.startsWith('/api/users/avatar/')) {
       const missingAvatar = await request(app).get(removedAvatarUrl);
       expect(missingAvatar.status).toBe(404);
@@ -3165,9 +3248,11 @@ describe('YazhiChat API architecture & permissions', () => {
 
   it('emits Friends Wall and News publication notices with safe author data', async () => {
     const emit = vi.fn();
+    const emitAll = vi.fn();
     const io = {
       to: vi.fn(() => ({ emit, except: () => ({ emit }) })),
       in: vi.fn(() => ({ disconnectSockets: vi.fn() })),
+      emit: emitAll,
     } as unknown as Server;
     const realtimeApp = createApp(io);
     const login = async (identifier: string, password = 'YazhiDemo!2026') => {
@@ -3217,6 +3302,25 @@ describe('YazhiChat API architecture & permissions', () => {
     )?.[1] as Record<string, unknown> | undefined;
     expect(publication).not.toHaveProperty('authorId');
     expect(publication).not.toHaveProperty('authorProfile');
+
+    const ownerMessage = await request(realtimeApp)
+      .post('/api/community/owner-message')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ message: 'Hello everyone 👋' });
+    expect(ownerMessage.status).toBe(201);
+    expect(emitAll).toHaveBeenCalledWith(
+      'notification:owner_message',
+      expect.objectContaining({
+        message: 'Hello everyone 👋',
+        sentAt: expect.any(String),
+      }),
+    );
+
+    const rejectedBroadcast = await request(realtimeApp)
+      .post('/api/community/owner-message')
+      .set('Authorization', `Bearer ${member.token}`)
+      .send({ message: 'Only the owner can send this' });
+    expect(rejectedBroadcast.status).toBe(403);
   });
 
   it('attaches validated public images to news posts', async () => {
@@ -3465,7 +3569,7 @@ describe('YazhiChat API architecture & permissions', () => {
       .send(mp3Header);
     expect(invalidType.status).toBe(415);
 
-    const oversizedAudio = Buffer.alloc(1.5 * 1024 * 1024 + 1);
+    const oversizedAudio = Buffer.alloc(3 * 1024 * 1024 + 1);
     mp3Header.copy(oversizedAudio);
     const tooLarge = await request(app)
       .post('/api/users/me/bgm/upload')
@@ -3477,7 +3581,7 @@ describe('YazhiChat API architecture & permissions', () => {
       .set('X-BGM-Duration', '15')
       .send(oversizedAudio);
     expect(tooLarge.status).toBe(413);
-    expect(tooLarge.body.error).toContain('1.5 MB');
+    expect(tooLarge.body.error).toContain('3 MB');
 
     const uploaded = await request(app)
       .post('/api/users/me/bgm/upload')

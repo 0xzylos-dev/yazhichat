@@ -624,7 +624,6 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
                           onChange={(e) => setUsername(e.target.value)}
                           placeholder="Unique username"
                           autoComplete="username"
-                          required
                         />
                       </div>
                       <div className="field-group">

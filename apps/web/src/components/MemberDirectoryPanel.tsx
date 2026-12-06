@@ -34,6 +34,7 @@ export interface MemberDirectoryUser {
   role: Role;
   rewardTier: PublicUserSummary['rewardTier'];
   avatarUrl: string;
+  avatarCrop?: PublicUserSummary['avatarCrop'];
   tagline: string;
   status: PublicUserSummary['status'];
   chatDisplay?: PublicUserSummary['chatDisplay'];
@@ -134,6 +135,7 @@ function toMember(
     role: user.role,
     rewardTier: user.rewardTier,
     avatarUrl: user.avatarUrl,
+    avatarCrop: user.avatarCrop,
     tagline: user.tagline,
     status: user.status,
     chatDisplay: user.chatDisplay,
@@ -315,6 +317,7 @@ export function MemberDirectoryPanel({
             gender: presence.gender,
             rewardTier: presence.rewardTier,
             avatarUrl: presence.avatarUrl,
+            avatarCrop: presence.avatarCrop,
             tagline: presence.tagline,
             status: presence.status,
             chatDisplay: presence.chatDisplay,
@@ -568,6 +571,7 @@ export function MemberDirectoryPanel({
             size={36}
             role={member.role}
             gender={member.gender}
+            crop={member.avatarCrop}
           />
           <span className="member-directory-meta">
             <strong
@@ -691,6 +695,7 @@ export function MemberDirectoryPanel({
             size={32}
             role={member.role}
             gender={member.gender}
+            crop={member.avatarCrop}
           />
           <span className="member-directory-meta">
             <strong>{member.username}</strong>

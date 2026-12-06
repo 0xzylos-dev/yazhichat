@@ -178,7 +178,7 @@ const rewardConfigSchema = z.object({
     .number()
     .int()
     .min(64_000)
-    .max(1024 * 1024),
+    .max(2 * 1024 * 1024),
   bgmPoolLimitBytes: z
     .number()
     .int()

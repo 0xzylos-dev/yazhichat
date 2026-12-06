@@ -13,7 +13,7 @@ import {
   User,
 } from 'lucide-react';
 import { resolveAssetUrl } from '../lib/api';
-import type { GenderIdentity, RewardTier, Role } from '../types';
+import type { AvatarCrop, GenderIdentity, RewardTier, Role } from '../types';
 
 export function RoleBadge({ role }: { role: Role }) {
   const icon = (() => {
@@ -109,6 +109,7 @@ export function UserAvatar({
   accentColor,
   role,
   gender,
+  crop,
 }: {
   src?: string;
   name: string;
@@ -116,6 +117,7 @@ export function UserAvatar({
   accentColor?: string;
   role?: Role;
   gender?: GenderIdentity;
+  crop?: AvatarCrop;
 }) {
   const initials = name
     .split(' ')
@@ -154,6 +156,7 @@ export function UserAvatar({
           name={name}
           initials={initials}
           size={size}
+          crop={crop}
         />
       ) : (
         <AvatarFallback initials={initials} size={size} />
@@ -167,16 +170,31 @@ function AvatarImage({
   name,
   initials,
   size,
+  crop,
 }: {
   src: string;
   name: string;
   initials: string;
   size: number;
+  crop?: AvatarCrop;
 }) {
   const [failed, setFailed] = useState(false);
   if (failed) return <AvatarFallback initials={initials} size={size} />;
   return (
-    <img src={src} alt={name} loading="lazy" onError={() => setFailed(true)} />
+    <img
+      src={src}
+      alt={name}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      style={
+        crop
+          ? {
+              transform: `translate(${crop.x * (crop.zoom - 1) * 50}%, ${crop.y * (crop.zoom - 1) * 50}%) scale(${crop.zoom})`,
+              transformOrigin: 'center',
+            }
+          : undefined
+      }
+    />
   );
 }
 

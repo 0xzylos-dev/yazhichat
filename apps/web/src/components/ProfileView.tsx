@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LottieLight } from 'lottie-react';
 import {
@@ -32,8 +32,6 @@ import {
   UserCheck,
   UserRound,
   Users,
-  Volume2,
-  VolumeX,
   Ban,
   ChevronDown,
   Globe2,
@@ -41,6 +39,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, apiUpload, resolveAssetUrl } from '../lib/api';
 import { getLevelProgress } from '../lib/levels';
+import profileMusicWaveAnimation from '../assets/profile-music-wave.json';
 import {
   playCallChime,
   playChatChime,
@@ -60,6 +59,7 @@ import {
 } from '../types';
 import type {
   AchievementDef,
+  AvatarCrop,
   ChatTextFont,
   PublicUserSummary,
   GiftCatalogItem,
@@ -76,9 +76,17 @@ import { MemberDirectoryFilter } from './MemberDirectoryPanel';
 import { UserAvatar } from './RoleBadge';
 import { UserRankBadge } from './UserRankBadge';
 
+export interface ProfileQuickAction {
+  action: 'view' | 'sounds' | 'chat-preferences' | 'settings';
+  requestId: number;
+}
+
 interface ProfileViewProps {
   session: SessionState;
   targetUserId: string;
+  quickActionOnly: boolean;
+  quickAction: ProfileQuickAction | null;
+  onQuickActionDismissed: (requestId: number) => void;
   onlineUsers: OnlineUserPresence[];
   onCloseProfile: () => void;
   onOpenProfile: (userId: string) => void;
@@ -206,13 +214,6 @@ const LANGUAGE_OPTIONS = (() => {
   return [...new Set(names)].sort((left, right) => left.localeCompare(right));
 })();
 
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024)
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
-}
-
 function getBgmTitle(sourceName: string): string {
   const fileName = sourceName.split(/[\\/]/).pop() ?? '';
   const title = fileName
@@ -237,7 +238,6 @@ type SettingsSheet =
   | 'bio'
   | 'avatar'
   | 'background'
-  | 'bgm'
   | 'chat-display'
   | 'prefs'
   | 'privacy'
@@ -408,8 +408,15 @@ const PROFILE_BACKGROUND_UPLOAD_TYPES = [
   'video/mp4',
   'video/webm',
 ];
-const PROFILE_BACKGROUND_IMAGE_MAX_BYTES = 2.5 * 1024 * 1024;
-const PROFILE_BACKGROUND_VIDEO_MAX_BYTES = 2.5 * 1024 * 1024;
+const PROFILE_AVATAR_UPLOAD_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+];
+const PROFILE_BACKGROUND_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+const PROFILE_BACKGROUND_VIDEO_MAX_BYTES = 3 * 1024 * 1024;
 
 const PROFILE_WARNING_LABELS: Record<ModerationWarningCategory, string> = {
   inappropriate_username: 'Inappropriate username',
@@ -459,103 +466,16 @@ function isSheetBackdropClick(
   );
 }
 
-function assertHttpsUrl(rawUrl: string, mediaLabel: string): string {
-  let url: URL;
-  try {
-    url = new URL(rawUrl.trim());
-  } catch {
-    throw new Error(`Paste a valid HTTPS ${mediaLabel} link`);
-  }
-  if (url.protocol !== 'https:') {
-    throw new Error(`${mediaLabel} links must use HTTPS`);
-  }
-  return url.href;
-}
+const DEFAULT_AVATAR_CROP: AvatarCrop = { x: 0, y: 0, zoom: 1 };
 
-async function compressAvatarImage(file: File): Promise<File> {
-  const maxInputBytes = 1 * 1024 * 1024;
-  const maxOutputBytes = 220_000;
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new Error('Choose a JPEG, PNG, or WebP image file');
-  }
-  if (file.size > maxInputBytes) {
-    throw new Error('Choose an image 1 MB or smaller');
-  }
-
-  const bitmap = await createImageBitmap(file);
-  try {
-    const canvas = document.createElement('canvas');
-    let scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
-    for (let attempt = 0; attempt < 6; attempt += 1) {
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Could not prepare the avatar image');
-      context.imageSmoothingQuality = 'high';
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-
-      for (const mimeType of ['image/webp', 'image/jpeg']) {
-        if (mimeType === 'image/jpeg') {
-          context.fillStyle = '#fff';
-          context.fillRect(0, 0, canvas.width, canvas.height);
-          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        }
-        for (const quality of [0.86, 0.72, 0.58, 0.46]) {
-          const blob = await new Promise<Blob | null>((resolve) =>
-            canvas.toBlob(resolve, mimeType, quality),
-          );
-          if (!blob || blob.type !== mimeType || blob.size > maxOutputBytes) {
-            continue;
-          }
-          const extension = mimeType === 'image/webp' ? 'webp' : 'jpg';
-          return new File([blob], `avatar.${extension}`, { type: mimeType });
-        }
-      }
-      scale *= 0.75;
-    }
-    throw new Error('Could not compress the avatar below the 220 KB limit');
-  } finally {
-    bitmap.close();
-  }
-}
-
-function verifyRemoteImage(url: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    const timeout = window.setTimeout(() => {
-      image.src = '';
-      reject(
-        new Error(
-          'The image link did not load. Use a public direct image URL.',
-        ),
-      );
-    }, 15_000);
-    const finish = (error?: Error) => {
-      window.clearTimeout(timeout);
-      image.onload = null;
-      image.onerror = null;
-      if (error) reject(error);
-      else resolve();
-    };
-    image.onload = () => finish();
-    image.onerror = () =>
-      finish(
-        new Error(
-          'The image link did not load. Use a public direct image URL.',
-        ),
-      );
-    image.src = url;
-  });
-}
-
-function verifyRemoteAudio(url: string): Promise<number> {
+function getAudioDuration(url: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const audio = new Audio();
     const timeout = window.setTimeout(() => {
       audio.pause();
       reject(
         new Error(
-          'The audio link did not load. Use a public direct audio file URL.',
+          'The selected audio could not be read. Choose a playable audio file.',
         ),
       );
     }, 15_000);
@@ -581,7 +501,7 @@ function verifyRemoteAudio(url: string): Promise<number> {
     audio.onerror = () =>
       finish(
         new Error(
-          'The audio link did not load. Use a public direct audio file URL.',
+          'The selected audio could not be read. Choose a playable audio file.',
         ),
       );
     audio.preload = 'metadata';
@@ -593,6 +513,9 @@ function verifyRemoteAudio(url: string): Promise<number> {
 export function ProfileView({
   session,
   targetUserId,
+  quickActionOnly,
+  quickAction,
+  onQuickActionDismissed,
   onlineUsers,
   onCloseProfile,
   onOpenProfile,
@@ -610,6 +533,7 @@ export function ProfileView({
   const [bgmPlaying, setBgmPlaying] = useState(false);
   const [avatarViewerOpen, setAvatarViewerOpen] = useState(false);
   const [avatarViewerImageFailed, setAvatarViewerImageFailed] = useState(false);
+  const [heroEditMode, setHeroEditMode] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<'account' | 'more'>(
     'account',
@@ -674,12 +598,6 @@ export function ProfileView({
   const chatDisplayFontRootRef = useRef<HTMLDivElement>(null);
   const chatDisplayFontMenuRef = useRef<HTMLDivElement>(null);
   const chatDisplayFontTriggerRef = useRef<HTMLButtonElement>(null);
-  const [soundPopoverPosition, setSoundPopoverPosition] = useState<{
-    top: number;
-    left: number;
-    width: number;
-  } | null>(null);
-  const soundButtonRef = useRef<HTMLButtonElement>(null);
   const soundPopoverRef = useRef<HTMLDivElement>(null);
   const heroCardRef = useRef<HTMLElement>(null);
   const avatarViewerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -693,6 +611,8 @@ export function ProfileView({
   const giftSwipeStart = useRef<{ x: number; y: number } | null>(null);
   const suppressGiftTap = useRef(false);
   const [selectedGiftId, setSelectedGiftId] = useState('');
+  const handledQuickActionRef = useRef(0);
+  const openedQuickActionRef = useRef<number | null>(null);
 
   // Full-screen layered popup state
   const [activeSheet, setActiveSheet] = useState<SettingsSheet>(null);
@@ -712,16 +632,14 @@ export function ProfileView({
   const [deletionCountdownNow, setDeletionCountdownNow] = useState(Date.now());
   const [childSafetyEnabled, setChildSafetyEnabled] = useState(false);
   const [accentColor, setAccentColor] = useState('#a991ff');
-  const [avatarUrlInput, setAvatarUrlInput] = useState('');
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('');
+  const [avatarCrop, setAvatarCrop] =
+    useState<AvatarCrop>(DEFAULT_AVATAR_CROP);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const profileBackgroundFileInputRef = useRef<HTMLInputElement>(null);
-  const [customBgmUrl, setCustomBgmUrl] = useState('');
-  const [bgmPoolUsedBytes, setBgmPoolUsedBytes] = useState(0);
-  const [bgmPoolLimitBytes, setBgmPoolLimitBytes] = useState(
-    10 * 1024 * 1024 * 1024,
-  );
+  const bgmFileInputRef = useRef<HTMLInputElement>(null);
+  const [avatarUploadError, setAvatarUploadError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const isOwn = targetUserId === session.user.id;
@@ -854,52 +772,12 @@ export function ProfileView({
     return () => URL.revokeObjectURL(previewUrl);
   }, [avatarFile]);
 
-  useLayoutEffect(() => {
-    if (!soundSettingsOpen) {
-      setSoundPopoverPosition(null);
-      return;
-    }
-
-    const positionPopover = () => {
-      const anchor = soundButtonRef.current?.getBoundingClientRect();
-      const card = heroCardRef.current?.getBoundingClientRect();
-      const popover = soundPopoverRef.current;
-      if (!anchor || !card || !popover) return;
-
-      const width = Math.min(250, Math.max(1, window.innerWidth - 24));
-      const height = popover.getBoundingClientRect().height;
-      const maxLeft = Math.max(12, window.innerWidth - width - 12);
-      const left = Math.min(
-        Math.max(12, card.left + (card.width - width) / 2),
-        maxLeft,
-      );
-      const maxTop = Math.max(12, window.innerHeight - height - 12);
-      const below = anchor.bottom + 8;
-      const top = Math.min(
-        below + height <= window.innerHeight - 12
-          ? below
-          : anchor.top - height - 8,
-        maxTop,
-      );
-      setSoundPopoverPosition({ top: Math.max(12, top), left, width });
-    };
-
-    positionPopover();
-    window.addEventListener('resize', positionPopover);
-    window.addEventListener('scroll', positionPopover, true);
-    return () => {
-      window.removeEventListener('resize', positionPopover);
-      window.removeEventListener('scroll', positionPopover, true);
-    };
-  }, [soundSettingsOpen]);
-
   useEffect(() => {
     if (!soundSettingsOpen) return;
     const closeOnOutsideClick = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
       if (
-        soundPopoverRef.current?.contains(event.target) ||
-        soundButtonRef.current?.contains(event.target)
+        soundPopoverRef.current?.contains(event.target)
       ) {
         return;
       }
@@ -972,6 +850,18 @@ export function ProfileView({
     };
   }, [avatarViewerOpen]);
 
+  function applyProfileQuickAction(action: ProfileQuickAction) {
+    setShowSettings(action.action === 'settings');
+    setSettingsSection('account');
+    setSoundSettingsOpen(action.action === 'sounds');
+    if (action.action === 'chat-preferences') {
+      setChatDisplayDraft(createChatDisplayDraft(currentPreferences));
+      setActiveSheet('chat-display');
+    } else {
+      setActiveSheet(null);
+    }
+  }
+
   useEffect(() => {
     stopBgmPlayback();
     setBgmPlaying(false);
@@ -980,6 +870,7 @@ export function ProfileView({
     setGiftPickerOpen(false);
     setGoldShareOpen(false);
     setSoundSettingsOpen(false);
+    setHeroEditMode(false);
     setShowSettings(false);
     setSettingsSection('account');
     setActiveTab('info');
@@ -1022,16 +913,6 @@ export function ProfileView({
           'error',
         );
       });
-    apiRequest<{
-      bgmPoolUsedBytes: number;
-      rewardConfig: { bgmPoolLimitBytes: number };
-    }>('/api/rewards/overview', { token: session.token })
-      .then((res) => {
-        setBgmPoolUsedBytes(res.bgmPoolUsedBytes);
-        setBgmPoolLimitBytes(res.rewardConfig.bgmPoolLimitBytes);
-      })
-      .catch(() => undefined);
-
     return () => {
       stopBgmPlayback();
     };
@@ -1194,12 +1075,23 @@ export function ProfileView({
   ]);
 
   useEffect(() => {
+    if (quickAction) {
+      stopBgmPlayback();
+      setBgmPlaying(false);
+      return;
+    }
+
     if (!profile?.bgm || !session.preferences?.autoPlayProfileBgm) return;
     startBgmPlayback(resolveAssetUrl(profile.bgm.url));
     setBgmPlaying(true);
     // The target-profile effect stops playback when leaving the profile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.id, profile?.bgm?.url, session.preferences?.autoPlayProfileBgm]);
+  }, [
+    profile?.id,
+    profile?.bgm?.url,
+    session.preferences?.autoPlayProfileBgm,
+    quickAction?.requestId,
+  ]);
 
   function openBioSheet(section: ProfileEditSection = 'identity') {
     if (!profile) return;
@@ -1350,10 +1242,9 @@ export function ProfileView({
   }
 
   function openAvatarSheet() {
-    setAvatarUrlInput(
-      profile?.avatarUrl?.startsWith('https://') ? profile.avatarUrl : '',
-    );
     setAvatarFile(null);
+    setAvatarCrop(profile?.avatarCrop ?? DEFAULT_AVATAR_CROP);
+    setAvatarUploadError('');
     setActiveSheet('avatar');
   }
 
@@ -1365,7 +1256,6 @@ export function ProfileView({
         { method: 'DELETE', token: session.token },
       );
       setProfile(response.user);
-      setAvatarUrlInput('');
       setAvatarFile(null);
       onUserUpdated(response.user);
       onNotify('Profile avatar removed');
@@ -1381,42 +1271,34 @@ export function ProfileView({
 
   async function handleUpdateAvatar(e: React.FormEvent) {
     e.preventDefault();
-    if (!avatarFile && !avatarUrlInput.trim()) return;
+    if (!avatarFile) return;
     setSaving(true);
+    setAvatarUploadError('');
+    onNotify('Uploading profile photo…');
     try {
-      let updatedUser: PublicUserSummary;
-      if (avatarFile) {
-        const compressedImage = await compressAvatarImage(avatarFile);
-        const response = await apiUpload<{ user: PublicUserSummary }>(
-          '/api/users/me/avatar/upload',
-          compressedImage,
-          session.token,
-        );
-        updatedUser = response.user;
-      } else {
-        const avatarUrl = assertHttpsUrl(avatarUrlInput, 'image');
-        await verifyRemoteImage(avatarUrl);
-        const response = await apiRequest<{ user: PublicUserSummary }>(
-          '/api/users/me/avatar',
-          {
-            method: 'POST',
-            token: session.token,
-            body: { avatarUrl, sizeBytes: 180_000 },
-          },
-        );
-        updatedUser = response.user;
+      if (!PROFILE_AVATAR_UPLOAD_TYPES.includes(avatarFile.type)) {
+        throw new Error('Choose a JPEG, PNG, GIF, WebP, or AVIF image');
       }
+      if (avatarFile.size > 2 * 1024 * 1024) {
+        throw new Error('Choose an image or GIF 2 MB or smaller');
+      }
+      const response = await apiUpload<{ user: PublicUserSummary }>(
+        '/api/users/me/avatar/upload',
+        avatarFile,
+        session.token,
+        { 'X-Avatar-Crop': JSON.stringify(avatarCrop) },
+      );
+      const updatedUser = response.user;
       setProfile(updatedUser);
       onUserUpdated(updatedUser);
-      setAvatarUrlInput('');
       setAvatarFile(null);
       setActiveSheet(null);
       onNotify('Avatar updated');
     } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Invalid avatar URL',
-        'error',
-      );
+      const message =
+        err instanceof Error ? err.message : 'Could not upload profile photo';
+      setAvatarUploadError(message);
+      onNotify(message, 'error');
     } finally {
       setSaving(false);
     }
@@ -1424,12 +1306,10 @@ export function ProfileView({
 
   async function handleUploadBgm(file?: File) {
     if (!file) return;
-    if (file.size > 1.5 * 1024 * 1024) {
-      onNotify('Choose an audio file 1.5 MB or smaller', 'error');
+    if (file.size > 3 * 1024 * 1024) {
+      onNotify('Choose an audio file 3 MB or smaller', 'error');
       return;
     }
-    const title = getBgmTitle(file.name);
-
     const supportedTypes: Record<string, string> = {
       mp3: 'audio/mpeg',
       m4a: 'audio/mp4',
@@ -1439,38 +1319,34 @@ export function ProfileView({
     };
     const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
     const mimeType = supportedTypes[extension] || file.type;
+    if (!mimeType || !Object.values(supportedTypes).includes(mimeType)) {
+      onNotify('Choose an MP3, M4A, Ogg, WAV, or WebM audio file', 'error');
+      return;
+    }
     const uploadFile =
-      mimeType && mimeType !== file.type
+      mimeType !== file.type
         ? new File([file], file.name, { type: mimeType })
         : file;
-    const localUrl = URL.createObjectURL(file);
-    let durationSec: number;
-    try {
-      durationSec = await verifyRemoteAudio(localUrl);
-    } catch (error) {
-      onNotify(
-        error instanceof Error ? error.message : 'Could not read audio file',
-        'error',
-      );
-      return;
-    } finally {
-      URL.revokeObjectURL(localUrl);
-    }
-
+    const title = getBgmTitle(file.name);
     setSaving(true);
+    onNotify('Preparing profile music upload…');
     try {
+      const localUrl = URL.createObjectURL(uploadFile);
+      let durationSec: number;
+      try {
+        durationSec = await getAudioDuration(localUrl);
+      } finally {
+        URL.revokeObjectURL(localUrl);
+      }
+      onNotify('Uploading profile music…');
       const response = await apiUpload<{
         user: PublicUserSummary;
-        bgmPoolUsedBytes: number;
-        bgmPoolLimitBytes: number;
       }>('/api/users/me/bgm/upload', uploadFile, session.token, {
         'X-BGM-Title': encodeURIComponent(title),
         'X-BGM-Artist': encodeURIComponent(session.user.username),
         'X-BGM-Duration': String(durationSec),
       });
       setProfile(response.user);
-      setBgmPoolUsedBytes(response.bgmPoolUsedBytes);
-      setBgmPoolLimitBytes(response.bgmPoolLimitBytes);
       onUserUpdated(response.user);
       onNotify('Profile music updated');
     } catch (error) {
@@ -1485,55 +1361,19 @@ export function ProfileView({
     }
   }
 
-  async function handleCustomBgm(e: React.FormEvent) {
-    e.preventDefault();
-    if (!customBgmUrl.trim()) {
-      onNotify('Add a direct audio URL', 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      const url = assertHttpsUrl(customBgmUrl, 'audio');
-      const durationSec = await verifyRemoteAudio(url);
-      const title = getBgmTitle(new URL(url).pathname);
-      const res = await apiRequest<{
-        user: PublicUserSummary;
-        bgmPoolUsedBytes: number;
-      }>('/api/users/me/bgm', {
-        method: 'POST',
-        token: session.token,
-        body: {
-          title,
-          artist: session.user.username,
-          url,
-          durationSec,
-        },
-      });
-      setProfile(res.user);
-      setBgmPoolUsedBytes(res.bgmPoolUsedBytes);
-      onUserUpdated(res.user);
-      setCustomBgmUrl('');
-      onNotify('Profile music updated');
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Failed to attach BGM',
-        'error',
-      );
-    } finally {
-      setSaving(false);
-    }
+  function openBgmFilePicker() {
+    if (saving) return;
+    bgmFileInputRef.current?.click();
   }
 
   async function handleRemoveBgm() {
     try {
       const res = await apiRequest<{
         user: PublicUserSummary;
-        bgmPoolUsedBytes: number;
       }>('/api/users/me/bgm', { method: 'DELETE', token: session.token });
       stopBgmPlayback();
       setBgmPlaying(false);
       setProfile(res.user);
-      setBgmPoolUsedBytes(res.bgmPoolUsedBytes);
       onUserUpdated(res.user);
       onNotify('Profile BGM removed');
     } catch (err) {
@@ -1572,10 +1412,67 @@ export function ProfileView({
     }
   }
 
-  function openChatDisplaySettings() {
-    setChatDisplayDraft(createChatDisplayDraft(currentPreferences));
-    setActiveSheet('chat-display');
-  }
+  useEffect(() => {
+    if (
+      !quickAction ||
+      profile?.id !== targetUserId ||
+      targetUserId !== session.user.id ||
+      quickAction.requestId <= handledQuickActionRef.current
+    ) {
+      return;
+    }
+
+    handledQuickActionRef.current = quickAction.requestId;
+    applyProfileQuickAction(quickAction);
+  }, [
+    quickAction,
+    profile?.id,
+    targetUserId,
+    session.user.id,
+  ]);
+
+  useEffect(() => {
+    if (!quickAction) {
+      openedQuickActionRef.current = null;
+      return;
+    }
+
+    const isOpen =
+      (quickAction.action === 'sounds' && soundSettingsOpen) ||
+      (quickAction.action === 'chat-preferences' &&
+        activeSheet === 'chat-display') ||
+      (quickAction.action === 'settings' && showSettings);
+
+    if (isOpen) {
+      openedQuickActionRef.current = quickAction.requestId;
+    } else if (openedQuickActionRef.current === quickAction.requestId) {
+      openedQuickActionRef.current = null;
+      onQuickActionDismissed(quickAction.requestId);
+    }
+  }, [
+    quickActionOnly,
+    quickAction,
+    soundSettingsOpen,
+    activeSheet,
+    showSettings,
+    onQuickActionDismissed,
+  ]);
+
+  useEffect(() => {
+    if (
+      quickAction?.action !== 'settings' ||
+      !showSettings ||
+      activeSheet
+    ) {
+      return;
+    }
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowSettings(false);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [quickAction?.action, showSettings, activeSheet]);
 
   async function saveChatDisplaySettings() {
     setSaving(true);
@@ -2207,7 +2104,7 @@ export function ProfileView({
       ? PROFILE_BACKGROUND_VIDEO_MAX_BYTES
       : PROFILE_BACKGROUND_IMAGE_MAX_BYTES;
     if (file.size > maxBytes) {
-      onNotify('Profile background files must be 2.5 MB or smaller', 'error');
+      onNotify('Profile background files must be 3 MB or smaller', 'error');
       return;
     }
 
@@ -2432,6 +2329,15 @@ export function ProfileView({
   }
 
   if (!profile) {
+    if (quickActionOnly) {
+      return (
+        <div
+          className="page-scroll profile-page-scroll profile-quick-action-host"
+          aria-hidden="true"
+        />
+      );
+    }
+
     return (
       <div
         className="page-scroll"
@@ -2561,9 +2467,51 @@ export function ProfileView({
   ];
 
   return (
-    <div className="page-scroll profile-page-scroll">
+    <div
+      className={`page-scroll profile-page-scroll${quickActionOnly ? ' profile-quick-action-host' : ''}`}
+    >
       <div className="page-container profile-page-container">
-        <div className={`profile-hero-layout ${showSettings ? 'editing' : ''}`}>
+        <input
+          ref={bgmFileInputRef}
+          type="file"
+          accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.wav,.webm"
+          hidden
+          disabled={saving}
+          aria-label="Choose profile music file"
+          onChange={(event) => {
+            const input = event.currentTarget;
+            const file = input.files?.[0];
+            input.value = '';
+            void handleUploadBgm(file);
+          }}
+        />
+        {quickActionOnly &&
+          quickAction?.action === 'settings' &&
+          showSettings &&
+          createPortal(
+            <div
+              className="profile-quick-action-backdrop"
+              aria-hidden="true"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  setShowSettings(false);
+                }
+              }}
+            />,
+            document.body,
+          )}
+        {quickAction?.action === 'sounds' &&
+          soundSettingsOpen &&
+          createPortal(
+            <div
+              className="profile-quick-action-backdrop"
+              aria-hidden="true"
+            />,
+            document.body,
+          )}
+        <div
+          className={`profile-hero-layout ${heroEditMode ? 'editing' : ''}`}
+        >
           <section
             ref={heroCardRef}
             className={`profile-hero-card profile-theme-${profile.profileBackgroundTheme ?? 'default'}${profile.profileBackgroundUrl ? ' profile-hero-card--media-background' : ''}`}
@@ -2636,22 +2584,6 @@ export function ProfileView({
 
             <div className="profile-card-actions">
               <div className="profile-card-primary-actions">
-                {isOwn && !session.isGuest && (
-                  <button
-                    type="button"
-                    className="profile-card-icon-btn profile-chat-display-trigger"
-                    onClick={openChatDisplaySettings}
-                    title="Chat display preferences"
-                    aria-label="Chat display preferences"
-                  >
-                    <span
-                      className="profile-chat-display-icon-t"
-                      aria-hidden="true"
-                    >
-                      T
-                    </span>
-                  </button>
-                )}
                 {!session.isGuest && (
                   <button
                     type="button"
@@ -2737,6 +2669,29 @@ export function ProfileView({
                       </span>
                     </button>
                   )}
+                {isOwn && (
+                  <button
+                    type="button"
+                    className={`profile-card-icon-btn${heroEditMode ? ' is-editing' : ''}`}
+                    onClick={() => setHeroEditMode((editing) => !editing)}
+                    title={
+                      heroEditMode
+                        ? 'Finish editing profile card'
+                        : 'Edit profile card'
+                    }
+                    aria-label={
+                      heroEditMode
+                        ? 'Finish editing profile card'
+                        : 'Edit profile card'
+                    }
+                    aria-pressed={heroEditMode}
+                  >
+                    {heroEditMode ? <Check size={17} /> : <Edit3 size={17} />}
+                    <span className="profile-action-label">
+                      {heroEditMode ? 'Done' : 'Edit profile'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="profile-card-icon-btn profile-card-close"
@@ -2760,60 +2715,7 @@ export function ProfileView({
                     <MessageSquare size={17} />
                   </button>
                 )}
-                {isOwn && (
-                  <button
-                    type="button"
-                    className="profile-card-icon-btn profile-card-logout"
-                    onClick={onSwitchAccount}
-                    title="Sign out"
-                    aria-label="Sign out"
-                  >
-                    <LogOut size={16} />
-                    <span className="profile-action-label">Sign out</span>
-                  </button>
-                )}
-                {isOwn && (
-                  <button
-                    type="button"
-                    className="profile-card-icon-btn"
-                    onClick={() => setShowSettings((value) => !value)}
-                    title={showSettings ? 'Return to profile' : 'Edit profile'}
-                    aria-label={
-                      showSettings ? 'Return to profile' : 'Edit profile'
-                    }
-                  >
-                    {showSettings ? <Eye size={17} /> : <Edit3 size={17} />}
-                    <span className="profile-action-label">
-                      {showSettings ? 'Done' : 'Edit profile'}
-                    </span>
-                  </button>
-                )}
-                {isOwn && !session.isGuest && (
-                  <div className="sound-settings-anchor">
-                    <button
-                      type="button"
-                      className="profile-card-icon-btn"
-                      ref={soundButtonRef}
-                      onClick={() => setSoundSettingsOpen((open) => !open)}
-                      title="Sound preferences"
-                      aria-label="Sound preferences"
-                      aria-expanded={soundSettingsOpen}
-                    >
-                      {currentPreferences.chatSounds ||
-                      currentPreferences.privateSounds ||
-                      currentPreferences.notificationSounds ||
-                      currentPreferences.usernameSounds ||
-                      currentPreferences.callSounds ||
-                      currentPreferences.mainLoungeReplySounds ? (
-                        <Volume2 size={17} />
-                      ) : (
-                        <VolumeX size={17} />
-                      )}
-                      <span className="profile-action-label">Sound</span>
-                    </button>
-                  </div>
-                )}
-                {!showSettings && canOpenModerationPanel && (
+                {!heroEditMode && canOpenModerationPanel && (
                   <button
                     type="button"
                     className={`profile-card-icon-btn profile-moderation-card-icon${profile.status === 'banned' || profileIsMuted || profileIsRestricted || profileIsKicked ? ' has-active-action' : ''}`}
@@ -2838,14 +2740,16 @@ export function ProfileView({
               createPortal(
                 <div
                   ref={soundPopoverRef}
-                  className="sound-settings-popover"
+                  className="sound-settings-popover sound-settings-popover--quick"
                   role="dialog"
+                  aria-modal="true"
                   aria-label="Sound preferences"
                   style={{
-                    top: soundPopoverPosition?.top ?? 0,
-                    left: soundPopoverPosition?.left ?? 0,
-                    width: soundPopoverPosition?.width ?? 250,
-                    visibility: soundPopoverPosition ? 'visible' : 'hidden',
+                    top: '50%',
+                    left: '50%',
+                    width: 'min(320px, calc(100vw - 28px))',
+                    transform: 'translate(-50%, -50%)',
+                    visibility: 'visible',
                   }}
                 >
                   <div className="sound-settings-header">
@@ -2909,8 +2813,8 @@ export function ProfileView({
               )}
 
             <div className="profile-hero-body">
-              <div className="profile-avatar-stage">
-                {bgmPlaying && (
+              <div className="profile-avatar-cluster">
+                <div className="profile-avatar-stage">
                   <LottieLight
                     className="profile-avatar-music-animation"
                     src={profileMusicAnimation}
@@ -2918,61 +2822,65 @@ export function ProfileView({
                     autoplay
                     aria-hidden="true"
                   />
-                )}
-                <div className="profile-avatar-ring">
-                  <button
-                    ref={avatarViewerTriggerRef}
-                    type="button"
-                    className="profile-avatar-open-button"
-                    onClick={() => {
-                      setAvatarViewerImageFailed(false);
-                      setAvatarViewerOpen(true);
-                    }}
-                    aria-label={`View ${profile.username}'s profile photo`}
-                    title="View profile photo"
-                  >
-                    <UserAvatar
-                      src={profile.avatarUrl}
-                      name={profile.username}
-                      size={76}
-                      accentColor={accent}
-                    />
-                  </button>
-                </div>
-                {!showSettings && (
-                  <span
-                    className={`profile-presence-indicator ${profileIsOnline ? 'online' : 'offline'}`}
-                    role="img"
-                    aria-label={`${profile.username} is ${profileIsOnline ? 'online' : 'offline'}`}
-                    title={profileIsOnline ? 'Online' : 'Offline'}
-                  />
-                )}
-                {showSettings && (
-                  <div
-                    className="profile-media-control-pill profile-avatar-control-pill"
-                    aria-label="Profile photo controls"
-                  >
+                  <div className="profile-avatar-ring">
                     <button
+                      ref={avatarViewerTriggerRef}
                       type="button"
-                      className="profile-media-edit-button"
-                      onClick={openAvatarSheet}
-                      aria-label="Edit profile photo"
-                      title="Edit profile photo"
+                      className="profile-avatar-open-button"
+                      onClick={() => {
+                        setAvatarViewerImageFailed(false);
+                        setAvatarViewerOpen(true);
+                      }}
+                      aria-label={`View ${profile.username}'s profile photo`}
+                      title="View profile photo"
                     >
-                      <Camera size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="profile-media-delete-button"
-                      onClick={() => void handleRemoveAvatar()}
-                      aria-label="Remove profile photo"
-                      title="Remove profile photo"
-                      disabled={saving || !profile.avatarUrl}
-                    >
-                      <Trash2 size={13} />
+                      <UserAvatar
+                        src={profile.avatarUrl}
+                        name={profile.username}
+                        size={76}
+                        accentColor={accent}
+                        crop={profile.avatarCrop}
+                      />
                     </button>
                   </div>
-                )}
+                  {!heroEditMode && (
+                    <span
+                      className={`profile-presence-indicator ${profileIsOnline ? 'online' : 'offline'}`}
+                      role="img"
+                      aria-label={`${profile.username} is ${profileIsOnline ? 'online' : 'offline'}`}
+                      title={profileIsOnline ? 'Online' : 'Offline'}
+                    />
+                  )}
+                  {heroEditMode && (
+                    <div
+                      className="profile-media-control-pill profile-avatar-control-pill"
+                      role="group"
+                      aria-label="Profile photo controls"
+                    >
+                      <button
+                        type="button"
+                        className="profile-media-edit-button"
+                        onClick={openAvatarSheet}
+                        aria-label="Edit profile photo"
+                        title="Edit profile photo"
+                      >
+                        <Camera size={14} />
+                      </button>
+                      {profile.avatarUrl && (
+                        <button
+                          type="button"
+                          className="profile-media-delete-button"
+                          onClick={() => void handleRemoveAvatar()}
+                          aria-label="Remove profile photo"
+                          title="Remove profile photo"
+                          disabled={saving}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="profile-identity-copy">
@@ -2987,71 +2895,6 @@ export function ProfileView({
                 <div className="profile-identity-details">
                   {profile.tagline || 'No mood or tagline set'}
                 </div>
-              </div>
-
-              <div className="profile-music-level-row">
-                {(profile.bgm || canBgm) && (
-                  <div
-                    className={`profile-music-actions ${profile.bgm ? '' : 'profile-music-add-actions'}`}
-                  >
-                    {profile.bgm ? (
-                      <button
-                        type="button"
-                        className={`profile-music-control ${bgmPlaying ? 'playing' : ''}`}
-                        onClick={toggleBgmPlay}
-                        aria-label={
-                          bgmPlaying
-                            ? 'Pause profile music'
-                            : 'Play profile music'
-                        }
-                        title={
-                          bgmPlaying
-                            ? 'Pause profile music'
-                            : 'Play profile music'
-                        }
-                      >
-                        {bgmPlaying ? <Pause size={13} /> : <Play size={13} />}
-                      </button>
-                    ) : !showSettings ? (
-                      <button
-                        type="button"
-                        className="profile-music-control profile-music-add"
-                        onClick={() => setActiveSheet('bgm')}
-                        aria-label="Add profile music"
-                        title="Add profile music"
-                      >
-                        <Music size={16} />
-                      </button>
-                    ) : null}
-                    {showSettings && canBgm && (
-                      <div
-                        className="profile-media-control-pill profile-music-control-pill"
-                        aria-label="Profile music controls"
-                      >
-                        <button
-                          type="button"
-                          className="profile-media-edit-button"
-                          onClick={() => setActiveSheet('bgm')}
-                          aria-label="Edit profile music"
-                          title="Edit profile music"
-                        >
-                          <Music size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="profile-media-delete-button"
-                          onClick={() => void handleRemoveBgm()}
-                          aria-label="Remove profile music"
-                          title="Remove profile music"
-                          disabled={saving || !profile.bgm}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 <div className="profile-xp-block">
                   {(() => {
                     const xp =
@@ -3060,29 +2903,31 @@ export function ProfileView({
                       getLevelProgress(xp);
                     return (
                       <>
-                        <div className="profile-level-label">
-                          <strong>
-                            {level === 0
-                              ? 'Newbie · Level 0'
-                              : `Level ${level}`}
-                          </strong>
-                          <span>
-                            {xpProgress}/{xpRequired} XP
-                          </span>
-                        </div>
-                        <div
-                          className="profile-xp-track"
-                          role="progressbar"
-                          aria-label={`Level ${level} experience`}
-                          aria-valuemin={0}
-                          aria-valuemax={xpRequired}
-                          aria-valuenow={xpProgress}
-                        >
-                          <span
-                            style={{
-                              width: `${Math.min(100, (xpProgress / xpRequired) * 100)}%`,
-                            }}
-                          />
+                        <div className="profile-xp-progress">
+                          <div
+                            className="profile-xp-track"
+                            role="progressbar"
+                            aria-label={`Level ${level} experience`}
+                            aria-valuemin={0}
+                            aria-valuemax={xpRequired}
+                            aria-valuenow={xpProgress}
+                          >
+                            <span
+                              style={{
+                                width: `${Math.min(100, (xpProgress / xpRequired) * 100)}%`,
+                              }}
+                            />
+                          </div>
+                          <div className="profile-level-label">
+                            <strong>
+                              {level === 0
+                                ? 'Newbie · Level 0'
+                                : `Level ${level}`}
+                            </strong>
+                            <span>
+                              {xpProgress}/{xpRequired} XP
+                            </span>
+                          </div>
                         </div>
                       </>
                     );
@@ -3090,7 +2935,102 @@ export function ProfileView({
                 </div>
               </div>
             </div>
-            {showSettings && (
+            {profile.bgm && bgmPlaying && (
+              <div className="profile-hero-music-wave" aria-hidden="true">
+                <div className="profile-hero-music-wave-side profile-hero-music-wave-side--left">
+                  {(['outer', 'middle', 'inner'] as const).map((size) => (
+                    <LottieLight
+                      key={size}
+                      className={`profile-hero-music-wave-item profile-hero-music-wave-item--${size}`}
+                      src={profileMusicWaveAnimation}
+                      loop
+                      autoplay
+                      rendererSettings={{
+                        preserveAspectRatio: 'xMidYMid meet',
+                      }}
+                    />
+                  ))}
+                </div>
+                <LottieLight
+                  className="profile-hero-music-wave-center"
+                  src={profileMusicWaveAnimation}
+                  loop
+                  autoplay
+                  rendererSettings={{
+                    preserveAspectRatio: 'xMidYMid meet',
+                  }}
+                />
+                <div className="profile-hero-music-wave-side profile-hero-music-wave-side--right">
+                  {(['inner', 'middle', 'outer'] as const).map((size) => (
+                    <LottieLight
+                      key={size}
+                      className={`profile-hero-music-wave-item profile-hero-music-wave-item--${size}`}
+                      src={profileMusicWaveAnimation}
+                      loop
+                      autoplay
+                      rendererSettings={{
+                        preserveAspectRatio: 'xMidYMid meet',
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+            {heroEditMode && canBgm ? (
+              <div
+                className="profile-media-control-pill profile-hero-music-edit-controls"
+                role="group"
+                aria-label="Profile music controls"
+              >
+                <button
+                  type="button"
+                  className="profile-media-edit-button"
+                  onClick={openBgmFilePicker}
+                  disabled={saving}
+                  aria-label={
+                    saving
+                      ? 'Uploading profile music'
+                      : profile.bgm
+                        ? 'Replace profile music'
+                        : 'Add profile music'
+                  }
+                  title={
+                    saving
+                      ? 'Uploading profile music'
+                      : profile.bgm
+                        ? 'Replace profile music'
+                        : 'Add profile music'
+                  }
+                >
+                  <Music size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="profile-media-delete-button"
+                  onClick={() => void handleRemoveBgm()}
+                  aria-label="Remove profile music"
+                  title="Remove profile music"
+                  disabled={saving || !profile.bgm}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ) : profile.bgm ? (
+              <button
+                type="button"
+                className={`profile-music-control profile-hero-music-control ${bgmPlaying ? 'playing' : ''}`}
+                onClick={toggleBgmPlay}
+                aria-label={
+                  bgmPlaying ? 'Pause profile music' : 'Play profile music'
+                }
+                title={
+                  bgmPlaying ? 'Pause profile music' : 'Play profile music'
+                }
+              >
+                {bgmPlaying ? <Pause size={13} /> : <Play size={13} />}
+              </button>
+            ) : null}
+            {heroEditMode && (
               <div
                 className="profile-media-control-pill profile-background-control-pill"
                 role="group"
@@ -3170,13 +3110,30 @@ export function ProfileView({
             document.body,
           )}
 
-        {showSettings ? (
-          <section className="card profile-settings-panel">
+        {quickActionOnly &&
+        quickAction?.action === 'settings' &&
+        showSettings ? (
+          <section
+            className={`card profile-settings-panel${quickActionOnly ? ' profile-settings-panel-quick' : ''}`}
+            role={quickActionOnly ? 'dialog' : undefined}
+            aria-modal={quickActionOnly || undefined}
+            aria-labelledby="profile-settings-title"
+          >
             <header className="profile-section-heading">
               <div>
-                <h3>Account settings</h3>
+                <h3 id="profile-settings-title">Account settings</h3>
                 <p>Manage your account, profile, and privacy.</p>
               </div>
+              {quickActionOnly && (
+                <button
+                  type="button"
+                  className="mini-action-btn"
+                  onClick={() => setShowSettings(false)}
+                  aria-label="Close account settings"
+                >
+                  <X size={18} />
+                </button>
+              )}
             </header>
 
             <nav
@@ -3366,6 +3323,7 @@ export function ProfileView({
                             accentColor={friend.accentColor}
                             role={friend.role}
                             gender={friend.gender}
+                            crop={friend.avatarCrop}
                           />
                         </button>
                         <strong>{friend.username}</strong>
@@ -4722,76 +4680,163 @@ export function ProfileView({
             <div className="sheet-body profile-avatar-body">
               <div className="profile-avatar-preview-row">
                 <UserAvatar
-                  src={
-                    avatarPreviewUrl ||
-                    avatarUrlInput.trim() ||
-                    profile.avatarUrl
-                  }
+                  src={avatarPreviewUrl || profile.avatarUrl}
                   name={profile.username}
-                  size={64}
+                  size={96}
                   accentColor={accent}
+                  crop={avatarPreviewUrl ? avatarCrop : profile.avatarCrop}
                 />
-                <span>JPEG, PNG or WebP · up to 1 MB</span>
+                <span className="profile-avatar-support-types">
+                  Supported: JPEG, PNG, GIF, WebP or AVIF · up to 2 MB
+                </span>
               </div>
 
               <input
                 ref={avatarFileInputRef}
                 type="file"
-                accept="image/jpeg,image/png,image/webp"
+                accept="image/jpeg,image/png,image/gif,image/webp,image/avif"
                 hidden
                 aria-hidden="true"
                 tabIndex={-1}
                 disabled={saving}
                 onChange={(event) => {
-                  setAvatarFile(event.target.files?.[0] ?? null);
-                  setAvatarUrlInput('');
+                  const file = event.target.files?.[0] ?? null;
+                  if (
+                    file &&
+                    !PROFILE_AVATAR_UPLOAD_TYPES.includes(file.type)
+                  ) {
+                    setAvatarFile(null);
+                    setAvatarUploadError(
+                      'Choose a JPEG, PNG, GIF, WebP, or AVIF image',
+                    );
+                    onNotify(
+                      'Choose a JPEG, PNG, GIF, WebP, or AVIF image',
+                      'error',
+                    );
+                    event.target.value = '';
+                    return;
+                  }
+                  if (file && file.size > 2 * 1024 * 1024) {
+                    setAvatarFile(null);
+                    setAvatarUploadError(
+                      'Choose an image or GIF 2 MB or smaller',
+                    );
+                    onNotify('Choose an image or GIF 2 MB or smaller', 'error');
+                    event.target.value = '';
+                    return;
+                  }
+                  setAvatarFile(file);
+                  setAvatarUploadError('');
+                  setAvatarCrop(DEFAULT_AVATAR_CROP);
                   event.target.value = '';
                 }}
               />
-              <button
-                type="button"
-                className="btn-secondary profile-avatar-select"
-                onClick={() => avatarFileInputRef.current?.click()}
-                disabled={saving}
-              >
-                <Camera size={15} />
-                <span>{avatarFile ? avatarFile.name : 'Choose image'}</span>
-              </button>
+              {avatarUploadError && (
+                <p className="profile-inline-error" role="alert">
+                  {avatarUploadError}
+                </p>
+              )}
 
-              <div className="field-group">
-                <label className="field-label" htmlFor="edit-avatar-url">
-                  Or paste image URL
-                </label>
-                <input
-                  id="edit-avatar-url"
-                  className="input"
-                  type="url"
-                  value={avatarUrlInput}
-                  onChange={(e) => {
-                    setAvatarFile(null);
-                    setAvatarUrlInput(e.target.value.trim());
-                  }}
-                  placeholder="https://example.com/avatar.webp"
-                />
-                <p className="media-url-help">Direct HTTPS image link</p>
-              </div>
+              {avatarFile && (
+                <div className="profile-avatar-crop-controls">
+                  <p>
+                    Adjust how the image appears in your avatar. The original
+                    file will not be changed.
+                  </p>
+                  <label className="field-label" htmlFor="avatar-crop-zoom">
+                    Zoom · {avatarCrop.zoom.toFixed(1)}×
+                  </label>
+                  <input
+                    id="avatar-crop-zoom"
+                    type="range"
+                    min="1"
+                    max="3"
+                    step="0.05"
+                    value={avatarCrop.zoom}
+                    onChange={(event) =>
+                      setAvatarCrop((current) => ({
+                        ...current,
+                        zoom: Number(event.target.value),
+                      }))
+                    }
+                  />
+                  <label className="field-label" htmlFor="avatar-crop-x">
+                    Horizontal position
+                  </label>
+                  <input
+                    id="avatar-crop-x"
+                    type="range"
+                    min="-1"
+                    max="1"
+                    step="0.02"
+                    value={avatarCrop.x}
+                    onChange={(event) =>
+                      setAvatarCrop((current) => ({
+                        ...current,
+                        x: Number(event.target.value),
+                      }))
+                    }
+                  />
+                  <label className="field-label" htmlFor="avatar-crop-y">
+                    Vertical position
+                  </label>
+                  <input
+                    id="avatar-crop-y"
+                    type="range"
+                    min="-1"
+                    max="1"
+                    step="0.02"
+                    value={avatarCrop.y}
+                    onChange={(event) =>
+                      setAvatarCrop((current) => ({
+                        ...current,
+                        y: Number(event.target.value),
+                      }))
+                    }
+                  />
+                </div>
+              )}
+
             </div>
 
             <div className="sheet-footer">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setActiveSheet(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn-primary"
-                disabled={saving || (!avatarFile && !avatarUrlInput.trim())}
-              >
-                {saving ? 'Saving...' : 'Save photo'}
-              </button>
+              {avatarFile ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setActiveSheet(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary profile-avatar-select"
+                    onClick={() => avatarFileInputRef.current?.click()}
+                    disabled={saving}
+                  >
+                    <Camera size={15} />
+                    <span>Choose another file</span>
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={saving}
+                  >
+                    {saving ? 'Saving…' : 'Save'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-secondary profile-avatar-select"
+                  onClick={() => avatarFileInputRef.current?.click()}
+                  disabled={saving}
+                >
+                  <Camera size={15} />
+                  <span>Choose image</span>
+                </button>
+              )}
             </div>
           </form>
         </div>
@@ -4825,7 +4870,7 @@ export function ProfileView({
             <div className="sheet-body">
               <div className="profile-background-upload">
                 <div className="profile-background-upload-copy">
-                  <p>JPEG, PNG, GIF, WebP, AVIF, MP4, WebM · max 2.5 MB</p>
+                  <p>JPEG, PNG, GIF, WebP, AVIF, MP4, WebM · max 3 MB</p>
                 </div>
                 <input
                   ref={profileBackgroundFileInputRef}
@@ -4895,101 +4940,6 @@ export function ProfileView({
                 onClick={() => setActiveSheet(null)}
               >
                 Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {activeSheet === 'bgm' && canBgm && (
-        <div
-          className="sheet-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="profile-bgm-title"
-        >
-          <div className="sheet-panel profile-bgm-sheet">
-            <div className="sheet-header">
-              <h3 id="profile-bgm-title">Profile music</h3>
-              <button
-                type="button"
-                className="mini-action-btn"
-                onClick={() => setActiveSheet(null)}
-                aria-label="Close profile music"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="sheet-body profile-bgm-body">
-              <div className="profile-bgm-quota">
-                <span>Storage</span>
-                <strong>
-                  {formatBytes(bgmPoolUsedBytes)} /{' '}
-                  {formatBytes(bgmPoolLimitBytes)}
-                </strong>
-                <small>1.5 MB max for uploads</small>
-              </div>
-
-              <form onSubmit={handleCustomBgm} className="profile-bgm-custom">
-                <label className="profile-upload-label profile-bgm-upload">
-                  <Music size={15} />
-                  <span>Upload audio · 1.5 MB max</span>
-                  <input
-                    type="file"
-                    accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.wav,.webm"
-                    disabled={saving}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = '';
-                      void handleUploadBgm(file);
-                    }}
-                  />
-                </label>
-                <p className="media-url-help">
-                  MP3, M4A, Ogg, WAV or WebM · 5 sec–10 min
-                </p>
-                <p className="media-url-help">
-                  A new upload or URL replaces your current profile music.
-                </p>
-                <label className="field-label" htmlFor="profile-bgm-audio-url">
-                  Or paste a direct audio URL
-                </label>
-                <input
-                  id="profile-bgm-audio-url"
-                  className="input"
-                  type="url"
-                  placeholder="https://example.com/track.mp3"
-                  value={customBgmUrl}
-                  onChange={(e) => setCustomBgmUrl(e.target.value.trim())}
-                  inputMode="url"
-                />
-                <button
-                  type="submit"
-                  className="btn-secondary"
-                  disabled={saving || !customBgmUrl.trim()}
-                >
-                  {saving ? 'Saving…' : 'Use audio URL'}
-                </button>
-              </form>
-            </div>
-
-            <div className="sheet-footer">
-              {profile.bgm && (
-                <button
-                  type="button"
-                  className="btn-danger"
-                  onClick={() => void handleRemoveBgm()}
-                >
-                  <Trash2 size={13} /> Remove BGM
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => setActiveSheet(null)}
-              >
-                Done
               </button>
             </div>
           </div>
