@@ -800,18 +800,29 @@ export function ProfileView({
       const trigger = chatDisplayFontTriggerRef.current;
       if (!trigger) return;
       const triggerRect = trigger.getBoundingClientRect();
-      const footer = chatDisplayFontRootRef.current
-        ?.closest('.profile-chat-display-panel')
-        ?.querySelector('.sheet-footer');
+      const panel = chatDisplayFontRootRef.current?.closest(
+        '.profile-chat-display-panel',
+      );
+      const footer = panel?.querySelector('.sheet-footer');
       const footerTop =
         footer?.getBoundingClientRect().top ?? window.innerHeight - 12;
+      const panelTop = panel?.getBoundingClientRect().top ?? 12;
       const width = Math.min(280, window.innerWidth - 24);
-      const top = triggerRect.bottom + 5;
+      const belowTop = triggerRect.bottom + 5;
+      const spaceBelow = footerTop - belowTop - 8;
+      const spaceAbove = triggerRect.top - panelTop - 8;
+      const openAbove = spaceBelow < 190 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(
+        72,
+        Math.min(220, openAbove ? spaceAbove : spaceBelow),
+      );
+      const top = openAbove
+        ? Math.max(panelTop + 8, triggerRect.top - maxHeight - 5)
+        : belowTop;
       const left = Math.max(
         12,
         Math.min(triggerRect.right - width, window.innerWidth - width - 12),
       );
-      const maxHeight = Math.max(72, Math.min(220, footerTop - top - 8));
       setChatDisplayFontMenuPosition({ top, left, width, maxHeight });
     };
     const closeOnOutsideClick = (event: PointerEvent) => {
@@ -1626,7 +1637,6 @@ export function ProfileView({
                 left: chatDisplayFontMenuPosition.left,
                 width: chatDisplayFontMenuPosition.width,
                 maxHeight: chatDisplayFontMenuPosition.maxHeight,
-                zIndex: 110,
               }}
             >
               {CHAT_TEXT_FONT_OPTIONS.map(([font, optionLabel]) => (

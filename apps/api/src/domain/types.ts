@@ -471,6 +471,45 @@ export interface GiftRecord {
   createdAt: string;
 }
 
+export type UserNotificationCategory =
+  | 'general'
+  | 'mention'
+  | 'private_message'
+  | 'gift'
+  | 'friend'
+  | 'friends_wall'
+  | 'news'
+  | 'moderation'
+  | 'account'
+  | 'profile_like'
+  | 'role_change'
+  | 'owner_message'
+  | 'gold_received'
+  | 'mute'
+  | 'warning';
+
+export interface UserNotificationItem {
+  id: string;
+  text: string;
+  kind: 'info' | 'error' | 'mention';
+  profiles?: Array<{
+    userId: string;
+    username: string;
+    role: Role;
+    avatarUrl?: string;
+    gender?: GenderIdentity;
+    isProfileAvailable: boolean;
+  }>;
+  createdAt: string;
+  read: boolean;
+  opened: boolean;
+  openedAt?: string;
+  category: UserNotificationCategory;
+  gift?: GiftRecord;
+  brandLogo?: boolean;
+  targetPage?: string;
+}
+
 export interface RankedDailyActivityRecord {
   id: string;
   userId: string;
@@ -608,6 +647,7 @@ export interface ReportItem {
   targetProfile?: ReportProfile;
   messageId?: string;
   messageExcerpt?: string;
+  attachments?: MessageAttachment[];
   reason: string;
   category: 'spam' | 'harassment' | 'unsafe_link' | 'impersonation' | 'other';
   status: 'open' | 'resolved' | 'dismissed';

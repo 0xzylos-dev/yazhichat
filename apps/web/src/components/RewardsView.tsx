@@ -270,7 +270,6 @@ export function RewardsView({
         </div>
         {!session.isGuest && (
           <section className="rewards-list-section">
-            <h3>Daily reward</h3>
             <div className="rewards-list">
               <RewardsListItem
                 id="daily-checkin"

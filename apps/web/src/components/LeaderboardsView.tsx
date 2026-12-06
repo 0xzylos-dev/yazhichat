@@ -12,6 +12,7 @@ import {
   Sparkles,
   Star,
   Trophy,
+  X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type {
@@ -125,9 +126,11 @@ interface LeaderboardRow {
 export function LeaderboardsView({
   session,
   onOpenProfile,
+  onClose,
 }: {
   session: SessionState;
   onOpenProfile: (userId: string) => void;
+  onClose: () => void;
 }) {
   const [category, setCategory] = useState<LeaderboardCategory>('overall');
   const [period, setPeriod] = useState<LeaderboardPeriod>('weekly');
@@ -188,19 +191,30 @@ export function LeaderboardsView({
                 fontSize: 20,
               }}
             >
-              {rulesOpen ? 'Leaderboard Rules' : 'Community Leaderboards'}
+              {rulesOpen ? 'Leaderboard Rules' : 'Leaderboard'}
             </h2>
-            {!rulesOpen && (
+            <div className="leaderboards-header-actions">
+              {!rulesOpen && (
+                <button
+                  type="button"
+                  className="leaderboard-rules-toggle"
+                  aria-label="Open leaderboard rules"
+                  onClick={() => setRulesOpen(true)}
+                  title="How leaderboard points work"
+                >
+                  <Info size={17} />
+                </button>
+              )}
               <button
                 type="button"
-                className="leaderboard-rules-toggle"
-                aria-label="Open leaderboard rules"
-                onClick={() => setRulesOpen(true)}
-                title="How leaderboard points work"
+                className="leaderboard-close"
+                onClick={onClose}
+                aria-label="Close leaderboard"
+                title="Close leaderboard"
               >
-                <Info size={17} />
+                <X size={17} />
               </button>
-            )}
+            </div>
           </div>
         </div>
 

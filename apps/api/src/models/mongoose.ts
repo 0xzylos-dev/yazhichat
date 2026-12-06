@@ -468,6 +468,17 @@ const SupportQuerySchema = new Schema(
 );
 SupportQuerySchema.index({ senderId: 1, updatedAt: -1 });
 
+const UserNotificationSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    userId: { type: String, required: true, index: true },
+    notification: { type: Schema.Types.Mixed, required: true },
+    createdAt: { type: String, required: true, index: true },
+  },
+  { versionKey: false },
+);
+UserNotificationSchema.index({ userId: 1, createdAt: -1 });
+
 const ConfigSingletonSchema = new Schema(
   {
     _id: { type: String, required: true },
@@ -547,6 +558,7 @@ const ReportSchema = new Schema(
     targetProfile: { type: ReportProfileSchema },
     messageId: { type: String },
     messageExcerpt: { type: String },
+    attachments: { type: [Schema.Types.Mixed], default: [] },
     reason: { type: String, required: true },
     category: {
       type: String,
@@ -693,6 +705,10 @@ export const CommunityFeedPostModel = mongoose.model(
 export const SupportQueryModel = mongoose.model(
   'SupportQuery',
   SupportQuerySchema,
+);
+export const UserNotificationModel = mongoose.model(
+  'UserNotification',
+  UserNotificationSchema,
 );
 export const ConfigSingletonModel = mongoose.model(
   'ConfigSingleton',

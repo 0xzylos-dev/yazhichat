@@ -540,6 +540,79 @@ describe('YazhiChat API architecture & permissions', () => {
     ).toContain('fill="#29243a"');
   });
 
+  it('syncs notification history between authenticated sessions of one account', async () => {
+    const login = async (identifier: string, password: string) => {
+      const response = await request(app)
+        .post('/api/auth/login')
+        .send({ identifier, password });
+      expect(response.status).toBe(200);
+      return response.body.token as string;
+    };
+    const [firstSession, secondSession, otherAccount] = await Promise.all([
+      login('mira', 'YazhiDemo!2026'),
+      login('mira', 'YazhiDemo!2026'),
+      login('zylos', '1234567890'),
+    ]);
+    const notification = {
+      id: `cross-session-${Date.now()}`,
+      text: 'You received a profile like.',
+      kind: 'info',
+      createdAt: new Date().toISOString(),
+      read: false,
+      opened: false,
+      category: 'profile_like',
+    };
+
+    const saved = await request(app)
+      .post('/api/notifications/sync')
+      .set('Authorization', `Bearer ${firstSession}`)
+      .send({ notifications: [notification] });
+    expect(saved.status).toBe(200);
+    expect(saved.body.notifications).toContainEqual(notification);
+
+    const sameAccountHistory = await request(app)
+      .post('/api/notifications/sync')
+      .set('Authorization', `Bearer ${secondSession}`)
+      .send({ notifications: [] });
+    expect(sameAccountHistory.status).toBe(200);
+    expect(sameAccountHistory.body.notifications).toContainEqual(notification);
+
+    const updated = await request(app)
+      .post('/api/notifications/sync')
+      .set('Authorization', `Bearer ${secondSession}`)
+      .send({
+        notifications: [
+          {
+            ...notification,
+            read: true,
+            opened: true,
+            openedAt: new Date().toISOString(),
+          },
+        ],
+      });
+    expect(updated.status).toBe(200);
+    expect(updated.body.notifications[0]).toMatchObject({
+      read: true,
+      opened: true,
+    });
+
+    const persistedState = await request(app)
+      .post('/api/notifications/sync')
+      .set('Authorization', `Bearer ${firstSession}`)
+      .send({ notifications: [notification] });
+    expect(persistedState.body.notifications[0]).toMatchObject({
+      read: true,
+      opened: true,
+    });
+
+    const otherAccountHistory = await request(app)
+      .post('/api/notifications/sync')
+      .set('Authorization', `Bearer ${otherAccount}`)
+      .send({ notifications: [] });
+    expect(otherAccountHistory.status).toBe(200);
+    expect(otherAccountHistory.body.notifications).toEqual([]);
+  });
+
   it('enforces rolling 500-message RAM buffer limit', () => {
     for (let i = 0; i < 515; i += 1) {
       publicRoom.appendMessage({
@@ -1664,6 +1737,112 @@ describe('YazhiChat API architecture & permissions', () => {
         .post(`/api/users/me/ignores/${staffId}`)
         .set('Authorization', `Bearer ${token}`);
       expect(ignoredStaff.status).toBe(403);
+    }
+  });
+
+  it('allows reports without optional moderator details', async () => {
+    const reporterLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'mira', password: 'YazhiDemo!2026' });
+    const ownerLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    expect(reporterLogin.status).toBe(200);
+    expect(ownerLogin.status).toBe(200);
+
+    for (const submission of [
+      { category: 'other' },
+      { category: 'spam', reason: '' },
+    ]) {
+      const report = await request(app)
+        .post('/api/moderation/reports')
+        .set('Authorization', `Bearer ${reporterLogin.body.token as string}`)
+        .send({ targetUserId: 'usr_ranked', ...submission });
+
+      expect(report.status).toBe(201);
+      expect(report.body.report.reason).toBe('No additional details provided');
+
+      const resolved = await request(app)
+        .patch(`/api/moderation/reports/${report.body.report.id}`)
+        .set('Authorization', `Bearer ${ownerLogin.body.token as string}`)
+        .send({ status: 'resolved' });
+      expect(resolved.status).toBe(200);
+    }
+  });
+
+  it('preserves reported chat attachments and excludes attachment placeholders', async () => {
+    const reporterLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'mira', password: 'YazhiDemo!2026' });
+    const targetLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'soren', password: 'YazhiDemo!2026' });
+    expect(reporterLogin.status).toBe(200);
+    expect(targetLogin.status).toBe(200);
+
+    const attachments = [
+      {
+        kind: 'gif' as const,
+        url: 'https://media.giphy.com/media/report-test/giphy.gif',
+        provider: 'giphy' as const,
+        providerId: 'report-test',
+      },
+    ];
+    const message = publicRoom.appendMessage({
+      senderId: targetLogin.body.user.id as string,
+      senderUsername: 'soren',
+      senderRole: 'ADMIN',
+      senderTier: 'BRONZE',
+      senderAvatarUrl: '',
+      text: 'Reported GIF content',
+      mentions: [],
+      attachments,
+    });
+
+    try {
+      const report = await request(app)
+        .post('/api/moderation/reports')
+        .set('Authorization', `Bearer ${reporterLogin.body.token as string}`)
+        .send({
+          targetUserId: targetLogin.body.user.id,
+          messageId: message.id,
+          category: 'spam',
+          reason: 'The attached GIF is inappropriate',
+        });
+
+      expect(report.status).toBe(201);
+      expect(report.body.report).toMatchObject({
+        messageExcerpt: 'Reported GIF content',
+        attachments,
+      });
+
+      const storedReport = dataStore
+        .listReports()
+        .find((item) => item.id === report.body.report.id);
+      if (!storedReport) throw new Error('Expected the new report to persist');
+      storedReport.attachments = [];
+      storedReport.messageExcerpt = 'Reported GIF content [gif]';
+
+      const ownerLogin = await request(app)
+        .post('/api/auth/login')
+        .send({ identifier: 'zylos', password: '1234567890' });
+      const inbox = await request(app)
+        .get('/api/moderation/reports')
+        .set('Authorization', `Bearer ${ownerLogin.body.token as string}`);
+      const enrichedReport = (
+        inbox.body.reports as Array<{
+          id: string;
+          messageExcerpt?: string;
+          attachments: typeof attachments;
+        }>
+      ).find((item) => item.id === report.body.report.id);
+
+      expect(enrichedReport).toMatchObject({
+        messageExcerpt: 'Reported GIF content',
+        attachments,
+      });
+    } finally {
+      publicRoom.deleteMessage(message.id);
     }
   });
 

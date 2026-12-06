@@ -605,6 +605,7 @@ export interface ReportItem {
   targetProfile?: ReportProfile;
   messageId?: string;
   messageExcerpt?: string;
+  attachments?: MessageAttachment[];
   reason: string;
   category: 'spam' | 'harassment' | 'unsafe_link' | 'impersonation' | 'other';
   status: 'open' | 'resolved' | 'dismissed';

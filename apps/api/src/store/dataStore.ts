@@ -44,6 +44,7 @@ import type {
   SupportQueryReply,
   TierAllowance,
   UnderageDeviceBlock,
+  UserNotificationItem,
   UserRecord,
 } from '../domain/types.js';
 import {
@@ -61,6 +62,7 @@ import {
   RankedPeriodSettlementModel,
   ReportModel,
   SupportQueryModel,
+  UserNotificationModel,
   UserModel,
 } from '../models/mongoose.js';
 
@@ -495,6 +497,10 @@ export class DataStore {
   private mediaItems: MediaMetadataItem[] = [];
   private communityFeedPosts: CommunityFeedPost[] = [];
   private supportQueries = new Map<string, SupportQueryItem>();
+  private userNotifications = new Map<
+    string,
+    Map<string, UserNotificationItem>
+  >();
   private gifts: GiftRecord[] = [];
   private goldSpentByUser = new Map<string, number>();
   private giftsReceivedByUser = new Map<string, number>();
@@ -665,6 +671,7 @@ export class DataStore {
         await FriendshipModel.deleteMany({}, { session });
         await CommunityFeedPostModel.deleteMany({}, { session });
         await SupportQueryModel.deleteMany({}, { session });
+        await UserNotificationModel.deleteMany({}, { session });
         await MediaMetadataModel.deleteMany({}, { session });
         await ReportModel.deleteMany({}, { session });
         await AuditEventModel.deleteMany({}, { session });
@@ -787,6 +794,7 @@ export class DataStore {
     this.mediaItems = createSeedMediaMetadata(seedUsers);
     this.communityFeedPosts = [];
     this.supportQueries.clear();
+    this.userNotifications.clear();
     this.gifts = [];
     this.goldSpentByUser = new Map();
     this.giftsReceivedByUser = new Map();
@@ -1116,6 +1124,7 @@ export class DataStore {
         ({
           ...d,
           id: String(d._id),
+          attachments: d.attachments ?? [],
           actionHistory: d.actionHistory ?? [],
         }) as unknown as ReportItem,
     );
@@ -2168,6 +2177,74 @@ export class DataStore {
     return [...this.supportQueries.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((query) => structuredClone(query));
+  }
+
+  async syncUserNotifications(
+    userId: string,
+    notifications: UserNotificationItem[],
+  ): Promise<UserNotificationItem[]> {
+    let items = this.userNotifications.get(userId) ?? new Map();
+    if (this.mode === 'mongodb') {
+      const docs = await UserNotificationModel.find({ userId })
+        .sort({ createdAt: -1 })
+        .limit(500)
+        .lean();
+      items = new Map(
+        docs.map((doc) => [
+          (doc.notification as UserNotificationItem).id,
+          doc.notification as UserNotificationItem,
+        ]),
+      );
+    }
+
+    for (const notification of notifications) {
+      const existing = items.get(notification.id);
+      const openedAt =
+        existing?.openedAt && notification.openedAt
+          ? Date.parse(existing.openedAt) > Date.parse(notification.openedAt)
+            ? existing.openedAt
+            : notification.openedAt
+          : (existing?.openedAt ?? notification.openedAt);
+      items.set(notification.id, {
+        ...existing,
+        ...notification,
+        read: Boolean(existing?.read || notification.read),
+        opened: Boolean(existing?.opened || notification.opened),
+        ...(openedAt ? { openedAt } : {}),
+      });
+    }
+
+    const sortedItems = [...items.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 500);
+    this.userNotifications.set(
+      userId,
+      new Map(
+        sortedItems.map((notification) => [notification.id, notification]),
+      ),
+    );
+
+    if (this.mode === 'mongodb') {
+      if (sortedItems.length > 0) {
+        await UserNotificationModel.bulkWrite(
+          sortedItems.map((notification) => ({
+            updateOne: {
+              filter: { _id: `${userId}:${notification.id}` },
+              update: {
+                $set: {
+                  userId,
+                  notification,
+                  createdAt: notification.createdAt,
+                },
+              },
+              upsert: true,
+            },
+          })),
+        );
+      }
+    }
+
+    return structuredClone(sortedItems);
   }
 
   getOpenSupportQueryCount(): number {

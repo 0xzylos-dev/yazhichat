@@ -21,6 +21,7 @@ import { createLeaderboardsRouter } from './routes/leaderboards.js';
 import { createGiftsRouter } from './routes/gifts.js';
 import { createFmRouter } from './routes/fm.js';
 import { createModerationRouter } from './routes/moderation.js';
+import { createNotificationsRouter } from './routes/notifications.js';
 import { createPmRouter } from './routes/pm.js';
 import { createQueriesRouter } from './routes/queries.js';
 import { createUsersRouter } from './routes/users.js';
@@ -164,6 +165,7 @@ export function createApp(io?: Server): Application {
   app.use('/api/pm', createPmRouter(socketIo));
   app.use('/api/queries', createQueriesRouter(socketIo));
   app.use('/api/users', createUsersRouter(socketIo));
+  app.use('/api/notifications', createNotificationsRouter());
   app.use('/api/gifts', createGiftsRouter(socketIo));
   app.use('/api/fm', createFmRouter());
   app.use('/api', createLeaderboardsRouter());

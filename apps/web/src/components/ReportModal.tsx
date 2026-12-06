@@ -2,11 +2,7 @@ import { useState } from 'react';
 import { Flag, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { apiRequest } from '../lib/api';
-import type {
-  PublicMessage,
-  PublicUserSummary,
-  SessionState,
-} from '../types';
+import type { PublicMessage, PublicUserSummary, SessionState } from '../types';
 
 const REPORT_CATEGORIES = [
   ['spam', 'Spam / Flood'],
@@ -50,14 +46,9 @@ export function ReportModal({
         token: session.token,
         body: {
           targetUserId: message ? message.senderId : targetUser.id,
-          ...(message
-            ? {
-                messageId: message.id,
-                messageExcerpt: message.text.slice(0, 180),
-              }
-            : {}),
+          ...(message ? { messageId: message.id } : {}),
           category,
-          reason,
+          reason: category === 'other' ? reason.trim() : '',
         },
       });
       onSubmitted('Report submitted to moderation queue');
@@ -112,18 +103,22 @@ export function ReportModal({
               </label>
             ))}
           </fieldset>
-          <div className="field-group">
-            <label className="field-label">Details for Moderators</label>
-            <textarea
-              className="textarea"
-              rows={5}
-              required
-              minLength={5}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Explain what rule was broken..."
-            />
-          </div>
+          {category === 'other' && (
+            <div className="field-group">
+              <label className="field-label" htmlFor="report-moderator-details">
+                Details for Moderators (optional)
+              </label>
+              <textarea
+                id="report-moderator-details"
+                className="textarea"
+                rows={5}
+                maxLength={400}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Add any context that may help moderators..."
+              />
+            </div>
+          )}
         </div>
 
         <div className="sheet-footer">

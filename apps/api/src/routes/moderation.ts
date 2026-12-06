@@ -35,7 +35,6 @@ import { dataStore, toPublicUser } from '../store/dataStore.js';
 const createReportSchema = z.object({
   targetUserId: z.string().min(1),
   messageId: z.string().optional(),
-  messageExcerpt: z.string().max(240).optional(),
   category: z.enum([
     'spam',
     'harassment',
@@ -43,7 +42,7 @@ const createReportSchema = z.object({
     'impersonation',
     'other',
   ]),
-  reason: z.string().trim().min(5).max(400),
+  reason: z.string().trim().max(400).optional(),
 });
 
 const dismissReasonSchema = z.enum([
@@ -270,6 +269,18 @@ function getReportProfile(
 function enrichReportProfiles(report: ReportItem): ReportItem {
   const targetRole =
     dataStore.getUserById(report.targetUserId)?.role ?? report.targetRole;
+  const reportedMessage = report.messageId
+    ? publicRoom.getMessageById(report.messageId)
+    : undefined;
+  const storedExcerpt = report.messageExcerpt
+    ?.replace(/\s*\[(?:sticker|gif|image|audio|video|youtube|link)\]/gi, '')
+    .trim();
+  const messageExcerpt = reportedMessage
+    ? reportedMessage.text.slice(0, 240) || undefined
+    : storedExcerpt || undefined;
+  const attachments = report.attachments?.length
+    ? report.attachments
+    : (reportedMessage?.attachments ?? []);
   const reporterProfile = getReportProfile(
     report.reporterId,
     report.reporterUsername,
@@ -285,6 +296,8 @@ function enrichReportProfiles(report: ReportItem): ReportItem {
   return {
     ...report,
     targetRole: targetProfile.role,
+    messageExcerpt,
+    attachments,
     reporterProfile,
     targetProfile,
     actionHistory: report.actionHistory?.map((action) => ({
@@ -764,14 +777,8 @@ export function createModerationRouter(io: Server): Router {
         });
         return;
       }
-      const attachments = reportedMessage?.attachments
-        .map((attachment) => `[${attachment.kind}]`)
-        .join(' ');
       const messageExcerpt = reportedMessage
-        ? [reportedMessage.text, attachments]
-            .filter(Boolean)
-            .join(' ')
-            .slice(0, 240)
+        ? reportedMessage.text.slice(0, 240) || undefined
         : undefined;
       const reporterProfile = getReportProfile(
         auth.sub,
@@ -808,8 +815,9 @@ export function createModerationRouter(io: Server): Router {
         targetProfile,
         messageId: parsed.data.messageId,
         messageExcerpt,
+        attachments: reportedMessage?.attachments ?? [],
         category: parsed.data.category,
-        reason: parsed.data.reason,
+        reason: parsed.data.reason || 'No additional details provided',
       });
 
       const matrix = dataStore.getPermissionMatrix();
@@ -1596,14 +1604,15 @@ export function createModerationRouter(io: Server): Router {
       }
 
       const storedRole = target.previousNonStaffRole;
-      const nextRole: Role = parsed.data.role === 'REVERT'
-        ? storedRole &&
-          storedRole !== 'OWNER' &&
-          !isManagedStaffRole(storedRole) &&
-          isRoleEligibleForGender(storedRole, target.gender)
-          ? storedRole
-          : 'REGISTERED'
-        : parsed.data.role;
+      const nextRole: Role =
+        parsed.data.role === 'REVERT'
+          ? storedRole &&
+            storedRole !== 'OWNER' &&
+            !isManagedStaffRole(storedRole) &&
+            isRoleEligibleForGender(storedRole, target.gender)
+            ? storedRole
+            : 'REGISTERED'
+          : parsed.data.role;
       if (
         nextRole === 'YAZHI_QUEENS' &&
         !isRoleEligibleForGender(nextRole, target.gender)

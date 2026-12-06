@@ -229,6 +229,35 @@ function pruneExpiredNotifications(
   );
 }
 
+function mergeNotificationHistory(
+  localItems: NotificationItem[],
+  remoteItems: NotificationItem[],
+): NotificationItem[] {
+  const merged = new Map<string, NotificationItem>();
+  for (const notification of [...localItems, ...remoteItems]) {
+    if (notification.category === 'mention') continue;
+    const existing = merged.get(notification.id);
+    const openedAt =
+      existing?.openedAt && notification.openedAt
+        ? Date.parse(existing.openedAt) > Date.parse(notification.openedAt)
+          ? existing.openedAt
+          : notification.openedAt
+        : (existing?.openedAt ?? notification.openedAt);
+    merged.set(notification.id, {
+      ...existing,
+      ...notification,
+      read: Boolean(existing?.read || notification.read),
+      opened: Boolean(existing?.opened || notification.opened),
+      ...(openedAt ? { openedAt } : {}),
+    });
+  }
+  return pruneExpiredNotifications(
+    [...merged.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 500),
+  );
+}
+
 function readNotificationHistory(userId: string): NotificationItem[] {
   try {
     const saved = localStorage.getItem(getNotificationStorageKey(userId));
@@ -390,6 +419,7 @@ export function App() {
   );
   const [socket, setSocket] = useState<Socket | null>(null);
   const [openReportsCount, setOpenReportsCount] = useState(0);
+  const [reportsOpen, setReportsOpen] = useState(false);
   const [queryUnreadCount, setQueryUnreadCount] = useState(0);
   const [communityUnread, setCommunityUnread] = useState({
     friends_wall: 0,
@@ -569,7 +599,9 @@ export function App() {
         { token: session.token },
       );
       setOpenReportsCount(
-        response.reports.filter((report) => report.status === 'open').length,
+        response.reports.filter(
+          (report) => report.status === 'open' && !report.actionHistory?.length,
+        ).length,
       );
       reportCountErrorShown.current = false;
     } catch (error) {
@@ -928,6 +960,7 @@ export function App() {
       setOnlineUsersOpen(false);
       setNotificationsOpen(false);
       setFriendRequestsOpen(false);
+      setReportsOpen(false);
       if (
         pageRef.current === 'pm' &&
         window.innerWidth < 768 &&
@@ -1094,6 +1127,7 @@ export function App() {
     if (page !== 'chat') {
       setFriendRequestsOpen(false);
       setNotificationsOpen(false);
+      setReportsOpen(false);
     }
     setAccountMenuOpen(false);
   }, [page]);
@@ -1101,8 +1135,10 @@ export function App() {
   useEffect(() => {
     const userId = session?.user.id;
     if (!userId) return;
+    notificationItemsRef.current = notifications;
     const retained = pruneExpiredNotifications(notifications);
     if (retained.length !== notifications.length) {
+      notificationItemsRef.current = retained;
       setNotifications(retained);
       return;
     }
@@ -1112,6 +1148,53 @@ export function App() {
       console.error('Unable to save notification history.', error);
     }
   }, [notifications, session?.user.id]);
+
+  useEffect(() => {
+    if (!session?.token) return;
+    let active = true;
+    let syncing = false;
+    const syncNotifications = async () => {
+      if (syncing) return;
+      syncing = true;
+      try {
+        const currentItems = mergeNotificationHistory(
+          notificationItemsRef.current,
+          [],
+        );
+        const response = await apiRequest<{ notifications: unknown[] }>(
+          '/api/notifications/sync',
+          {
+            method: 'POST',
+            token: session.token,
+            body: { notifications: currentItems },
+          },
+        );
+        if (!active || !Array.isArray(response.notifications)) return;
+        const remoteItems = response.notifications.filter(isNotificationItem);
+        const merged = mergeNotificationHistory(currentItems, remoteItems);
+        if (
+          JSON.stringify(merged) !==
+          JSON.stringify(notificationItemsRef.current)
+        ) {
+          notificationItemsRef.current = merged;
+          setNotifications(merged);
+        }
+      } catch (error) {
+        console.error('Unable to sync notification history.', error);
+      } finally {
+        syncing = false;
+      }
+    };
+
+    void syncNotifications();
+    const timer = notificationsOpen
+      ? window.setInterval(() => void syncNotifications(), 10_000)
+      : undefined;
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [session?.token, notifications, notificationsOpen]);
 
   useEffect(() => {
     const nextExpiry = notifications
@@ -1944,6 +2027,7 @@ export function App() {
     setOnlineUsersOpen(false);
     setFriendRequestsOpen(false);
     setNotificationsOpen(false);
+    setReportsOpen(false);
     setPage('pm');
   }
 
@@ -1959,7 +2043,24 @@ export function App() {
     if (opening) {
       setFriendRequestsOpen(false);
       setNotificationsOpen(false);
+      setReportsOpen(false);
       closePmInboxSheet();
+    }
+  }
+
+  function openReportsSheet() {
+    setReportsOpen(true);
+    setNotificationsOpen(false);
+    setFriendRequestsOpen(false);
+    setOnlineUsersOpen(false);
+    closePmInboxSheet();
+  }
+
+  function toggleReportsSheet() {
+    if (reportsOpen) {
+      setReportsOpen(false);
+    } else {
+      openReportsSheet();
     }
   }
 
@@ -2510,24 +2611,19 @@ export function App() {
             {isStaff && (
               <button
                 type="button"
-                className={`icon-btn topbar-action-btn ${page === 'reports' ? 'active' : ''}`}
-                onClick={() => {
-                  setNotificationsOpen(false);
-                  setFriendRequestsOpen(false);
-                  setOnlineUsersOpen(false);
-                  setPage(page === 'reports' ? 'chat' : 'reports');
-                }}
+                className={`icon-btn topbar-action-btn ${reportsOpen ? 'active' : ''}`}
+                onClick={toggleReportsSheet}
                 title={
-                  page === 'reports'
+                  reportsOpen
                     ? 'Close reports'
                     : `Reports${openReportsCount ? ` (${openReportsCount} open)` : ''}`
                 }
                 aria-label={
-                  page === 'reports'
+                  reportsOpen
                     ? 'Close reports'
                     : `Open reports${openReportsCount ? `, ${openReportsCount} open` : ''}`
                 }
-                aria-current={page === 'reports' ? 'page' : undefined}
+                aria-expanded={reportsOpen}
               >
                 <Flag size={23} />
                 {openReportsCount > 0 && (
@@ -2577,6 +2673,7 @@ export function App() {
                     if (opening) {
                       setNotificationsOpen(false);
                       setOnlineUsersOpen(false);
+                      setReportsOpen(false);
                       closePmInboxSheet();
                       void refreshFriendRequests();
                     }
@@ -2609,6 +2706,7 @@ export function App() {
                   if (opening) {
                     setFriendRequestsOpen(false);
                     setOnlineUsersOpen(false);
+                    setReportsOpen(false);
                     closePmInboxSheet();
                     setNotifications((current) =>
                       current.map((notification) =>
@@ -2838,6 +2936,7 @@ export function App() {
         {page === 'leaderboards' && (
           <LeaderboardsView
             session={session}
+            onClose={() => setPage('chat')}
             onOpenProfile={(uid) => {
               setProfileTargetId(uid);
               setPage('profile');
@@ -2889,24 +2988,12 @@ export function App() {
           />
         )}
 
-        {page === 'reports' && (
-          <ReportsInboxView
-            session={session}
-            socket={socket}
-            onNotify={notify}
-            onOpenProfile={(userId) => {
-              setProfileTargetId(userId);
-              setPage('profile');
-            }}
-          />
-        )}
-
         {page === 'staff' && (
           <StaffConsoleView
             session={session}
             socket={socket}
             onNotify={notify}
-            onOpenReports={() => setPage('reports')}
+            onOpenReports={openReportsSheet}
             onOpenProfile={(userId) => {
               setProfileTargetId(userId);
               setPage('profile');
@@ -3026,6 +3113,35 @@ export function App() {
           document.body,
         )}
 
+      {reportsOpen &&
+        createPortal(
+          <>
+            <div
+              className="drawer-backdrop topbar-sheet-backdrop"
+              onClick={() => setReportsOpen(false)}
+            />
+            <aside
+              className="topbar-notification-popover topbar-side-sheet reports-side-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="reports-inbox-title"
+            >
+              <ReportsInboxView
+                session={session}
+                socket={socket}
+                onNotify={notify}
+                onClose={() => setReportsOpen(false)}
+                onOpenProfile={(userId) => {
+                  setReportsOpen(false);
+                  setProfileTargetId(userId);
+                  setPage('profile');
+                }}
+              />
+            </aside>
+          </>,
+          document.body,
+        )}
+
       {notificationsOpen &&
         createPortal(
           <>
@@ -3043,34 +3159,36 @@ export function App() {
             >
               <header className="topbar-notification-header">
                 <strong>Notifications</strong>
-                {session.user.role === 'OWNER' && (
+                <div className="topbar-notification-header-actions">
+                  {session.user.role === 'OWNER' && (
+                    <button
+                      type="button"
+                      className={`icon-btn owner-message-compose-toggle ${ownerMessageComposerOpen ? 'active' : ''}`}
+                      onClick={() => {
+                        setOwnerMessageComposerOpen((open) => !open);
+                        setOwnerMessageError('');
+                      }}
+                      aria-label={
+                        ownerMessageComposerOpen
+                          ? 'Close owner message composer'
+                          : 'Compose message from Owner'
+                      }
+                      title="Message everyone"
+                      aria-expanded={ownerMessageComposerOpen}
+                    >
+                      <Plus size={17} />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className={`icon-btn owner-message-compose-toggle ${ownerMessageComposerOpen ? 'active' : ''}`}
-                    onClick={() => {
-                      setOwnerMessageComposerOpen((open) => !open);
-                      setOwnerMessageError('');
-                    }}
-                    aria-label={
-                      ownerMessageComposerOpen
-                        ? 'Close owner message composer'
-                        : 'Compose message from Owner'
-                    }
-                    title="Message everyone"
-                    aria-expanded={ownerMessageComposerOpen}
+                    className="mini-action-btn"
+                    onClick={() => setNotificationsOpen(false)}
+                    aria-label="Close notifications"
+                    title="Close notifications"
                   >
-                    <Plus size={17} />
+                    <X size={14} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  onClick={() => setNotificationsOpen(false)}
-                  aria-label="Close notifications"
-                  title="Close notifications"
-                >
-                  <X size={14} />
-                </button>
+                </div>
               </header>
               {ownerMessageComposerOpen && session.user.role === 'OWNER' && (
                 <form
