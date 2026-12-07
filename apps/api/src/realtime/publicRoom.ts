@@ -31,6 +31,15 @@ interface SocketEntry {
 export class PublicRoomState {
   private messages: PublicMessage[] = [];
   private socketsById = new Map<string, SocketEntry>();
+  private socketsVersion = 0;
+  private cachedMentionKnownUsers: Pick<UserRecord, 'id' | 'username'>[] | null =
+    null;
+  private cachedMentionSocketsVersion = -1;
+  private cachedMentionUsersByUsername = new Map<
+    string,
+    { userId: string; username: string }
+  >();
+  private cachedMentionSortedUsernames: string[] = [];
   private typingUsers = new Map<
     string,
     { username: string; expiresAt: number }
@@ -120,12 +129,14 @@ export class PublicRoomState {
 
   registerSocket(socketId: string, presence: OnlineUserPresence): void {
     this.socketsById.set(socketId, { socketId, presence });
+    this.socketsVersion += 1;
   }
 
   unregisterSocket(socketId: string): OnlineUserPresence | null {
     const existing = this.socketsById.get(socketId);
     this.socketsById.delete(socketId);
     if (!existing) return null;
+    this.socketsVersion += 1;
     // Clear typing if no other sockets remain for this user
     const stillConnected = Array.from(this.socketsById.values()).some(
       (s) => s.presence.userId === existing.presence.userId,
@@ -173,6 +184,7 @@ export class PublicRoomState {
         entry.presence.chatDisplay = getPublicChatDisplayPreferences(
           user.preferences,
         );
+        this.socketsVersion += 1;
       }
     }
     const typingUser = this.typingUsers.get(user.id);
@@ -228,27 +240,41 @@ export class PublicRoomState {
     text: string,
     knownUsers: Pick<UserRecord, 'id' | 'username'>[],
   ): MentionRef[] {
-    const usersByUsername = new Map<
-      string,
-      { userId: string; username: string }
-    >();
-    for (const user of knownUsers) {
-      usersByUsername.set(user.username.toLowerCase(), {
-        userId: user.id,
-        username: user.username,
-      });
-    }
-    for (const online of this.listOnlineUsers()) {
-      if (!usersByUsername.has(online.username.toLowerCase())) {
-        usersByUsername.set(online.username.toLowerCase(), {
-          userId: online.userId,
-          username: online.username,
+    if (!text.includes('@')) return [];
+
+    if (
+      this.cachedMentionKnownUsers !== knownUsers ||
+      this.cachedMentionSocketsVersion !== this.socketsVersion
+    ) {
+      const usersByUsername = new Map<
+        string,
+        { userId: string; username: string }
+      >();
+      for (const user of knownUsers) {
+        usersByUsername.set(user.username.toLowerCase(), {
+          userId: user.id,
+          username: user.username,
         });
       }
+      for (const online of this.listOnlineUsers()) {
+        const lower = online.username.toLowerCase();
+        if (!usersByUsername.has(lower)) {
+          usersByUsername.set(lower, {
+            userId: online.userId,
+            username: online.username,
+          });
+        }
+      }
+      this.cachedMentionUsersByUsername = usersByUsername;
+      this.cachedMentionSortedUsernames = Array.from(usersByUsername.keys()).sort(
+        (a, b) => b.length - a.length,
+      );
+      this.cachedMentionKnownUsers = knownUsers;
+      this.cachedMentionSocketsVersion = this.socketsVersion;
     }
 
-    const usernames = Array.from(usersByUsername.keys())
-      .sort((a, b) => b.length - a.length)
+    const usersByUsername = this.cachedMentionUsersByUsername;
+    const usernames = this.cachedMentionSortedUsernames;
     const seen = new Set<string>();
     const mentions: MentionRef[] = [];
     for (const match of text.matchAll(/@/g)) {

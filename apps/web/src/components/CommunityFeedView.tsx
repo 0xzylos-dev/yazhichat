@@ -21,10 +21,11 @@ import {
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import yazhiChatLogo from '../assets/yazhichat-logo.svg';
-import { apiRequest, apiUpload, resolveAssetUrl } from '../lib/api';
+import { apiRequest, resolveAssetUrl } from '../lib/api';
 import {
   getChatMediaUploadCategory,
   getChatMediaUploadError,
+  uploadChatMediaWithPresign,
 } from '../lib/chatMediaUpload';
 import type {
   CommunityFeedKind,
@@ -811,9 +812,11 @@ export function CommunityFeedView({
     let postCreated = false;
     try {
       for (const file of imageFiles) {
-        const uploaded = await apiUpload<{
-          attachment: { id: string };
-        }>('/api/chat/media?purpose=community-feed', file, session.token);
+        const uploaded = await uploadChatMediaWithPresign(
+          file,
+          session.token,
+          'community-feed',
+        );
         uploadedImageIds.push(uploaded.attachment.id);
       }
       const response = await apiRequest<{ post: CommunityFeedPost }>(

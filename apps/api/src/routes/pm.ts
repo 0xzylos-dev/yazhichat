@@ -168,16 +168,19 @@ export function createPmRouter(io: Server): Router {
 
   router.get('/conversations', (req: AuthenticatedRequest, res) => {
     const auth = req.auth!;
+    const includeDirectory = req.query.includeDirectory !== '0';
     const conversations = dataStore.listConversationsForUser(auth.sub);
-    const directory = dataStore
-      .listUsers()
-      .filter(
-        (u) =>
-          u.id !== auth.sub &&
-          u.status !== 'banned' &&
-          !dataStore.areUsersIgnoring(auth.sub, u.id),
-      )
-      .map((u) => toPublicUser(u));
+    const directory = includeDirectory
+      ? dataStore
+          .listUsers()
+          .filter(
+            (u) =>
+              u.id !== auth.sub &&
+              u.status !== 'banned' &&
+              !dataStore.areUsersIgnoring(auth.sub, u.id),
+          )
+          .map((u) => toPublicUser(u))
+      : [];
 
     res.json({
       conversations,

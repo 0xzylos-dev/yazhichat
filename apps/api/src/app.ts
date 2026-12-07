@@ -1,3 +1,4 @@
+import compression from 'compression';
 import cors from 'cors';
 import express from 'express';
 import type { Application } from 'express';
@@ -87,6 +88,11 @@ export function createApp(io?: Server): Application {
       credentials: true,
     }),
   );
+  app.use(
+    compression({
+      threshold: 1024,
+    }),
+  );
   app.use(express.json({ limit: '512kb' }));
   app.use(
     '/api',
@@ -101,10 +107,16 @@ export function createApp(io?: Server): Application {
   app.use('/api', (req, res, next) => {
     const bearerToken = req
       .get('authorization')
-      ?.match(/^Bearer\s+(.+)$/i)?.[1];
-    const sessionDeviceHash = bearerToken
-      ? verifySessionToken(bearerToken)?.deviceHash
-      : undefined;
+      ?.match(/^Bearer\s+(.+)$/i)?.[1]
+      ?.trim();
+    const verifiedTokenPayload = bearerToken
+      ? verifySessionToken(bearerToken)
+      : null;
+    if (bearerToken) {
+      res.locals.verifiedBearerToken = bearerToken;
+      res.locals.verifiedTokenPayload = verifiedTokenPayload;
+    }
+    const sessionDeviceHash = verifiedTokenPayload?.deviceHash;
     let deviceHash = resolveDeviceHash(
       req.get('cookie'),
       config.SESSION_SECRET,

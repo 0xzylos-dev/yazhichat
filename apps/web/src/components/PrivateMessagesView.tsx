@@ -1,4 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Ban,
   Check,
@@ -23,7 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
-import { apiRequest, apiUpload } from '../lib/api';
+import { apiRequest } from '../lib/api';
 import {
   getInputCaretOverlayPosition,
   scrollInputCaretIntoView,
@@ -41,6 +50,7 @@ import {
 import {
   getChatMediaUploadCategory,
   getChatMediaUploadError,
+  uploadChatMediaWithPresign,
   type UploadedChatMedia,
 } from '../lib/chatMediaUpload';
 import { removeEmbeddedYouTubeUrls } from '../lib/chatMessageText';
@@ -66,6 +76,113 @@ import { UserRankBadge } from './UserRankBadge';
 import { MutedChatNotice } from './MutedChatNotice';
 
 const EmojiPicker = lazy(() => import('emoji-picker-react'));
+
+const INITIAL_VISIBLE_PM_MESSAGES = 70;
+const PM_WINDOW_STEP = 70;
+
+interface PrivateMessageRowProps {
+  message: PrivateMessageItem;
+  isMe: boolean;
+  stickersById: ReadonlyMap<string, StickerPackItem>;
+  onReinsertSticker: (attachment: MessageAttachment) => void;
+}
+
+const PrivateMessageRow = memo(function PrivateMessageRow({
+  message: m,
+  isMe,
+  stickersById,
+  onReinsertSticker,
+}: PrivateMessageRowProps) {
+  const inlineStickers = m.attachments.filter(
+    (attachment) =>
+      attachment.kind === 'sticker' && Number.isInteger(attachment.position),
+  );
+  const otherAttachments = m.attachments.filter(
+    (attachment) => !inlineStickers.includes(attachment),
+  );
+  const youtubeAttachments = otherAttachments.filter(
+    (attachment) => attachment.kind === 'youtube',
+  );
+  const remainingAttachments = otherAttachments.filter(
+    (attachment) => attachment.kind !== 'youtube',
+  );
+
+  return (
+    <div className={`pm-bubble-row ${isMe ? 'me' : 'peer'}`}>
+      <div className="pm-bubble">
+        {youtubeAttachments.length > 0 && (
+          <div className="msg-attachments youtube-message-attachments">
+            {youtubeAttachments.map((attachment, index) => (
+              <AttachmentCard
+                key={`${m.id}-youtube-${index}`}
+                attachment={attachment}
+                stickersById={stickersById}
+              />
+            ))}
+          </div>
+        )}
+        {inlineStickers.length > 0
+          ? splitTextWithInlineStickers(m.text, inlineStickers).map(
+              (part, index) =>
+                part.kind === 'text' ? (
+                  <span className="inline-sticker-text" key={`text-${index}`}>
+                    {removeEmbeddedYouTubeUrls(part.text, m.attachments)}
+                  </span>
+                ) : (
+                  <AttachmentCard
+                    key={`sticker-${index}`}
+                    attachment={part.attachment}
+                    stickersById={stickersById}
+                    inline
+                    onStickerClick={() => onReinsertSticker(part.attachment)}
+                  />
+                ),
+            )
+          : removeEmbeddedYouTubeUrls(m.text, m.attachments)}
+        {remainingAttachments.length > 0 && (
+          <div className="msg-attachments">
+            {remainingAttachments.map((att, idx) => (
+              <AttachmentCard
+                key={`${m.id}-${idx}`}
+                attachment={att}
+                stickersById={stickersById}
+                onStickerClick={() => onReinsertSticker(att)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+          fontSize: 10,
+          color: 'var(--text-muted)',
+        }}
+      >
+        <span>
+          {new Date(m.createdAt).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })}
+        </span>
+        {isMe && (
+          <span
+            title={m.readAt ? 'Seen' : 'Sent'}
+            aria-label={m.readAt ? 'Seen' : 'Sent'}
+          >
+            {m.readAt ? (
+              <CheckCheck size={12} color="#60d4a0" />
+            ) : (
+              <Check size={12} color="var(--text-muted)" />
+            )}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});
 
 interface YouTubeSearchResult {
   videoId: string;
@@ -130,6 +247,9 @@ export function PrivateMessagesView({
     null,
   );
   const [messages, setMessages] = useState<PrivateMessageItem[]>([]);
+  const [visibleMessageCount, setVisibleMessageCount] = useState(
+    INITIAL_VISIBLE_PM_MESSAGES,
+  );
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState('');
   const [composerFocused, setComposerFocused] = useState(false);
@@ -796,10 +916,10 @@ export function PrivateMessagesView({
           mimeType: uploadedMedia.mimeType,
         };
       } else if (!nextAttachment && pendingMedia) {
-        const result = await apiUpload<{ attachment: UploadedChatMedia }>(
-          '/api/chat/media',
+        const result = await uploadChatMediaWithPresign(
           pendingMedia,
           session.token,
+          'public-chat',
         );
         setUploadedMedia(result.attachment);
         setPendingMedia(null);
@@ -921,16 +1041,57 @@ export function PrivateMessagesView({
         ),
       }));
   }, [conversations, directory, search]);
+  const stickersById = useMemo(
+    () => new Map(stickers.map((sticker) => [sticker.id, sticker])),
+    [stickers],
+  );
+  const reinsertStickerRef = useRef(reinsertSticker);
+  reinsertStickerRef.current = reinsertSticker;
+  const stableReinsertSticker = useCallback((attachment: MessageAttachment) => {
+    reinsertStickerRef.current(attachment);
+  }, []);
+
+  useEffect(() => {
+    setVisibleMessageCount(INITIAL_VISIBLE_PM_MESSAGES);
+  }, [selectedPeer?.id]);
+
+  const visibleMessages = useMemo(
+    () =>
+      messages.length <= visibleMessageCount
+        ? messages
+        : messages.slice(-visibleMessageCount),
+    [messages, visibleMessageCount],
+  );
+  const hiddenMessageCount = Math.max(
+    0,
+    messages.length - visibleMessages.length,
+  );
+
+  function showOlderMessages() {
+    const el = threadRef.current;
+    const prevScrollHeight = el?.scrollHeight ?? 0;
+    setVisibleMessageCount((count) => count + PM_WINDOW_STEP);
+    if (el) {
+      window.requestAnimationFrame(() => {
+        const delta = el.scrollHeight - prevScrollHeight;
+        if (delta > 0) el.scrollTop += delta;
+      });
+    }
+  }
   const stickerPacks = useMemo(
     () => Array.from(new Set(stickers.map((sticker) => sticker.pack))),
     [stickers],
   );
-  const availableStickerPacks = [...stickerPacks, GIPHY_STICKER_PACK];
+  const availableStickerPacks = useMemo(
+    () => [...stickerPacks, GIPHY_STICKER_PACK],
+    [stickerPacks],
+  );
   const activeStickerPack = availableStickerPacks.includes(selectedStickerPack)
     ? selectedStickerPack
     : (stickerPacks[0] ?? GIPHY_STICKER_PACK);
-  const packStickers = stickers.filter(
-    (sticker) => sticker.pack === activeStickerPack,
+  const packStickers = useMemo(
+    () => stickers.filter((sticker) => sticker.pack === activeStickerPack),
+    [stickers, activeStickerPack],
   );
 
   function openDirectoryConversation(userId: string) {
@@ -1221,111 +1382,28 @@ export function PrivateMessagesView({
                 </div>
               )}
 
-              {messages.map((m) => {
-                const isMe = m.senderId === session.user.id;
-                const inlineStickers = m.attachments.filter(
-                  (attachment) =>
-                    attachment.kind === 'sticker' &&
-                    Number.isInteger(attachment.position),
-                );
-                const otherAttachments = m.attachments.filter(
-                  (attachment) => !inlineStickers.includes(attachment),
-                );
-                const youtubeAttachments = otherAttachments.filter(
-                  (attachment) => attachment.kind === 'youtube',
-                );
-                const remainingAttachments = otherAttachments.filter(
-                  (attachment) => attachment.kind !== 'youtube',
-                );
-                return (
-                  <div
-                    key={m.id}
-                    className={`pm-bubble-row ${isMe ? 'me' : 'peer'}`}
+              {hiddenMessageCount > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 8px' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={showOlderMessages}
+                    style={{ fontSize: 12, minHeight: 30, borderRadius: 999 }}
                   >
-                    <div className="pm-bubble">
-                      {youtubeAttachments.length > 0 && (
-                        <div className="msg-attachments youtube-message-attachments">
-                          {youtubeAttachments.map((attachment, index) => (
-                            <AttachmentCard
-                              key={`${m.id}-youtube-${index}`}
-                              attachment={attachment}
-                              stickers={stickers}
-                            />
-                          ))}
-                        </div>
-                      )}
-                      {inlineStickers.length > 0
-                        ? splitTextWithInlineStickers(
-                            m.text,
-                            inlineStickers,
-                          ).map((part, index) =>
-                            part.kind === 'text' ? (
-                              <span
-                                className="inline-sticker-text"
-                                key={`text-${index}`}
-                              >
-                                {removeEmbeddedYouTubeUrls(
-                                  part.text,
-                                  m.attachments,
-                                )}
-                              </span>
-                            ) : (
-                              <AttachmentCard
-                                key={`sticker-${index}`}
-                                attachment={part.attachment}
-                                stickers={stickers}
-                                inline
-                                onStickerClick={() =>
-                                  reinsertSticker(part.attachment)
-                                }
-                              />
-                            ),
-                          )
-                        : removeEmbeddedYouTubeUrls(m.text, m.attachments)}
-                      {remainingAttachments.length > 0 && (
-                        <div className="msg-attachments">
-                          {remainingAttachments.map((att, idx) => (
-                            <AttachmentCard
-                              key={`${m.id}-${idx}`}
-                              attachment={att}
-                              stickers={stickers}
-                              onStickerClick={() => reinsertSticker(att)}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        fontSize: 10,
-                        color: 'var(--text-muted)',
-                      }}
-                    >
-                      <span>
-                        {new Date(m.createdAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                      {isMe && (
-                        <span
-                          title={m.readAt ? 'Seen' : 'Sent'}
-                          aria-label={m.readAt ? 'Seen' : 'Sent'}
-                        >
-                          {m.readAt ? (
-                            <CheckCheck size={12} color="#60d4a0" />
-                          ) : (
-                            <Check size={12} color="var(--text-muted)" />
-                          )}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                    Show older messages ({Math.min(PM_WINDOW_STEP, hiddenMessageCount)} of {hiddenMessageCount})
+                  </button>
+                </div>
+              )}
+
+              {visibleMessages.map((m) => (
+                <PrivateMessageRow
+                  key={m.id}
+                  message={m}
+                  isMe={m.senderId === session.user.id}
+                  stickersById={stickersById}
+                  onReinsertSticker={stableReinsertSticker}
+                />
+              ))}
             </div>
 
             {isMuted ? (

@@ -21,7 +21,7 @@ import {
   isManagedStaffRole,
   isRoleEligibleForGender,
 } from '../domain/roleEligibility.js';
-import { hashPassword } from '../domain/security.js';
+import { hashPasswordAsync } from '../domain/security.js';
 import type {
   ModerationWarningCategory,
   ReportActionItem,
@@ -576,7 +576,7 @@ export function createModerationRouter(io: Server): Router {
       }
 
       await dataStore.setStaffRoomSecretHash(
-        hashPassword(parsed.data.secretPassword),
+        await hashPasswordAsync(parsed.data.secretPassword),
       );
       if (dataStore.getSiteSettings().maintenanceMode) {
         io.to('staffs').emit('staff-room:access-revoked');

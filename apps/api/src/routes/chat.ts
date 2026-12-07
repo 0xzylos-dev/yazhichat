@@ -10,6 +10,7 @@ import {
 } from '../middleware/auth.js';
 import { config, isR2Configured } from '../config.js';
 import {
+  createPresignedR2Upload,
   deleteStoredPublicChatMedia,
   detectPublicChatMediaMimeType,
   isPublicChatMediaMimeType,
@@ -21,6 +22,7 @@ import {
   normalizePublicChatMediaMimeType,
   readLocalPublicChatMedia,
   storePublicChatMedia,
+  verifyUploadCommitToken,
 } from '../storage/mediaStorage.js';
 import { publicRoom } from '../realtime/publicRoom.js';
 import { processPublicMessageSend } from '../realtime/publicSend.js';
@@ -136,12 +138,23 @@ function parseMediaId(value: string | string[] | undefined): string | null {
 export function createChatRouter(io: Server): Router {
   const router = Router();
 
-  router.get('/bootstrap', (_req, res) => {
+  router.get('/site-status', (_req, res) => {
+    res
+      .set('Cache-Control', 'no-store')
+      .json({ siteSettings: dataStore.getSiteSettings() });
+  });
+
+  router.get('/bootstrap', (req, res) => {
     const maintenanceMode = dataStore.getSiteSettings().maintenanceMode;
+    const includeMessages = req.query.includeMessages !== '0';
+    const includePresence = req.query.includePresence !== '0';
     res.json({
-      messages: maintenanceMode ? [] : publicRoom.getMessages(),
-      onlineUsers: maintenanceMode ? [] : publicRoom.listOnlineUsers(),
-      typingUsers: maintenanceMode ? [] : publicRoom.listTypingUsers(),
+      messages:
+        maintenanceMode || !includeMessages ? [] : publicRoom.getMessages(),
+      onlineUsers:
+        maintenanceMode || !includePresence ? [] : publicRoom.listOnlineUsers(),
+      typingUsers:
+        maintenanceMode || !includePresence ? [] : publicRoom.listTypingUsers(),
       siteSettings: dataStore.getSiteSettings(),
       stickers: STICKER_CATALOG,
       gifs: GIF_CATALOG,
@@ -311,6 +324,169 @@ export function createChatRouter(io: Server): Router {
         );
         throw error;
       }
+
+      res.status(201).json({
+        attachment: {
+          id: item.id,
+          url: item.url,
+          title: item.title,
+          mimeType: item.mimeType,
+          sizeBytes: item.sizeBytes,
+        },
+      });
+    },
+  );
+
+  router.post(
+    '/media/presign',
+    requireAuth,
+    requirePermission('public_chat:send'),
+    rejectPublicLoungeDuringMaintenance,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const user = dataStore.getUserById(auth.sub);
+      if (!user || isUserRestricted(user)) {
+        res
+          .status(403)
+          .json({ error: 'Media sharing is unavailable for this account' });
+        return;
+      }
+
+      const parsed = z
+        .object({
+          mimeType: z.string().trim().min(1).max(120),
+          sizeBytes: z.number().int().positive(),
+          purpose: z.enum(['public-chat', 'community-feed']).optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid media upload request' });
+        return;
+      }
+
+      const mimeType = normalizePublicChatMediaMimeType(parsed.data.mimeType);
+      if (!isPublicChatMediaMimeType(mimeType)) {
+        res.status(415).json({
+          error:
+            'Choose a supported JPEG, PNG, GIF, WebP, or AVIF photo; MP3, M4A, OGG, WAV, FLAC, AAC, or WebM audio; or MP4, MOV, or WebM video',
+        });
+        return;
+      }
+
+      const isCommunityFeedUpload = parsed.data.purpose === 'community-feed';
+      if (isCommunityFeedUpload && !mimeType.startsWith('image/')) {
+        res.status(415).json({ error: 'Choose a supported image file' });
+        return;
+      }
+
+      const maxImageBytes = isCommunityFeedUpload
+        ? MAX_COMMUNITY_FEED_IMAGE_BYTES
+        : MAX_PUBLIC_IMAGE_BYTES;
+      const maxBytes = mimeType.startsWith('image/')
+        ? maxImageBytes
+        : mimeType.startsWith('audio/')
+          ? MAX_PUBLIC_AUDIO_BYTES
+          : MAX_PUBLIC_VIDEO_BYTES;
+      if (parsed.data.sizeBytes > maxBytes) {
+        const maxMegabytes = mimeType.startsWith('image/')
+          ? String(maxImageBytes / 1024 / 1024)
+          : mimeType.startsWith('audio/')
+            ? '3.5'
+            : '5';
+        res.status(413).json({
+          error: `${mimeType.startsWith('image/') ? 'Photos' : mimeType.startsWith('audio/') ? 'Audio' : 'Video'} must be ${maxMegabytes} MB or smaller`,
+        });
+        return;
+      }
+
+      if (!isR2Configured) {
+        if (config.NODE_ENV === 'production') {
+          res
+            .status(503)
+            .json({ error: 'Public media storage is not configured' });
+          return;
+        }
+        res.json({ mode: 'proxy' as const });
+        return;
+      }
+
+      if (!mediaUploadLimiter.consume(auth.sub, 10, 60_000)) {
+        res
+          .status(429)
+          .json({ error: 'Upload limit reached — try again in a minute' });
+        return;
+      }
+
+      const presigned = await createPresignedR2Upload({
+        ownerId: auth.sub,
+        scope: isCommunityFeedUpload ? 'community_feed' : 'public_chat',
+        mimeType,
+        sizeBytes: parsed.data.sizeBytes,
+      });
+      if (!presigned) {
+        res.json({ mode: 'proxy' as const });
+        return;
+      }
+
+      res.json({
+        mode: 'r2' as const,
+        ...presigned,
+      });
+    },
+  );
+
+  router.post(
+    '/media/commit',
+    requireAuth,
+    requirePermission('public_chat:send'),
+    rejectPublicLoungeDuringMaintenance,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const user = dataStore.getUserById(auth.sub);
+      if (!user || isUserRestricted(user)) {
+        res
+          .status(403)
+          .json({ error: 'Media sharing is unavailable for this account' });
+        return;
+      }
+      const parsed = z
+        .object({
+          commitToken: z.string().min(10),
+          title: z.string().trim().max(120).optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid media commit payload' });
+        return;
+      }
+
+      const payload = verifyUploadCommitToken(parsed.data.commitToken);
+      if (
+        !payload ||
+        payload.ownerId !== auth.sub ||
+        (payload.scope !== 'public_chat' && payload.scope !== 'community_feed')
+      ) {
+        res
+          .status(400)
+          .json({ error: 'Upload authorization expired or is invalid' });
+        return;
+      }
+
+      const title = parsed.data.title?.trim() || undefined;
+      const item: MediaMetadataItem = {
+        id: payload.id,
+        ownerId: auth.sub,
+        ownerUsername: user.username,
+        objectKey: payload.objectKey,
+        url: payload.publicUrl,
+        mediaType: payload.scope,
+        sizeBytes: payload.sizeBytes,
+        mimeType: payload.mimeType,
+        title,
+        status: 'active',
+        createdAt: new Date().toISOString(),
+      };
+      await dataStore.registerMediaMetadata(item);
 
       res.status(201).json({
         attachment: {

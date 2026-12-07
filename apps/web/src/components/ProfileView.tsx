@@ -36,7 +36,8 @@ import {
   Globe2,
   X,
 } from 'lucide-react';
-import { apiRequest, apiUpload, resolveAssetUrl } from '../lib/api';
+import { apiRequest, resolveAssetUrl } from '../lib/api';
+import { uploadUserMediaWithPresign } from '../lib/chatMediaUpload';
 import { getLevelProgress } from '../lib/levels';
 import profileMusicWaveAnimation from '../assets/profile-music-wave.json';
 import {
@@ -1125,12 +1126,16 @@ export function ProfileView({
       if (avatarFile.size > 2 * 1024 * 1024) {
         throw new Error('Choose an image or GIF 2 MB or smaller');
       }
-      const response = await apiUpload<{ user: PublicUserSummary }>(
-        '/api/users/me/avatar/upload',
-        avatarFile,
-        session.token,
-        { 'X-Avatar-Crop': JSON.stringify(avatarCrop) },
-      );
+      const response = await uploadUserMediaWithPresign<{
+        user: PublicUserSummary;
+      }>({
+        mediaType: 'avatar',
+        file: avatarFile,
+        token: session.token,
+        fallbackPath: '/api/users/me/avatar/upload',
+        fallbackHeaders: { 'X-Avatar-Crop': JSON.stringify(avatarCrop) },
+        commitBody: { avatarCrop },
+      });
       const updatedUser = response.user;
       setProfile(updatedUser);
       onUserUpdated(updatedUser);
@@ -1182,12 +1187,23 @@ export function ProfileView({
         URL.revokeObjectURL(localUrl);
       }
       onNotify('Uploading profile music…');
-      const response = await apiUpload<{
+      const response = await uploadUserMediaWithPresign<{
         user: PublicUserSummary;
-      }>('/api/users/me/bgm/upload', uploadFile, session.token, {
-        'X-BGM-Title': encodeURIComponent(title),
-        'X-BGM-Artist': encodeURIComponent(session.user.username),
-        'X-BGM-Duration': String(durationSec),
+      }>({
+        mediaType: 'bgm',
+        file: uploadFile,
+        token: session.token,
+        fallbackPath: '/api/users/me/bgm/upload',
+        fallbackHeaders: {
+          'X-BGM-Title': encodeURIComponent(title),
+          'X-BGM-Artist': encodeURIComponent(session.user.username),
+          'X-BGM-Duration': String(durationSec),
+        },
+        commitBody: {
+          title,
+          artist: session.user.username,
+          durationSec,
+        },
       });
       setProfile(response.user);
       onUserUpdated(response.user);
@@ -1777,11 +1793,14 @@ export function ProfileView({
 
     setSaving(true);
     try {
-      const response = await apiUpload<{ user: PublicUserSummary }>(
-        '/api/users/me/background/upload',
+      const response = await uploadUserMediaWithPresign<{
+        user: PublicUserSummary;
+      }>({
+        mediaType: 'profile_background',
         file,
-        session.token,
-      );
+        token: session.token,
+        fallbackPath: '/api/users/me/background/upload',
+      });
       setProfile(response.user);
       onUserUpdated(response.user);
       setActiveSheet(null);

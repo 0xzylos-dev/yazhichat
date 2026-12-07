@@ -1,4 +1,14 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import {
   ArrowDown,
   Ban,
@@ -25,7 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
-import { apiRequest, apiUpload } from '../lib/api';
+import { apiRequest } from '../lib/api';
 import { removeEmbeddedYouTubeUrls } from '../lib/chatMessageText';
 import {
   getInputCaretOverlayPosition,
@@ -44,6 +54,7 @@ import {
 import {
   getChatMediaUploadCategory,
   getChatMediaUploadError,
+  uploadChatMediaWithPresign,
   type UploadedChatMedia,
 } from '../lib/chatMediaUpload';
 import { GiphyPicker, type GiphySelection } from './GiphyPicker';
@@ -88,6 +99,368 @@ const STAFF_ROLES = new Set<Role>([
 const EmojiPicker = lazy(() => import('emoji-picker-react'));
 
 const MAX_MEDIA_ATTACHMENTS = 4;
+const INITIAL_VISIBLE_PUBLIC_ITEMS = 70;
+const PUBLIC_WINDOW_STEP = 70;
+
+function renderRichMessageText(
+  msg: PublicMessage,
+  sourceText: string,
+  textColor: string,
+  myUsernameLower: string,
+  onInsertMention: (username: string) => void,
+) {
+  const visibleText = removeEmbeddedYouTubeUrls(sourceText, msg.attachments);
+  const mentionedUsernames = new Set(
+    msg.mentions.map((m) => m.username.toLowerCase()),
+  );
+  const mentionNames = Array.from(
+    new Set([...mentionedUsernames, myUsernameLower]),
+  )
+    .sort((a, b) => b.length - a.length)
+    .map((username) => username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const mentionPattern =
+    mentionNames.length > 0
+      ? new RegExp(
+          `(@(?:${mentionNames.join('|')}))(?=$|[^a-zA-Z0-9_])`,
+          'gi',
+        )
+      : null;
+  const parts = mentionPattern
+    ? visibleText.split(mentionPattern)
+    : [visibleText];
+
+  return parts.map((part, idx) => {
+    if (part.startsWith('@')) {
+      const username = part.slice(1).toLowerCase();
+      if (mentionedUsernames.has(username) || username === myUsernameLower) {
+        const isMe = username === myUsernameLower;
+        return (
+          <span
+            key={idx}
+            className={`mention-pill ${isMe ? 'is-me' : ''}`}
+            onClick={() => onInsertMention(part.slice(1))}
+            title={`Tap to mention @${part.slice(1)}`}
+          >
+            {part}
+          </span>
+        );
+      }
+    }
+    return (
+      <span key={idx} style={getChatTextColorStyle(textColor)}>
+        {part}
+      </span>
+    );
+  });
+}
+
+interface PublicMessageRowProps {
+  msg: PublicMessage;
+  sessionUserId: string;
+  myUsernameLower: string;
+  sessionIsGuest: boolean;
+  sessionRole: Role;
+  socketConnected: boolean;
+  canDeleteAny: boolean;
+  senderChatDisplay: ChatDisplayPreferences;
+  stickersById: ReadonlyMap<string, StickerPackItem>;
+  actionsOpen: boolean;
+  actionsOpenAbove: boolean;
+  messageActionsRef: RefObject<HTMLDivElement | null>;
+  onOpenMemberSheet: (target: MemberSheetTarget) => void;
+  onToggleLike: (messageId: string) => void;
+  onInsertMention: (username: string) => void;
+  onReinsertSticker: (attachment: MessageAttachment) => void;
+  onToggleActions: (messageId: string, openAbove: boolean) => void;
+  onCloseActions: () => void;
+  onReportMessage: (msg: PublicMessage) => void;
+  onReply: (msg: PublicMessage) => void;
+  onDeleteMessage: (messageId: string) => void;
+}
+
+const PublicMessageRow = memo(function PublicMessageRow({
+  msg,
+  sessionUserId,
+  myUsernameLower,
+  sessionIsGuest,
+  sessionRole,
+  socketConnected,
+  canDeleteAny,
+  senderChatDisplay,
+  stickersById,
+  actionsOpen,
+  actionsOpenAbove,
+  messageActionsRef,
+  onOpenMemberSheet,
+  onToggleLike,
+  onInsertMention,
+  onReinsertSticker,
+  onToggleActions,
+  onCloseActions,
+  onReportMessage,
+  onReply,
+  onDeleteMessage,
+}: PublicMessageRowProps) {
+  const isMentionedMe =
+    msg.senderId !== sessionUserId &&
+    msg.mentions.some((m) => m.userId === sessionUserId);
+  const isOwn = msg.senderId === sessionUserId;
+  const canDelete =
+    isOwn ||
+    (canDeleteAny &&
+      AUTHORITY_LEVEL[sessionRole] > AUTHORITY_LEVEL[msg.senderRole]);
+  const inlineStickers = msg.attachments.filter(
+    (attachment) =>
+      attachment.kind === 'sticker' && Number.isInteger(attachment.position),
+  );
+  const canLikeMessage = msg.attachments.some((attachment) =>
+    ['sticker', 'gif', 'image', 'audio', 'video'].includes(attachment.kind),
+  );
+  const likedByMe = msg.likedBy.includes(sessionUserId);
+  const otherAttachments = msg.attachments.filter(
+    (attachment) => !inlineStickers.includes(attachment),
+  );
+  const youtubeAttachments = otherAttachments.filter(
+    (attachment) => attachment.kind === 'youtube',
+  );
+  const remainingAttachments = otherAttachments.filter(
+    (attachment) => attachment.kind !== 'youtube',
+  );
+
+  const sortedInlineStickers =
+    inlineStickers.length > 0
+      ? [...inlineStickers].sort(
+          (left, right) => (left.position ?? 0) - (right.position ?? 0),
+        )
+      : [];
+
+  return (
+    <div className={`message-card ${isMentionedMe ? 'mention-me' : ''}`}>
+      <div className="message-avatar-rail">
+        <button
+          type="button"
+          onClick={() => onOpenMemberSheet(memberSheetTargetFromMessage(msg))}
+          className="message-avatar-trigger"
+          title="View member options"
+        >
+          <UserAvatar
+            src={msg.senderAvatarUrl}
+            name={msg.senderUsername}
+            size={36}
+            role={msg.senderRole}
+            gender={msg.senderGender}
+            crop={msg.senderAvatarCrop}
+          />
+        </button>
+        {canLikeMessage && !isOwn && (
+          <button
+            type="button"
+            className={`message-like-btn${likedByMe ? ' is-liked' : ''}`}
+            title={
+              sessionIsGuest
+                ? 'Create an account to like messages'
+                : likedByMe
+                  ? 'Remove your like'
+                  : 'Like this media message'
+            }
+            aria-label={`${likedByMe ? 'Unlike' : 'Like'} media message; ${msg.likes} likes`}
+            aria-pressed={likedByMe}
+            disabled={sessionIsGuest || !socketConnected}
+            onClick={() => onToggleLike(msg.id)}
+          >
+            <Heart size={13} aria-hidden="true" />
+            <span>{msg.likes}</span>
+          </button>
+        )}
+      </div>
+
+      <div className="message-body">
+        <div className="message-header">
+          <button
+            type="button"
+            className="sender-trigger"
+            style={{
+              fontFamily:
+                CHAT_TEXT_FONT_FAMILIES[senderChatDisplay.usernameFont],
+            }}
+            onClick={() => onInsertMention(msg.senderUsername)}
+            title={`Tap to @mention ${msg.senderUsername}`}
+          >
+            <UserRankBadge
+              role={msg.senderRole}
+              size={18}
+              className="message-rank-badge"
+            />
+            <span style={getChatTextColorStyle(senderChatDisplay.usernameColor)}>
+              {msg.senderUsername}
+            </span>
+          </button>
+          <time className="msg-time" dateTime={msg.createdAt}>
+            {new Date(msg.createdAt).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </time>
+        </div>
+
+        {msg.replyTo && (
+          <div className="reply-quote">
+            <span className="reply-quote-icon">
+              <Reply size={12} aria-hidden="true" />
+            </span>
+            <div className="reply-quote-content">
+              <strong>{msg.replyTo.senderUsername}</strong>
+              <span className="reply-quote-excerpt">
+                {msg.replyTo.excerpt}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {youtubeAttachments.length > 0 && (
+          <div className="msg-attachments youtube-message-attachments">
+            {youtubeAttachments.map((attachment, index) => (
+              <AttachmentCard
+                key={`${msg.id}-youtube-${index}`}
+                attachment={attachment}
+                stickersById={stickersById}
+              />
+            ))}
+          </div>
+        )}
+
+        {(msg.text || sortedInlineStickers.length > 0) && (
+          <div
+            className={`message-text${sortedInlineStickers.length > 0 ? ' has-inline-stickers' : ''}${youtubeAttachments.length > 0 ? ' message-context-after-youtube' : ''}`}
+            style={{
+              fontFamily:
+                CHAT_TEXT_FONT_FAMILIES[senderChatDisplay.messageFont],
+            }}
+          >
+            {sortedInlineStickers.length === 0
+              ? renderRichMessageText(
+                  msg,
+                  msg.text,
+                  senderChatDisplay.messageColor,
+                  myUsernameLower,
+                  onInsertMention,
+                )
+              : splitTextWithInlineStickers(msg.text, sortedInlineStickers).map(
+                  (part, index) =>
+                    part.kind === 'text' ? (
+                      <span
+                        className="inline-sticker-text"
+                        key={`text-${index}`}
+                      >
+                        {renderRichMessageText(
+                          msg,
+                          part.text,
+                          senderChatDisplay.messageColor,
+                          myUsernameLower,
+                          onInsertMention,
+                        )}
+                      </span>
+                    ) : (
+                      <AttachmentCard
+                        key={`sticker-${index}`}
+                        attachment={part.attachment}
+                        stickersById={stickersById}
+                        inline
+                        onStickerClick={() =>
+                          onReinsertSticker(part.attachment)
+                        }
+                      />
+                    ),
+                )}
+          </div>
+        )}
+
+        {remainingAttachments.length > 0 && (
+          <div className="msg-attachments">
+            {remainingAttachments.map((att, attIdx) => (
+              <AttachmentCard
+                key={`${msg.id}-att-${attIdx}`}
+                attachment={att}
+                stickersById={stickersById}
+                onStickerClick={() => onReinsertSticker(att)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div
+        className="msg-action-rail"
+        ref={actionsOpen ? messageActionsRef : null}
+      >
+        <button
+          type="button"
+          className="mini-action-btn"
+          title="Message options"
+          aria-label={`Message options for ${msg.senderUsername}`}
+          aria-haspopup="menu"
+          aria-expanded={actionsOpen}
+          onClick={(event) => {
+            const trigger = event.currentTarget.getBoundingClientRect();
+            onToggleActions(
+              msg.id,
+              trigger.top + trigger.height / 2 > window.innerHeight / 2,
+            );
+          }}
+        >
+          <MoreHorizontal size={16} aria-hidden="true" />
+        </button>
+        {actionsOpen && (
+          <div
+            className="msg-action-menu"
+            data-placement={actionsOpenAbove ? 'above' : 'below'}
+            role="menu"
+            aria-label={`Actions for ${msg.senderUsername}'s message`}
+          >
+            {!isOwn && msg.senderRole !== 'OWNER' && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onCloseActions();
+                  onReportMessage(msg);
+                }}
+              >
+                <Flag size={14} aria-hidden="true" />
+                <span>Report</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onCloseActions();
+                onReply(msg);
+              }}
+            >
+              <Reply size={14} aria-hidden="true" />
+              <span>Reply</span>
+            </button>
+            {canDelete && (
+              <button
+                type="button"
+                role="menuitem"
+                className="danger"
+                onClick={() => {
+                  onCloseActions();
+                  onDeleteMessage(msg.id);
+                }}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span>Delete</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
 
 interface YouTubeSearchResult {
   videoId: string;
@@ -243,6 +616,33 @@ export function PublicChatView({
       ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [joinNotices, messages],
   );
+
+  const [visiblePublicCount, setVisiblePublicCount] = useState(
+    INITIAL_VISIBLE_PUBLIC_ITEMS,
+  );
+  const visibleFeedItems = useMemo(
+    () =>
+      feedItems.length <= visiblePublicCount
+        ? feedItems
+        : feedItems.slice(-visiblePublicCount),
+    [feedItems, visiblePublicCount],
+  );
+  const hiddenPublicCount = Math.max(
+    0,
+    feedItems.length - visibleFeedItems.length,
+  );
+
+  function showOlderMessages() {
+    const el = feedRef.current;
+    const prevScrollHeight = el?.scrollHeight ?? 0;
+    setVisiblePublicCount((count) => count + PUBLIC_WINDOW_STEP);
+    if (el) {
+      window.requestAnimationFrame(() => {
+        const delta = el.scrollHeight - prevScrollHeight;
+        if (delta > 0) el.scrollTop += delta;
+      });
+    }
+  }
 
   const [text, setText] = useState('');
   const [composerFocused, setComposerFocused] = useState(false);
@@ -853,10 +1253,10 @@ export function PublicChatView({
     if (!extra) {
       try {
         for (const file of mediaFiles) {
-          const result = await apiUpload<{ attachment: UploadedChatMedia }>(
-            '/api/chat/media',
+          const result = await uploadChatMediaWithPresign(
             file,
             session.token,
+            'public-chat',
           );
           mediaToSend.push(result.attachment);
           setUploadedMedia((current) => [...current, result.attachment]);
@@ -972,117 +1372,79 @@ export function PublicChatView({
     }
   }
 
-  function deleteMessage(messageId: string) {
-    socket?.emit(
-      'public:delete',
-      { messageId },
-      (ack: { ok: boolean; error?: string }) => {
-        if (!ack?.ok && ack?.error) onNotify(ack.error, 'error');
-      },
-    );
-  }
+  const insertMentionRef = useRef(insertMention);
+  insertMentionRef.current = insertMention;
+  const reinsertStickerRef = useRef(reinsertSticker);
+  reinsertStickerRef.current = reinsertSticker;
 
-  function toggleMessageLike(messageId: string) {
-    socket?.emit(
-      'public:like',
-      { messageId },
-      (ack: { ok: boolean; error?: string }) => {
-        if (!ack?.ok && ack?.error) onNotify(ack.error, 'error');
-      },
-    );
-  }
-
-  function renderRichText(
-    msg: PublicMessage,
-    sourceText = msg.text,
-    textColor = DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
-  ) {
-    const myUsername = session.user.username.toLowerCase();
-    const visibleText = removeEmbeddedYouTubeUrls(sourceText, msg.attachments);
-    const mentionedUsernames = new Set(
-      msg.mentions.map((m) => m.username.toLowerCase()),
-    );
-    const mentionNames = Array.from(
-      new Set([...mentionedUsernames, myUsername]),
-    )
-      .sort((a, b) => b.length - a.length)
-      .map((username) => username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const mentionPattern =
-      mentionNames.length > 0
-        ? new RegExp(
-            `(@(?:${mentionNames.join('|')}))(?=$|[^a-zA-Z0-9_])`,
-            'gi',
-          )
-        : null;
-    const parts = mentionPattern
-      ? visibleText.split(mentionPattern)
-      : [visibleText];
-
-    return parts.map((part, idx) => {
-      if (part.startsWith('@')) {
-        const username = part.slice(1).toLowerCase();
-        if (mentionedUsernames.has(username) || username === myUsername) {
-          const isMe = username === myUsername;
-          return (
-            <span
-              key={idx}
-              className={`mention-pill ${isMe ? 'is-me' : ''}`}
-              onClick={() => insertMention(part.slice(1))}
-              title={`Tap to mention @${part.slice(1)}`}
-            >
-              {part}
-            </span>
-          );
-        }
-      }
-      return (
-        <span key={idx} style={getChatTextColorStyle(textColor)}>
-          {part}
-        </span>
+  const stableInsertMention = useCallback((username: string) => {
+    insertMentionRef.current(username);
+  }, []);
+  const stableReinsertSticker = useCallback((attachment: MessageAttachment) => {
+    reinsertStickerRef.current(attachment);
+  }, []);
+  const stableToggleLike = useCallback(
+    (messageId: string) => {
+      socket?.emit(
+        'public:like',
+        { messageId },
+        (ack: { ok: boolean; error?: string }) => {
+          if (!ack?.ok && ack?.error) onNotify(ack.error, 'error');
+        },
       );
-    });
-  }
+    },
+    [onNotify, socket],
+  );
+  const stableDeleteMessage = useCallback(
+    (messageId: string) => {
+      socket?.emit(
+        'public:delete',
+        { messageId },
+        (ack: { ok: boolean; error?: string }) => {
+          if (!ack?.ok && ack?.error) onNotify(ack.error, 'error');
+        },
+      );
+    },
+    [onNotify, socket],
+  );
+  const stableToggleActions = useCallback(
+    (messageId: string, openAbove: boolean) => {
+      setOpenMessageActionsId((current) =>
+        current === messageId ? null : messageId,
+      );
+      setMessageActionsOpenAbove(openAbove);
+    },
+    [],
+  );
+  const stableCloseActions = useCallback(() => {
+    setOpenMessageActionsId(null);
+  }, []);
+  const stableReply = useCallback((msg: PublicMessage) => {
+    setReplyTo(msg);
+    messageInputRef.current?.focus();
+  }, []);
 
-  function renderTextWithInlineStickers(msg: PublicMessage, textColor: string) {
-    const inlineStickers = msg.attachments
-      .filter(
-        (attachment) =>
-          attachment.kind === 'sticker' &&
-          Number.isInteger(attachment.position),
-      )
-      .sort((left, right) => (left.position ?? 0) - (right.position ?? 0));
+  const myUsernameLower = session.user.username.toLowerCase();
+  const socketConnected = Boolean(socket?.connected);
 
-    if (inlineStickers.length === 0)
-      return renderRichText(msg, msg.text, textColor);
-
-    return splitTextWithInlineStickers(msg.text, inlineStickers).map(
-      (part, index) =>
-        part.kind === 'text' ? (
-          <span className="inline-sticker-text" key={`text-${index}`}>
-            {renderRichText(msg, part.text, textColor)}
-          </span>
-        ) : (
-          <AttachmentCard
-            key={`sticker-${index}`}
-            attachment={part.attachment}
-            stickers={stickers}
-            inline
-            onStickerClick={() => reinsertSticker(part.attachment)}
-          />
-        ),
-    );
-  }
-
+  const stickersById = useMemo(
+    () => new Map(stickers.map((sticker) => [sticker.id, sticker])),
+    [stickers],
+  );
   const stickerPacks = useMemo(
     () => Array.from(new Set(stickers.map((sticker) => sticker.pack))),
     [stickers],
   );
-  const availableStickerPacks = [...stickerPacks, GIPHY_STICKER_PACK];
+  const availableStickerPacks = useMemo(
+    () => [...stickerPacks, GIPHY_STICKER_PACK],
+    [stickerPacks],
+  );
   const activeStickerPack = availableStickerPacks.includes(selectedStickerPack)
     ? selectedStickerPack
     : (stickerPacks[0] ?? GIPHY_STICKER_PACK);
-  const packStickers = stickers.filter(
-    (sticker) => sticker.pack === activeStickerPack,
+  const packStickers = useMemo(
+    () => stickers.filter((sticker) => sticker.pack === activeStickerPack),
+    [stickers, activeStickerPack],
   );
 
   return (
@@ -1091,7 +1453,19 @@ export function PublicChatView({
     >
       <div className="chat-main">
         <div className="message-feed" ref={feedRef} onScroll={handleFeedScroll}>
-          {feedItems.map((item) => {
+          {hiddenPublicCount > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '6px 0 10px' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={showOlderMessages}
+                style={{ fontSize: 12, minHeight: 32, borderRadius: 999 }}
+              >
+                Show older messages ({Math.min(PUBLIC_WINDOW_STEP, hiddenPublicCount)} of {hiddenPublicCount})
+              </button>
+            </div>
+          )}
+          {visibleFeedItems.map((item) => {
             if (item.kind === 'join') {
               return (
                 <div
@@ -1105,7 +1479,7 @@ export function PublicChatView({
                       type="button"
                       className="lounge-join-notice-user"
                       aria-label={`Mention @${item.notice.username}`}
-                      onClick={() => insertMention(item.notice.username)}
+                      onClick={() => stableInsertMention(item.notice.username)}
                     >
                       {item.notice.username}
                     </button>{' '}
@@ -1116,257 +1490,35 @@ export function PublicChatView({
             }
 
             const msg = item.message;
-            const isMentionedMe =
-              msg.senderId !== session.user.id &&
-              msg.mentions.some((m) => m.userId === session.user.id);
-            const isOwn = msg.senderId === session.user.id;
             const senderChatDisplay =
               chatDisplayByUserId.get(msg.senderId) ??
               DEFAULT_CHAT_DISPLAY_PREFERENCES;
-            const canDelete =
-              isOwn ||
-              (canDeleteAny &&
-                AUTHORITY_LEVEL[session.user.role] >
-                  AUTHORITY_LEVEL[msg.senderRole]);
-            const inlineStickers = msg.attachments.filter(
-              (attachment) =>
-                attachment.kind === 'sticker' &&
-                Number.isInteger(attachment.position),
-            );
-            const canLikeMessage = msg.attachments.some((attachment) =>
-              ['sticker', 'gif', 'image', 'audio', 'video'].includes(
-                attachment.kind,
-              ),
-            );
-            const likedByMe = msg.likedBy.includes(session.user.id);
-            const otherAttachments = msg.attachments.filter(
-              (attachment) => !inlineStickers.includes(attachment),
-            );
-            const youtubeAttachments = otherAttachments.filter(
-              (attachment) => attachment.kind === 'youtube',
-            );
-            const remainingAttachments = otherAttachments.filter(
-              (attachment) => attachment.kind !== 'youtube',
-            );
 
             return (
-              <div
+              <PublicMessageRow
                 key={msg.id}
-                className={`message-card ${isMentionedMe ? 'mention-me' : ''}`}
-              >
-                <div className="message-avatar-rail">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setMemberSheetTarget(memberSheetTargetFromMessage(msg))
-                    }
-                    className="message-avatar-trigger"
-                    title="View member options"
-                  >
-                    <UserAvatar
-                      src={msg.senderAvatarUrl}
-                      name={msg.senderUsername}
-                      size={36}
-                      role={msg.senderRole}
-                      gender={msg.senderGender}
-                      crop={msg.senderAvatarCrop}
-                    />
-                  </button>
-                  {canLikeMessage && !isOwn && (
-                    <button
-                      type="button"
-                      className={`message-like-btn${likedByMe ? ' is-liked' : ''}`}
-                      title={
-                        session.isGuest
-                          ? 'Create an account to like messages'
-                          : likedByMe
-                            ? 'Remove your like'
-                            : 'Like this media message'
-                      }
-                      aria-label={`${likedByMe ? 'Unlike' : 'Like'} media message; ${msg.likes} likes`}
-                      aria-pressed={likedByMe}
-                      disabled={session.isGuest || !socket?.connected}
-                      onClick={() => toggleMessageLike(msg.id)}
-                    >
-                      <Heart size={13} aria-hidden="true" />
-                      <span>{msg.likes}</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="message-body">
-                  <div className="message-header">
-                    <button
-                      type="button"
-                      className="sender-trigger"
-                      style={{
-                        fontFamily:
-                          CHAT_TEXT_FONT_FAMILIES[
-                            senderChatDisplay.usernameFont
-                          ],
-                      }}
-                      onClick={() => insertMention(msg.senderUsername)}
-                      title={`Tap to @mention ${msg.senderUsername}`}
-                    >
-                      <UserRankBadge
-                        role={msg.senderRole}
-                        size={18}
-                        className="message-rank-badge"
-                      />
-                      <span
-                        style={getChatTextColorStyle(
-                          senderChatDisplay.usernameColor,
-                        )}
-                      >
-                        {msg.senderUsername}
-                      </span>
-                    </button>
-                    <time className="msg-time" dateTime={msg.createdAt}>
-                      {new Date(msg.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </time>
-                  </div>
-
-                  {msg.replyTo && (
-                    <div className="reply-quote">
-                      <span className="reply-quote-icon">
-                        <Reply size={12} aria-hidden="true" />
-                      </span>
-                      <div className="reply-quote-content">
-                        <strong>{msg.replyTo.senderUsername}</strong>
-                        <span className="reply-quote-excerpt">
-                          {msg.replyTo.excerpt}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {youtubeAttachments.length > 0 && (
-                    <div className="msg-attachments youtube-message-attachments">
-                      {youtubeAttachments.map((attachment, index) => (
-                        <AttachmentCard
-                          key={`${msg.id}-youtube-${index}`}
-                          attachment={attachment}
-                          stickers={stickers}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  {(msg.text || inlineStickers.length > 0) && (
-                    <div
-                      className={`message-text${inlineStickers.length > 0 ? ' has-inline-stickers' : ''}${youtubeAttachments.length > 0 ? ' message-context-after-youtube' : ''}`}
-                      style={{
-                        fontFamily:
-                          CHAT_TEXT_FONT_FAMILIES[
-                            senderChatDisplay.messageFont
-                          ],
-                      }}
-                    >
-                      {renderTextWithInlineStickers(
-                        msg,
-                        senderChatDisplay.messageColor,
-                      )}
-                    </div>
-                  )}
-
-                  {remainingAttachments.length > 0 && (
-                    <div className="msg-attachments">
-                      {remainingAttachments.map((att, attIdx) => (
-                        <AttachmentCard
-                          key={`${msg.id}-att-${attIdx}`}
-                          attachment={att}
-                          stickers={stickers}
-                          onStickerClick={() => reinsertSticker(att)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div
-                  className="msg-action-rail"
-                  ref={
-                    openMessageActionsId === msg.id ? messageActionsRef : null
-                  }
-                >
-                  <button
-                    type="button"
-                    className="mini-action-btn"
-                    title="Message options"
-                    aria-label={`Message options for ${msg.senderUsername}`}
-                    aria-haspopup="menu"
-                    aria-expanded={openMessageActionsId === msg.id}
-                    onClick={(event) => {
-                      if (openMessageActionsId === msg.id) {
-                        setOpenMessageActionsId(null);
-                        return;
-                      }
-                      const trigger =
-                        event.currentTarget.getBoundingClientRect();
-                      setMessageActionsOpenAbove(
-                        trigger.top + trigger.height / 2 >
-                          window.innerHeight / 2,
-                      );
-                      setOpenMessageActionsId(msg.id);
-                    }}
-                  >
-                    <MoreHorizontal size={16} aria-hidden="true" />
-                  </button>
-                  {openMessageActionsId === msg.id && (
-                    <div
-                      className="msg-action-menu"
-                      data-placement={
-                        messageActionsOpenAbove ? 'above' : 'below'
-                      }
-                      role="menu"
-                      aria-label={`Actions for ${msg.senderUsername}'s message`}
-                    >
-                      {!isOwn && msg.senderRole !== 'OWNER' && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setOpenMessageActionsId(null);
-                            onReportMessage(msg);
-                          }}
-                        >
-                          <Flag size={14} aria-hidden="true" />
-                          <span>Report</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setOpenMessageActionsId(null);
-                          setReplyTo(msg);
-                          messageInputRef.current?.focus();
-                        }}
-                      >
-                        <Reply size={14} aria-hidden="true" />
-                        <span>Reply</span>
-                      </button>
-                      {canDelete && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="danger"
-                          onClick={() => {
-                            setOpenMessageActionsId(null);
-                            deleteMessage(msg.id);
-                          }}
-                        >
-                          <Trash2 size={14} aria-hidden="true" />
-                          <span>Delete</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
+                msg={msg}
+                sessionUserId={session.user.id}
+                myUsernameLower={myUsernameLower}
+                sessionIsGuest={session.isGuest}
+                sessionRole={session.user.role}
+                socketConnected={socketConnected}
+                canDeleteAny={canDeleteAny}
+                senderChatDisplay={senderChatDisplay}
+                stickersById={stickersById}
+                actionsOpen={openMessageActionsId === msg.id}
+                actionsOpenAbove={messageActionsOpenAbove}
+                messageActionsRef={messageActionsRef}
+                onOpenMemberSheet={setMemberSheetTarget}
+                onToggleLike={stableToggleLike}
+                onInsertMention={stableInsertMention}
+                onReinsertSticker={stableReinsertSticker}
+                onToggleActions={stableToggleActions}
+                onCloseActions={stableCloseActions}
+                onReportMessage={onReportMessage}
+                onReply={stableReply}
+                onDeleteMessage={stableDeleteMessage}
+              />
             );
           })}
         </div>

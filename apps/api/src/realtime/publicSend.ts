@@ -1,5 +1,6 @@
 import type { Server } from 'socket.io';
 import { z } from 'zod';
+import { config } from '../config.js';
 import {
   hasPermission,
   isUserMuted,
@@ -23,6 +24,10 @@ import { publicRoom } from './publicRoom.js';
 
 const chatLimiter = new SlidingWindowLimiter();
 const mentionLimiter = new SlidingWindowLimiter();
+const STICKER_BY_ID = new Map(
+  STICKER_CATALOG.map((sticker) => [sticker.id, sticker]),
+);
+const GIF_BY_URL = new Map(GIF_CATALOG.map((gif) => [gif.url, gif]));
 
 const publicStickerSchema = z
   .object({
@@ -278,9 +283,7 @@ export async function processPublicMessageSend(
 
   for (const stickerPayload of parsed.data.stickers ?? []) {
     if (stickerPayload.stickerId) {
-      const sticker = STICKER_CATALOG.find(
-        (item) => item.id === stickerPayload.stickerId,
-      );
+      const sticker = STICKER_BY_ID.get(stickerPayload.stickerId);
       if (!sticker) {
         return { ok: false, status: 400, error: 'Sticker is unavailable' };
       }
@@ -307,7 +310,7 @@ export async function processPublicMessageSend(
   }
 
   if (parsed.data.stickerId) {
-    const sticker = STICKER_CATALOG.find((s) => s.id === parsed.data.stickerId);
+    const sticker = STICKER_BY_ID.get(parsed.data.stickerId);
     if (sticker) {
       attachments.push({
         kind: 'sticker',
@@ -341,9 +344,7 @@ export async function processPublicMessageSend(
 
   const giphyId = parsed.data.giphyId;
   const gifUrl = parsed.data.gifUrl;
-  const catalogGif = gifUrl
-    ? GIF_CATALOG.find((g) => g.url === gifUrl)
-    : undefined;
+  const catalogGif = gifUrl ? GIF_BY_URL.get(gifUrl) : undefined;
   const canSendLegacyGif =
     gifUrl !== undefined && (catalogGif !== undefined || isSafeHttpUrl(gifUrl));
 
@@ -442,7 +443,7 @@ export async function processPublicMessageSend(
   }
 
   const mentions = publicRoom
-    .extractValidMentions(text, dataStore.listUsers())
+    .extractValidMentions(text, dataStore.listMentionUsers())
     .filter(
       (mention) => !dataStore.areUsersIgnoring(sender.userId, mention.userId),
     );
@@ -471,17 +472,24 @@ export async function processPublicMessageSend(
     attachments,
     replyTo,
   });
-  try {
-    await dataStore.archivePublicMessage(msg);
-  } catch (error) {
-    console.error('Failed to archive public lounge message:', error);
-    return {
-      ok: false,
-      status: 503,
-      error: 'Could not save your message to the chat archive. Please retry.',
-    };
+
+  const deferWrites = config.NODE_ENV !== 'test';
+  if (deferWrites) {
+    publicRoom.appendCreatedMessage(msg);
+    dataStore.enqueuePublicMessageArchive(msg);
+  } else {
+    try {
+      await dataStore.archivePublicMessage(msg);
+    } catch (error) {
+      console.error('Failed to archive public lounge message:', error);
+      return {
+        ok: false,
+        status: 503,
+        error: 'Could not save your message to the chat archive. Please retry.',
+      };
+    }
+    publicRoom.appendCreatedMessage(msg);
   }
-  publicRoom.appendCreatedMessage(msg);
 
   publicRoom.setTyping(
     sender.userId,
@@ -527,23 +535,14 @@ export async function processPublicMessageSend(
     const isValidMessage =
       text.length >= 6 ||
       attachments.some((attachment) => attachment.kind !== 'link');
-    await dataStore.updateUser(durableUser.id, (u) => {
-      u.experiencePoints = (u.experiencePoints ?? u.validMessages) + 1;
-      if (isValidMessage) {
-        u.validMessages += 1;
-      }
-      u.lastActiveAt = new Date().toISOString();
+    const goldAward = isValidMessage
+      ? dataStore.getRewardConfig().goldPerValidMessage
+      : 0;
+    await dataStore.recordPublicMessageStats(durableUser.id, {
+      isValidMessage,
+      goldAward,
+      deferFlush: deferWrites,
     });
-    if (isValidMessage) {
-      const rewardConfig = dataStore.getRewardConfig();
-      await dataStore.awardBoundedGold(
-        durableUser.id,
-        rewardConfig.goldPerValidMessage,
-        {
-          isMessageReward: true,
-        },
-      );
-    }
   }
 
   return { ok: true, status: 201, message: msg };

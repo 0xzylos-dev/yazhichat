@@ -184,7 +184,10 @@ function AvatarImage({
     <img
       src={src}
       alt={name}
+      width={size}
+      height={size}
       loading="lazy"
+      decoding="async"
       onError={() => setFailed(true)}
       style={
         crop

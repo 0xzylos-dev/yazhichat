@@ -52,7 +52,10 @@ export function requireAuth(
     return;
   }
 
-  const payload = verifySessionToken(token);
+  const payload =
+    res.locals.verifiedBearerToken === token
+      ? (res.locals.verifiedTokenPayload as SessionTokenPayload | null)
+      : verifySessionToken(token);
   if (!payload) {
     res.status(401).json({ error: 'Invalid or expired session token' });
     return;
@@ -126,7 +129,10 @@ export function optionalAuth(
   if (denyUnderageDevice(res)) return;
   const token = extractTokenFromHeader(req.headers.authorization);
   if (token) {
-    const payload = verifySessionToken(token);
+    const payload =
+      res.locals.verifiedBearerToken === token
+        ? (res.locals.verifiedTokenPayload as SessionTokenPayload | null)
+        : verifySessionToken(token);
     if (payload) {
       if (!payload.isGuest) {
         const user = dataStore.getUserById(payload.sub);

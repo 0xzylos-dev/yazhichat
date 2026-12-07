@@ -3,13 +3,13 @@ import express, { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
-import { isR2Configured } from '../config.js';
+import { config, isR2Configured } from '../config.js';
 import {
   CHAT_DISPLAY_COLOR_SCHEMA,
   CHAT_TEXT_FONT_SCHEMA,
 } from '../domain/chatDisplay.js';
 import { PROFILE_BACKGROUND_THEMES, type Role } from '../domain/types.js';
-import { isUserRestricted } from '../domain/permissions.js';
+import { hasPermission, isUserRestricted } from '../domain/permissions.js';
 import {
   isManagedStaffRole,
   isRoleEligibleForGender,
@@ -17,7 +17,7 @@ import {
 import {
   isSafeHttpsUrl,
   SlidingWindowLimiter,
-  verifyPassword,
+  verifyPasswordAsync,
 } from '../domain/security.js';
 import {
   optionalAuth,
@@ -28,6 +28,7 @@ import {
 import { publicRoom } from '../realtime/publicRoom.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
 import {
+  createPresignedR2Upload,
   deleteStoredProfileAvatar,
   deleteStoredProfileBgm,
   deleteStoredProfileBackground,
@@ -43,6 +44,7 @@ import {
   MAX_PROFILE_BACKGROUND_VIDEO_BYTES,
   normalizeProfileBgmMimeType,
   readLocalProfileBgm,
+  verifyUploadCommitToken,
   readLocalProfileAvatar,
   readLocalProfileBackground,
   storeProfileBgm,
@@ -445,7 +447,10 @@ export function createUsersRouter(io: Server): Router {
       const user = dataStore.getUserById(req.auth!.sub);
       if (
         !user ||
-        !verifyPassword(parsed.data.currentPassword, user.passwordHash)
+        !(await verifyPasswordAsync(
+          parsed.data.currentPassword,
+          user.passwordHash,
+        ))
       ) {
         res.status(401).json({ error: 'Current password is incorrect' });
         return;
@@ -600,12 +605,27 @@ export function createUsersRouter(io: Server): Router {
     },
   );
 
-  router.get('/', (_req, res) => {
-    const users = dataStore
-      .listUsers()
-      .filter((u) => u.status !== 'banned')
-      .map((u) => toPublicUser(u));
-    res.json({ users });
+  router.get('/', (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const limitParam =
+      typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : NaN;
+    const offsetParam =
+      typeof req.query.offset === 'string' ? Number.parseInt(req.query.offset, 10) : 0;
+
+    let filtered = dataStore.listUsers().filter((u) => u.status !== 'banned');
+    if (q) {
+      filtered = filtered.filter((u) => u.username.toLowerCase().includes(q));
+    }
+    const offset = Number.isFinite(offsetParam) && offsetParam > 0 ? offsetParam : 0;
+    const slice =
+      Number.isFinite(limitParam) && limitParam > 0
+        ? filtered.slice(offset, offset + Math.min(limitParam, 500))
+        : filtered.slice(offset);
+
+    res.json({
+      users: slice.map((u) => toPublicUser(u)),
+      total: filtered.length,
+    });
   });
 
   router.post(
@@ -816,8 +836,7 @@ export function createUsersRouter(io: Server): Router {
       res.status(404).json({ error: 'User not found' });
       return;
     }
-    const board = await dataStore.getLeaderboard('overall', 'all_time');
-    const rankIndex = board.findIndex((r) => r.user.id === user.id);
+    const overallRank = await dataStore.getOverallRankForUser(user.id);
     const isOnline = publicRoom
       .listOnlineUsers()
       .some((onlineUser) => onlineUser.userId === user.id);
@@ -831,7 +850,7 @@ export function createUsersRouter(io: Server): Router {
       viewerHasLiked: req.auth
         ? dataStore.hasProfileLiked(user.id, req.auth.sub)
         : false,
-      overallRank: rankIndex === -1 ? null : rankIndex + 1,
+      overallRank,
       tierAllowance: dataStore.getTierAllowance(user.rewardTier),
       achievements: dataStore.getAchievements(),
     });
@@ -1652,6 +1671,308 @@ export function createUsersRouter(io: Server): Router {
         }
       }
 
+      res.json({
+        user: toPublicUser(updated),
+        bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),
+        bgmPoolLimitBytes: rewardConfig.bgmPoolLimitBytes,
+      });
+    },
+  );
+
+  router.post(
+    '/me/media/presign',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const parsed = z
+        .object({
+          mediaType: z.enum(['avatar', 'profile_background', 'bgm']),
+          mimeType: z.string().trim().min(1).max(120),
+          sizeBytes: z.number().int().positive(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid media upload request' });
+        return;
+      }
+
+      const { mediaType, sizeBytes } = parsed.data;
+      const requiredPerm = mediaType === 'bgm' ? 'bgm:manage' : 'profile:edit';
+      if (!hasPermission(auth.role, requiredPerm)) {
+        res.status(403).json({ error: 'Permission denied' });
+        return;
+      }
+
+      const currentUser = dataStore.getUserById(auth.sub);
+      if (!currentUser) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      let normalizedMime = parsed.data.mimeType
+        .toLowerCase()
+        .split(';', 1)[0]
+        ?.trim() ?? '';
+
+      if (mediaType === 'avatar') {
+        if (!isPublicImageMimeType(normalizedMime)) {
+          res.status(415).json({
+            error: 'Choose a valid JPEG, PNG, GIF, WebP, or AVIF image file',
+          });
+          return;
+        }
+        if (sizeBytes > MAX_PROFILE_AVATAR_BYTES) {
+          res.status(413).json({
+            error: `Avatar exceeds maximum limit of ${MAX_PROFILE_AVATAR_BYTES / 1024 / 1024} MB`,
+          });
+          return;
+        }
+      } else if (mediaType === 'profile_background') {
+        if (!isProfileBackgroundMimeType(normalizedMime)) {
+          res.status(415).json({
+            error: 'Choose a valid JPEG, PNG, GIF, WebP, AVIF, MP4, or WebM file',
+          });
+          return;
+        }
+        const maxBytes = normalizedMime.startsWith('video/')
+          ? MAX_PROFILE_BACKGROUND_VIDEO_BYTES
+          : MAX_PROFILE_BACKGROUND_IMAGE_BYTES;
+        if (sizeBytes > maxBytes) {
+          res.status(413).json({
+            error: 'Profile background file exceeds the 3 MB limit',
+          });
+          return;
+        }
+      } else {
+        normalizedMime = normalizeProfileBgmMimeType(parsed.data.mimeType);
+        if (!isProfileBgmMimeType(normalizedMime)) {
+          res.status(415).json({
+            error: 'Choose a valid MP3, M4A, Ogg, WAV, or WebM audio file',
+          });
+          return;
+        }
+        const rewardConfig = dataStore.getRewardConfig();
+        const maxBgmBytes = Math.min(
+          rewardConfig.maxBgmBytes,
+          MAX_PROFILE_BGM_BYTES,
+        );
+        if (sizeBytes > maxBgmBytes) {
+          res.status(413).json({
+            error: `Profile music exceeds the ${maxBgmBytes / 1024 / 1024} MB account limit`,
+          });
+          return;
+        }
+        const currentPoolUsage = dataStore.getBgmPoolUsageBytes();
+        const existingOwnerBytes = currentUser.bgm?.sizeBytes ?? 0;
+        if (
+          currentPoolUsage - existingOwnerBytes + sizeBytes >
+          rewardConfig.bgmPoolLimitBytes
+        ) {
+          res.status(507).json({
+            error: 'Application 10 GB BGM storage pool quota has been reached',
+          });
+          return;
+        }
+      }
+
+      if (!isR2Configured) {
+        if (config.NODE_ENV === 'production') {
+          res.status(503).json({ error: 'Media storage is not configured' });
+          return;
+        }
+        res.json({ mode: 'proxy' as const });
+        return;
+      }
+
+      const presigned = await createPresignedR2Upload({
+        ownerId: auth.sub,
+        scope: mediaType,
+        mimeType: normalizedMime,
+        sizeBytes,
+      });
+      if (!presigned) {
+        res.json({ mode: 'proxy' as const });
+        return;
+      }
+
+      res.json({ mode: 'r2' as const, ...presigned });
+    },
+  );
+
+  router.post(
+    '/me/media/commit',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const parsed = z
+        .object({
+          commitToken: z.string().min(10),
+          avatarCrop: avatarCropHeaderSchema.optional(),
+          title: z.string().trim().min(1).max(80).optional(),
+          artist: z.string().trim().min(1).max(80).optional(),
+          durationSec: z.coerce.number().int().min(5).max(600).optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid media commit payload' });
+        return;
+      }
+
+      const payload = verifyUploadCommitToken(parsed.data.commitToken);
+      if (
+        !payload ||
+        payload.ownerId !== auth.sub ||
+        (payload.scope !== 'avatar' &&
+          payload.scope !== 'profile_background' &&
+          payload.scope !== 'bgm')
+      ) {
+        res
+          .status(400)
+          .json({ error: 'Upload authorization expired or is invalid' });
+        return;
+      }
+
+      const requiredPerm =
+        payload.scope === 'bgm' ? 'bgm:manage' : 'profile:edit';
+      if (!hasPermission(auth.role, requiredPerm)) {
+        res.status(403).json({ error: 'Permission denied' });
+        return;
+      }
+
+      const currentUser = dataStore.getUserById(auth.sub);
+      if (!currentUser) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      if (payload.scope === 'avatar') {
+        const previousAvatars = dataStore.listOwnerMediaMetadata(
+          auth.sub,
+          'avatar',
+        );
+        const avatarCrop = parsed.data.avatarCrop ?? defaultAvatarCrop;
+        const updated = await dataStore.updateUser(auth.sub, (user) => {
+          user.avatarUrl = payload.publicUrl;
+          user.avatarCrop = avatarCrop;
+          user.avatarSizeBytes = payload.sizeBytes;
+        });
+        if (!updated) {
+          res.status(404).json({ error: 'Account not found' });
+          return;
+        }
+        await dataStore.registerMediaMetadata({
+          id: payload.id,
+          ownerId: updated.id,
+          ownerUsername: updated.username,
+          objectKey: payload.objectKey,
+          url: payload.publicUrl,
+          mediaType: 'avatar',
+          sizeBytes: payload.sizeBytes,
+          mimeType: payload.mimeType,
+          status: 'active',
+          createdAt: new Date().toISOString(),
+        });
+        for (const media of previousAvatars) {
+          if (media.mimeType && isPublicImageMimeType(media.mimeType)) {
+            await deleteStoredProfileAvatar(
+              media.id,
+              media.objectKey,
+              media.mimeType,
+            );
+          }
+        }
+        publicRoom.updatePresenceUser(updated);
+        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+        res.json({ user: toPublicUser(updated) });
+        return;
+      }
+
+      if (payload.scope === 'profile_background') {
+        const previousMedia = dataStore.listOwnerMediaMetadata(
+          auth.sub,
+          'profile_background',
+        );
+        const isVideo = payload.mimeType.startsWith('video/');
+        const updated = await dataStore.updateUser(auth.sub, (user) => {
+          user.profileBackgroundUrl = payload.publicUrl;
+          user.profileBackgroundType = isVideo ? 'video' : 'image';
+          delete user.profileBackgroundTheme;
+        });
+        if (!updated) {
+          res.status(404).json({ error: 'Account not found' });
+          return;
+        }
+        await dataStore.registerMediaMetadata({
+          id: payload.id,
+          ownerId: updated.id,
+          ownerUsername: updated.username,
+          objectKey: payload.objectKey,
+          url: payload.publicUrl,
+          mediaType: 'profile_background',
+          sizeBytes: payload.sizeBytes,
+          mimeType: payload.mimeType,
+          status: 'active',
+          createdAt: new Date().toISOString(),
+        });
+        for (const media of previousMedia) {
+          if (media.mimeType && isProfileBackgroundMimeType(media.mimeType)) {
+            await deleteStoredProfileBackground(
+              media.id,
+              media.objectKey,
+              media.mimeType,
+            );
+          }
+        }
+        res.json({ user: toPublicUser(updated) });
+        return;
+      }
+
+      if (
+        !parsed.data.title ||
+        !parsed.data.artist ||
+        !parsed.data.durationSec
+      ) {
+        res.status(400).json({ error: 'Provide valid track title and artist' });
+        return;
+      }
+      const rewardConfig = dataStore.getRewardConfig();
+      const previousMedia = dataStore.listOwnerMediaMetadata(auth.sub, 'bgm');
+      const updated = await dataStore.updateUser(auth.sub, (user) => {
+        user.bgm = {
+          title: parsed.data.title!,
+          artist: parsed.data.artist!,
+          durationSec: parsed.data.durationSec!,
+          objectKey: payload.objectKey,
+          url: payload.publicUrl,
+          sizeBytes: payload.sizeBytes,
+        };
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      await dataStore.registerMediaMetadata({
+        id: payload.id,
+        ownerId: updated.id,
+        ownerUsername: updated.username,
+        objectKey: payload.objectKey,
+        url: payload.publicUrl,
+        mediaType: 'bgm',
+        sizeBytes: payload.sizeBytes,
+        mimeType: payload.mimeType,
+        title: parsed.data.title,
+        status: 'active',
+        createdAt: new Date().toISOString(),
+      });
+      for (const media of previousMedia) {
+        if (media.mimeType && isProfileBgmMimeType(media.mimeType)) {
+          await deleteStoredProfileBgm(
+            media.id,
+            media.objectKey,
+            media.mimeType,
+          );
+        }
+      }
       res.json({
         user: toPublicUser(updated),
         bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),

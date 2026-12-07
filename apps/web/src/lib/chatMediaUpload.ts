@@ -1,3 +1,5 @@
+import { apiRequest, apiUpload, putFileToPresignedR2 } from './api';
+
 export interface UploadedChatMedia {
   id: string;
   url: string;
@@ -84,4 +86,93 @@ export function getChatMediaUploadCategory(
   if (AUDIO_TYPES.has(normalizedType)) return 'audio';
   if (VIDEO_TYPES.has(normalizedType)) return 'video';
   return null;
+}
+
+type PresignResponse =
+  | { mode: 'proxy' }
+  | {
+      mode: 'r2';
+      id: string;
+      objectKey: string;
+      uploadUrl: string;
+      publicUrl: string;
+      commitToken: string;
+    };
+
+export async function uploadChatMediaWithPresign(
+  file: File,
+  token: string,
+  purpose: 'public-chat' | 'community-feed' = 'public-chat',
+): Promise<{ attachment: UploadedChatMedia }> {
+  const presign = await apiRequest<PresignResponse>('/api/chat/media/presign', {
+    method: 'POST',
+    token,
+    body: {
+      mimeType: file.type,
+      sizeBytes: file.size,
+      purpose,
+    },
+  });
+  if (presign.mode === 'r2') {
+    await putFileToPresignedR2(presign.uploadUrl, file);
+    return apiRequest<{ attachment: UploadedChatMedia }>(
+      '/api/chat/media/commit',
+      {
+        method: 'POST',
+        token,
+        body: {
+          commitToken: presign.commitToken,
+          title: file.name || undefined,
+        },
+      },
+    );
+  }
+  const fallbackPath =
+    purpose === 'community-feed'
+      ? '/api/chat/media?purpose=community-feed'
+      : '/api/chat/media';
+  return apiUpload<{ attachment: UploadedChatMedia }>(
+    fallbackPath,
+    file,
+    token,
+  );
+}
+
+export async function uploadUserMediaWithPresign<T>(options: {
+  mediaType: 'avatar' | 'profile_background' | 'bgm';
+  file: File;
+  token: string;
+  fallbackPath: string;
+  fallbackHeaders?: Record<string, string>;
+  commitBody?: Record<string, unknown>;
+}): Promise<T> {
+  const presign = await apiRequest<PresignResponse>(
+    '/api/users/me/media/presign',
+    {
+      method: 'POST',
+      token: options.token,
+      body: {
+        mediaType: options.mediaType,
+        mimeType: options.file.type,
+        sizeBytes: options.file.size,
+      },
+    },
+  );
+  if (presign.mode === 'r2') {
+    await putFileToPresignedR2(presign.uploadUrl, options.file);
+    return apiRequest<T>('/api/users/me/media/commit', {
+      method: 'POST',
+      token: options.token,
+      body: {
+        commitToken: presign.commitToken,
+        ...options.commitBody,
+      },
+    });
+  }
+  return apiUpload<T>(
+    options.fallbackPath,
+    options.file,
+    options.token,
+    options.fallbackHeaders,
+  );
 }

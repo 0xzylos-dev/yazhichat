@@ -153,8 +153,11 @@ export function attachSocketGateway(io: Server): void {
       }
     }
 
+    const skipInitialHistory = socket.handshake.auth?.skipInitialHistory === true;
     if (!maintenanceMode) {
-      socket.emit('public:history', publicRoom.getMessages());
+      if (!skipInitialHistory) {
+        socket.emit('public:history', publicRoom.getMessages());
+      }
       socket.emit('presence:update', publicRoom.listOnlineUsers());
       socket.emit('typing:update', publicRoom.listTypingUsers());
     }

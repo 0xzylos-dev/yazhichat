@@ -234,6 +234,7 @@ const UserSchema = new Schema(
     versionKey: false,
   },
 );
+UserSchema.index({ status: 1, role: 1 });
 
 const PrivateConversationSchema = new Schema(
   {
@@ -251,16 +252,18 @@ const PrivateConversationSchema = new Schema(
 const PrivateMessageSchema = new Schema(
   {
     _id: { type: String, required: true },
-    conversationId: { type: String, required: true, index: true },
+    conversationId: { type: String, required: true },
     senderId: { type: String, required: true },
     recipientId: { type: String, required: true },
     text: { type: String, required: true },
     attachments: { type: [Schema.Types.Mixed], default: [] },
-    createdAt: { type: String, required: true, index: true },
+    createdAt: { type: String, required: true },
     readAt: { type: String },
   },
   { versionKey: false },
 );
+PrivateMessageSchema.index({ conversationId: 1, createdAt: -1 });
+PrivateMessageSchema.index({ conversationId: 1, recipientId: 1 });
 
 const PublicMessageSchema = new Schema(
   {
@@ -607,6 +610,8 @@ const ReportSchema = new Schema(
   },
   { versionKey: false },
 );
+ReportSchema.index({ status: 1, createdAt: -1 });
+ReportSchema.index({ reporterId: 1, createdAt: -1 });
 
 const AuditEventSchema = new Schema(
   {

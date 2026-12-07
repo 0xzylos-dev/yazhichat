@@ -23,6 +23,9 @@ const io = new Server(httpServer, {
     credentials: true,
   },
   maxHttpBufferSize: 1_000_000,
+  perMessageDeflate: {
+    threshold: 1024,
+  },
 });
 
 const app = createApp(io);
@@ -46,7 +49,11 @@ async function start(): Promise<void> {
   if (config.STORAGE_MODE !== 'memory') {
     try {
       await mongoose.connect(config.MONGODB_URI, {
-        serverSelectionTimeoutMS: 3_000,
+        serverSelectionTimeoutMS: 5_000,
+        maxPoolSize: 15,
+        minPoolSize: 2,
+        maxIdleTimeMS: 60_000,
+        compressors: ['zlib'],
       });
       mongoConnected = true;
       console.info('Connected to MongoDB');
@@ -162,6 +169,7 @@ async function shutdown(signal: string): Promise<void> {
   if (deletionWorker) clearInterval(deletionWorker);
   if (loungeResetWorker) clearTimeout(loungeResetWorker);
   io.close();
+  await dataStore.flushPendingWrites();
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
   }

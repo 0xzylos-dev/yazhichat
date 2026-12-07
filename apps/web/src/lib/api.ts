@@ -153,6 +153,22 @@ export async function apiUpload<T>(
   return data as T;
 }
 
+export async function putFileToPresignedR2(
+  uploadUrl: string,
+  file: File,
+): Promise<void> {
+  const response = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+    },
+    body: file,
+  });
+  if (!response.ok) {
+    throw new Error(`Direct media upload failed (${response.status})`);
+  }
+}
+
 export function getSocketBaseUrl(): string {
   return apiBaseUrl || window.location.origin;
 }

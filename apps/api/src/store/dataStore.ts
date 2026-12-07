@@ -92,6 +92,10 @@ export const MAX_PM_MESSAGES_PER_CONVERSATION = 100;
 const GUEST_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_CACHED_GUEST_SESSIONS = 10_000;
 const UTC_DAY_MS = 24 * 60 * 60 * 1000;
+const DATASTORE_SCHEMA_VERSION = 2;
+const LEADERBOARD_CACHE_TTL_MS = 15_000;
+const WRITE_BEHIND_FLUSH_MS = 1_000;
+const WRITE_BEHIND_MAX_BATCH = 50;
 const RANKED_MEDAL_CATEGORIES: LeaderboardCategory[] = [
   'gold',
   'chatters',
@@ -482,9 +486,49 @@ export function createUserPersistenceUpdate(user: UserRecord): {
   };
 }
 
+export interface LeaderboardRow {
+  rank: number;
+  user: PublicUserSummary;
+  score: number;
+  currentGold?: number;
+  goldEarnedTotal?: number;
+  currentStreak?: number;
+}
+
 export class DataStore {
   private mode: 'memory' | 'mongodb' = 'memory';
   private users = new Map<string, UserRecord>();
+  private usersByUsernameLower = new Map<string, UserRecord>();
+  private usersByEmailLower = new Map<string, UserRecord>();
+  private cachedMentionUsers: Array<{ id: string; username: string }> = [];
+  private mentionUsersDirty = true;
+  private leaderboardCache = new Map<
+    string,
+    { expiresAt: number; rows: LeaderboardRow[] }
+  >();
+  private overallRankByUser = new Map<string, number>();
+  private pendingPublicMessages: PublicMessage[] = [];
+  private pendingUserIds = new Set<string>();
+  private pendingRankedUpdates = new Map<
+    string,
+    {
+      userId: string;
+      date: string;
+      validPublicMessagesInc: number;
+      xpMessagesInc: number;
+      giftValueReceivedInc: number;
+      snapshot: Pick<
+        RankedDailyActivityRecord,
+        | 'likesReceivedTotal'
+        | 'goldBalance'
+        | 'validMessagesTotal'
+        | 'experiencePointsTotal'
+        | 'giftsReceivedTotal'
+      >;
+    }
+  >();
+  private writeFlushTimer: NodeJS.Timeout | null = null;
+  private writeFlushPromise: Promise<void> | null = null;
   private guestSessions = new Map<
     string,
     { summary: PublicUserSummary; expiresAt: number }
@@ -777,6 +821,8 @@ export class DataStore {
     this.users = new Map(
       seedUsers.map((user) => [user.id, normalizeUser(user)]),
     );
+    this.rebuildUserIndexes();
+    this.invalidateLeaderboardCache();
     this.guestSessions.clear();
     this.friendRequests = new Map();
     this.friendships = new Map();
@@ -812,90 +858,97 @@ export class DataStore {
   }
 
   private async seedMongoIfEmpty(): Promise<void> {
-    await Promise.all([
-      UserModel.collection.updateMany(
-        { displayName: { $exists: true } },
-        { $unset: { displayName: '' } },
-      ),
-      PublicMessageModel.collection.updateMany(
-        {
-          $or: [
-            { senderDisplayName: { $exists: true } },
-            { 'mentions.displayName': { $exists: true } },
-            { 'replyTo.senderDisplayName': { $exists: true } },
-          ],
-        },
-        {
-          $unset: {
-            senderDisplayName: '',
-            'mentions.displayName': '',
-            'replyTo.senderDisplayName': '',
+    const schemaDoc = await ConfigSingletonModel.findById('schemaVersion').lean();
+    const currentSchemaVersion =
+      typeof schemaDoc?.payload === 'number' ? schemaDoc.payload : 0;
+
+    if (currentSchemaVersion < DATASTORE_SCHEMA_VERSION) {
+      await Promise.all([
+        UserModel.collection.updateMany(
+          { displayName: { $exists: true } },
+          { $unset: { displayName: '' } },
+        ),
+        PublicMessageModel.collection.updateMany(
+          {
+            $or: [
+              { senderDisplayName: { $exists: true } },
+              { 'mentions.displayName': { $exists: true } },
+              { 'replyTo.senderDisplayName': { $exists: true } },
+            ],
           },
-        },
-      ),
-      GiftModel.collection.updateMany(
-        { senderDisplayName: { $exists: true } },
-        { $unset: { senderDisplayName: '' } },
-      ),
-      CommunityFeedPostModel.collection.updateMany(
-        {
-          $or: [
-            { authorDisplayName: { $exists: true } },
-            { 'reactions.displayName': { $exists: true } },
-            { 'comments.displayName': { $exists: true } },
-          ],
-        },
-        {
-          $unset: {
-            authorDisplayName: '',
-            'reactions.displayName': '',
-            'comments.displayName': '',
+          {
+            $unset: {
+              senderDisplayName: '',
+              'mentions.displayName': '',
+              'replyTo.senderDisplayName': '',
+            },
           },
-        },
-      ),
-      ReportModel.collection.updateMany(
-        {
-          $or: [
-            { 'reporterProfile.displayName': { $exists: true } },
-            { 'targetProfile.displayName': { $exists: true } },
-          ],
-        },
-        {
-          $unset: {
-            'reporterProfile.displayName': '',
-            'targetProfile.displayName': '',
+        ),
+        GiftModel.collection.updateMany(
+          { senderDisplayName: { $exists: true } },
+          { $unset: { senderDisplayName: '' } },
+        ),
+        CommunityFeedPostModel.collection.updateMany(
+          {
+            $or: [
+              { authorDisplayName: { $exists: true } },
+              { 'reactions.displayName': { $exists: true } },
+              { 'comments.displayName': { $exists: true } },
+            ],
           },
-        },
-      ),
-      UserModel.collection.updateMany(
-        { role: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
-        { $set: { role: 'YAZHI_SHARKS' } },
-      ),
-      PublicMessageModel.collection.updateMany(
-        { senderRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
-        { $set: { senderRole: 'YAZHI_SHARKS' } },
-      ),
-      CommunityFeedPostModel.collection.updateMany(
-        { authorRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
-        { $set: { authorRole: 'YAZHI_SHARKS' } },
-      ),
-      ReportModel.collection.updateMany(
-        { 'reporterProfile.role': { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
-        { $set: { 'reporterProfile.role': 'YAZHI_SHARKS' } },
-      ),
-      ReportModel.collection.updateMany(
-        { 'targetProfile.role': { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
-        { $set: { 'targetProfile.role': 'YAZHI_SHARKS' } },
-      ),
-      ReportModel.collection.updateMany(
-        { targetRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
-        { $set: { targetRole: 'YAZHI_SHARKS' } },
-      ),
-      AuditEventModel.collection.updateMany(
-        { actorRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
-        { $set: { actorRole: 'YAZHI_SHARKS' } },
-      ),
-    ]);
+          {
+            $unset: {
+              authorDisplayName: '',
+              'reactions.displayName': '',
+              'comments.displayName': '',
+            },
+          },
+        ),
+        ReportModel.collection.updateMany(
+          {
+            $or: [
+              { 'reporterProfile.displayName': { $exists: true } },
+              { 'targetProfile.displayName': { $exists: true } },
+            ],
+          },
+          {
+            $unset: {
+              'reporterProfile.displayName': '',
+              'targetProfile.displayName': '',
+            },
+          },
+        ),
+        UserModel.collection.updateMany(
+          { role: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+          { $set: { role: 'YAZHI_SHARKS' } },
+        ),
+        PublicMessageModel.collection.updateMany(
+          { senderRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+          { $set: { senderRole: 'YAZHI_SHARKS' } },
+        ),
+        CommunityFeedPostModel.collection.updateMany(
+          { authorRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+          { $set: { authorRole: 'YAZHI_SHARKS' } },
+        ),
+        ReportModel.collection.updateMany(
+          { 'reporterProfile.role': { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+          { $set: { 'reporterProfile.role': 'YAZHI_SHARKS' } },
+        ),
+        ReportModel.collection.updateMany(
+          { 'targetProfile.role': { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+          { $set: { 'targetProfile.role': 'YAZHI_SHARKS' } },
+        ),
+        ReportModel.collection.updateMany(
+          { targetRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+          { $set: { targetRole: 'YAZHI_SHARKS' } },
+        ),
+        AuditEventModel.collection.updateMany(
+          { actorRole: { $in: ['YAZHI_KINGS', 'YAZHI_WOLFS'] } },
+          { $set: { actorRole: 'YAZHI_SHARKS' } },
+        ),
+      ]);
+      await this.persistSingleton('schemaVersion', DATASTORE_SCHEMA_VERSION);
+    }
 
     const userCount = await UserModel.countDocuments();
     if (userCount === 0) {
@@ -973,43 +1026,82 @@ export class DataStore {
       }
     }
 
-    const ensureSingleton = async (id: string, payload: unknown) => {
-      const exists = await ConfigSingletonModel.findById(id).lean();
-      if (!exists) {
-        await ConfigSingletonModel.create({ _id: id, payload });
-      }
-    };
-    await ensureSingleton('rewardConfig', SEED_REWARD_CONFIG);
-    await ensureSingleton('siteSettings', SEED_SITE_SETTINGS);
-    await ensureSingleton('fmRadioStation', DEFAULT_FM_RADIO_STATION);
-    await ensureSingleton('achievements', SEED_ACHIEVEMENTS);
-    await ensureSingleton('permissionMatrix', DEFAULT_PERMISSION_MATRIX);
-    await ensureSingleton('giftCatalog', BUILT_IN_GIFT_CATALOG);
-    await ensureSingleton('rankedTrackingStartDate', getUtcDateKey(new Date()));
+    const singletonDefaults: Array<[string, unknown]> = [
+      ['rewardConfig', SEED_REWARD_CONFIG],
+      ['siteSettings', SEED_SITE_SETTINGS],
+      ['fmRadioStation', DEFAULT_FM_RADIO_STATION],
+      ['achievements', SEED_ACHIEVEMENTS],
+      ['permissionMatrix', DEFAULT_PERMISSION_MATRIX],
+      ['giftCatalog', BUILT_IN_GIFT_CATALOG],
+      ['rankedTrackingStartDate', getUtcDateKey(new Date())],
+    ];
+    const existingSingletons = await ConfigSingletonModel.find({
+      _id: { $in: singletonDefaults.map(([id]) => id) },
+    })
+      .select('_id')
+      .lean();
+    const existingSingletonIds = new Set(
+      existingSingletons.map((doc) => String(doc._id)),
+    );
+    const missingSingletons = singletonDefaults.filter(
+      ([id]) => !existingSingletonIds.has(id),
+    );
+    if (missingSingletons.length > 0) {
+      await ConfigSingletonModel.insertMany(
+        missingSingletons.map(([id, payload]) => ({ _id: id, payload })),
+        { ordered: false },
+      );
+    }
   }
 
   private async loadFromMongo(): Promise<void> {
-    const goldSpendDocs: Array<{ _id: string; totalSpent: number }> =
-      await GiftModel.aggregate([
+    const [
+      goldSpendDocs,
+      giftRecipientDocs,
+      docs,
+      requestDocs,
+      friendshipDocs,
+      convDocs,
+      pmDocs,
+      feedPostDocs,
+      supportQueryDocs,
+      reportDocs,
+      auditDocs,
+      mediaDocs,
+      giftDocs,
+      rankedDailyDocs,
+      settlementDocs,
+      singletonDocs,
+    ] = await Promise.all([
+      GiftModel.aggregate<{ _id: string; totalSpent: number }>([
         { $group: { _id: '$senderId', totalSpent: { $sum: '$price' } } },
-      ]);
+      ]),
+      GiftModel.aggregate<{ _id: string; totalReceived: number }>([
+        { $group: { _id: '$recipientId', totalReceived: { $sum: 1 } } },
+      ]),
+      UserModel.find().lean(),
+      FriendRequestModel.find().lean(),
+      FriendshipModel.find().lean(),
+      PrivateConversationModel.find().lean(),
+      PrivateMessageModel.find().sort({ createdAt: 1 }).lean(),
+      CommunityFeedPostModel.find().sort({ createdAt: -1 }).limit(500).lean(),
+      SupportQueryModel.find().sort({ updatedAt: -1 }).lean(),
+      ReportModel.find().sort({ createdAt: -1 }).lean(),
+      AuditEventModel.find().sort({ createdAt: -1 }).limit(250).lean(),
+      MediaMetadataModel.find().lean(),
+      GiftModel.find().sort({ createdAt: -1 }).limit(5000).lean(),
+      RankedDailyActivityModel.find().lean(),
+      RankedPeriodSettlementModel.find().lean(),
+      ConfigSingletonModel.find().lean(),
+    ]);
+
     this.goldSpentByUser = new Map(
       goldSpendDocs.map((doc) => [String(doc._id), doc.totalSpent]),
     );
-    const giftRecipientDocs: Array<{ _id: string; totalReceived: number }> =
-      await GiftModel.aggregate([
-        {
-          $group: {
-            _id: '$recipientId',
-            totalReceived: { $sum: 1 },
-          },
-        },
-      ]);
     this.giftsReceivedByUser = new Map(
       giftRecipientDocs.map((doc) => [String(doc._id), doc.totalReceived]),
     );
 
-    const docs = await UserModel.find().lean();
     this.users = new Map(
       docs.map((doc) => {
         const record = normalizeUser({
@@ -1023,21 +1115,26 @@ export class DataStore {
         return [record.id, record];
       }),
     );
-    await Promise.all(
-      docs
-        .filter((doc) => doc.goldEarnedTotal == null)
-        .map(async (doc) => {
-          const user = this.users.get(String(doc._id));
-          if (user) {
-            await UserModel.updateOne(
-              { _id: doc._id },
-              { $set: { goldEarnedTotal: this.getGoldEarnedTotal(user) } },
-            );
-          }
-        }),
-    );
+    this.rebuildUserIndexes();
+    this.invalidateLeaderboardCache();
 
-    const requestDocs = await FriendRequestModel.find().lean();
+    const missingGoldTotalOps = docs
+      .filter((doc) => doc.goldEarnedTotal == null)
+      .map((doc) => {
+        const user = this.users.get(String(doc._id));
+        if (!user) return null;
+        return {
+          updateOne: {
+            filter: { _id: doc._id },
+            update: { $set: { goldEarnedTotal: this.getGoldEarnedTotal(user) } },
+          },
+        };
+      })
+      .filter((op): op is NonNullable<typeof op> => Boolean(op));
+    if (missingGoldTotalOps.length > 0) {
+      await UserModel.bulkWrite(missingGoldTotalOps, { ordered: false });
+    }
+
     this.friendRequests = new Map(
       requestDocs.map((doc) => {
         const request = {
@@ -1047,7 +1144,6 @@ export class DataStore {
         return [request.id, request];
       }),
     );
-    const friendshipDocs = await FriendshipModel.find().lean();
     this.friendships = new Map(
       friendshipDocs.map((doc) => {
         const friendship = {
@@ -1058,7 +1154,6 @@ export class DataStore {
       }),
     );
 
-    const convDocs = await PrivateConversationModel.find().lean();
     this.conversations = new Map(
       convDocs.map((doc) => {
         const rec = {
@@ -1071,9 +1166,6 @@ export class DataStore {
       }),
     );
 
-    const pmDocs = await PrivateMessageModel.find()
-      .sort({ createdAt: 1 })
-      .lean();
     this.pmMessages = new Map();
     for (const doc of pmDocs) {
       const msg = {
@@ -1085,10 +1177,6 @@ export class DataStore {
       this.pmMessages.set(msg.conversationId, list);
     }
 
-    const feedPostDocs = await CommunityFeedPostModel.find()
-      .sort({ createdAt: -1 })
-      .limit(500)
-      .lean();
     this.communityFeedPosts = feedPostDocs.map(
       (doc) =>
         ({
@@ -1103,9 +1191,6 @@ export class DataStore {
         }) as unknown as CommunityFeedPost,
     );
 
-    const supportQueryDocs = await SupportQueryModel.find()
-      .sort({ updatedAt: -1 })
-      .lean();
     this.supportQueries = new Map(
       supportQueryDocs.map((doc) => {
         const query = {
@@ -1118,7 +1203,6 @@ export class DataStore {
       }),
     );
 
-    const reportDocs = await ReportModel.find().sort({ createdAt: -1 }).lean();
     this.reports = reportDocs.map(
       (d) =>
         ({
@@ -1129,27 +1213,17 @@ export class DataStore {
         }) as unknown as ReportItem,
     );
 
-    const auditDocs = await AuditEventModel.find()
-      .sort({ createdAt: -1 })
-      .limit(250)
-      .lean();
     this.auditEvents = auditDocs.map(
       (d) => ({ ...d, id: String(d._id) }) as unknown as AuditEventItem,
     );
 
-    const mediaDocs = await MediaMetadataModel.find().lean();
     this.mediaItems = mediaDocs.map(
       (d) => ({ ...d, id: String(d._id) }) as unknown as MediaMetadataItem,
     );
 
-    const giftDocs = await GiftModel.find()
-      .sort({ createdAt: -1 })
-      .limit(5000)
-      .lean();
     this.gifts = giftDocs.map(
       (doc) => ({ ...doc, id: String(doc._id) }) as unknown as GiftRecord,
     );
-    const rankedDailyDocs = await RankedDailyActivityModel.find().lean();
     this.rankedDailyActivity = new Map(
       rankedDailyDocs.map((doc) => {
         const record = {
@@ -1169,7 +1243,6 @@ export class DataStore {
     for (const activities of this.rankedActivityByUser.values()) {
       activities.sort((a, b) => a.date.localeCompare(b.date));
     }
-    const settlementDocs = await RankedPeriodSettlementModel.find().lean();
     this.rankedPeriodSettlements = new Map(
       settlementDocs.map((doc) => {
         const record = {
@@ -1180,18 +1253,19 @@ export class DataStore {
       }),
     );
 
-    const rc = await ConfigSingletonModel.findById('rewardConfig').lean();
-    if (rc?.payload) this.rewardConfig = rc.payload as RewardConfigData;
-    const ss = await ConfigSingletonModel.findById('siteSettings').lean();
-    if (ss?.payload) this.siteSettings = ss.payload as SiteSettingsData;
-    const fmRadio =
-      await ConfigSingletonModel.findById('fmRadioStation').lean();
-    if (fmRadio?.payload) {
-      this.fmRadioStation = fmRadio.payload as FmRadioStation;
-    }
-    const staffRoomSecret =
-      await ConfigSingletonModel.findById('staffRoomSecret').lean();
-    const staffRoomSecretPayload = staffRoomSecret?.payload;
+    const singletonsById = new Map(
+      singletonDocs.map((doc) => [String(doc._id), doc.payload]),
+    );
+    const singletonWrites: Array<Promise<void>> = [];
+
+    const rcPayload = singletonsById.get('rewardConfig');
+    if (rcPayload) this.rewardConfig = rcPayload as RewardConfigData;
+    const ssPayload = singletonsById.get('siteSettings');
+    if (ssPayload) this.siteSettings = ssPayload as SiteSettingsData;
+    const fmPayload = singletonsById.get('fmRadioStation');
+    if (fmPayload) this.fmRadioStation = fmPayload as FmRadioStation;
+
+    const staffRoomSecretPayload = singletonsById.get('staffRoomSecret');
     if (
       staffRoomSecretPayload &&
       typeof staffRoomSecretPayload === 'object' &&
@@ -1207,16 +1281,14 @@ export class DataStore {
     } else {
       this.staffRoomSecret = null;
     }
-    const underageBlocks = await ConfigSingletonModel.findById(
-      'underageDeviceBlocks',
-    ).lean();
-    if (Array.isArray(underageBlocks?.payload)) {
+    const underageBlocksPayload = singletonsById.get('underageDeviceBlocks');
+    if (Array.isArray(underageBlocksPayload)) {
       this.underageDeviceBlocks =
-        underageBlocks.payload as UnderageDeviceBlock[];
+        underageBlocksPayload as UnderageDeviceBlock[];
     }
-    const ach = await ConfigSingletonModel.findById('achievements').lean();
-    if (ach?.payload) {
-      const savedAchievements = ach.payload as AchievementDef[];
+    const achPayload = singletonsById.get('achievements');
+    if (achPayload) {
+      const savedAchievements = achPayload as AchievementDef[];
       const savedIds = new Set(
         savedAchievements.map((achievement) => achievement.id),
       );
@@ -1239,12 +1311,14 @@ export class DataStore {
           RETIRED_DEFAULT_ACHIEVEMENT_IDS.has(achievement.id),
         )
       ) {
-        await this.persistSingleton('achievements', this.achievements);
+        singletonWrites.push(
+          this.persistSingleton('achievements', this.achievements),
+        );
       }
     }
-    const pm = await ConfigSingletonModel.findById('permissionMatrix').lean();
-    if (pm?.payload) {
-      const savedPermissionMatrix = pm.payload as PermissionMatrixEntry[];
+    const pmPayload = singletonsById.get('permissionMatrix');
+    if (pmPayload) {
+      const savedPermissionMatrix = pmPayload as PermissionMatrixEntry[];
       this.permissionMatrix = mergePermissionMatrixWithDefaults(
         savedPermissionMatrix,
       );
@@ -1252,13 +1326,14 @@ export class DataStore {
         JSON.stringify(savedPermissionMatrix) !==
         JSON.stringify(this.permissionMatrix)
       ) {
-        await this.persistSingleton('permissionMatrix', this.permissionMatrix);
+        singletonWrites.push(
+          this.persistSingleton('permissionMatrix', this.permissionMatrix),
+        );
       }
     }
-    const giftCatalog =
-      await ConfigSingletonModel.findById('giftCatalog').lean();
-    if (giftCatalog?.payload) {
-      const savedCatalog = giftCatalog.payload as GiftCatalogItem[];
+    const giftCatalogPayload = singletonsById.get('giftCatalog');
+    if (giftCatalogPayload) {
+      const savedCatalog = giftCatalogPayload as GiftCatalogItem[];
       const savedById = new Map(savedCatalog.map((item) => [item.id, item]));
       const builtInIds = new Set(BUILT_IN_GIFT_CATALOG.map((item) => item.id));
       const mergedCatalog = [
@@ -1280,17 +1355,19 @@ export class DataStore {
       });
       this.giftCatalog = mergedCatalog;
       if (builtInsChanged || mergedCatalog.length !== savedCatalog.length) {
-        await this.persistSingleton('giftCatalog', mergedCatalog);
+        singletonWrites.push(this.persistSingleton('giftCatalog', mergedCatalog));
       }
     }
-    const trackingStart = await ConfigSingletonModel.findById(
-      'rankedTrackingStartDate',
-    ).lean();
+    const trackingStartPayload = singletonsById.get('rankedTrackingStartDate');
     this.rankedTrackingStartDate =
-      typeof trackingStart?.payload === 'string' &&
-      isUtcDateKey(trackingStart.payload)
-        ? trackingStart.payload
+      typeof trackingStartPayload === 'string' &&
+      isUtcDateKey(trackingStartPayload)
+        ? trackingStartPayload
         : getUtcDateKey(new Date());
+
+    if (singletonWrites.length > 0) {
+      await Promise.all(singletonWrites);
+    }
   }
 
   private async refreshAchievementProgress(): Promise<void> {
@@ -1316,7 +1393,15 @@ export class DataStore {
         updatedUsers.push(user);
       }
     }
-    await Promise.all(updatedUsers.map((user) => this.persistUser(user)));
+    if (updatedUsers.length > 0 && this.mode === 'mongodb') {
+      await UserModel.bulkWrite(
+        updatedUsers.map((user) => {
+          const { filter, update } = createUserPersistenceUpdate(user);
+          return { updateOne: { filter, update, upsert: true } };
+        }),
+        { ordered: false },
+      );
+    }
   }
 
   private async initializeRankedActivity(): Promise<void> {
@@ -1326,11 +1411,80 @@ export class DataStore {
       await this.persistSingleton('rankedTrackingStartDate', today);
     }
 
-    await Promise.all(
-      Array.from(this.users.values(), (user) =>
-        this.recordRankedActivity(user, {}, today),
-      ),
-    );
+    const bulkOps: Array<{
+      updateOne: {
+        filter: { _id: string };
+        update: Record<string, unknown>;
+        upsert: true;
+      };
+    }> = [];
+
+    for (const user of this.users.values()) {
+      const id = this.rankedDailyActivityId(user.id, today);
+      let activity = this.rankedDailyActivity.get(id);
+      const isNew = !activity;
+      if (!activity) {
+        activity = {
+          id,
+          userId: user.id,
+          date: today,
+          validPublicMessages: 0,
+          xpMessages: 0,
+          giftValueReceived: 0,
+          giftsReceivedTotal: this.giftsReceivedByUser.get(user.id) ?? 0,
+          likesReceivedTotal: user.likesReceived,
+          goldBalance: user.gold,
+          validMessagesTotal: user.validMessages,
+          experiencePointsTotal: user.experiencePoints ?? user.validMessages,
+        };
+        this.rankedDailyActivity.set(id, activity);
+        const activities = this.rankedActivityByUser.get(user.id) ?? [];
+        let insertionIndex = activities.length;
+        for (let index = 0; index < activities.length; index += 1) {
+          if (activities[index]!.date > activity.date) {
+            insertionIndex = index;
+            break;
+          }
+        }
+        activities.splice(insertionIndex, 0, activity);
+        this.rankedActivityByUser.set(user.id, activities);
+      } else {
+        activity.giftsReceivedTotal =
+          this.giftsReceivedByUser.get(user.id) ?? activity.giftsReceivedTotal;
+        activity.likesReceivedTotal = user.likesReceived;
+        activity.goldBalance = user.gold;
+        activity.validMessagesTotal = user.validMessages;
+        activity.experiencePointsTotal =
+          user.experiencePoints ?? user.validMessages;
+      }
+
+      if (this.mode === 'mongodb' && isNew) {
+        bulkOps.push({
+          updateOne: {
+            filter: { _id: id },
+            update: {
+              $setOnInsert: {
+                userId: user.id,
+                date: today,
+                validPublicMessages: 0,
+                xpMessages: 0,
+                giftValueReceived: 0,
+                giftsReceivedTotal: activity.giftsReceivedTotal,
+                likesReceivedTotal: activity.likesReceivedTotal,
+                goldBalance: activity.goldBalance,
+                validMessagesTotal: activity.validMessagesTotal,
+                experiencePointsTotal: activity.experiencePointsTotal,
+              },
+            },
+            upsert: true,
+          },
+        });
+      }
+    }
+
+    if (this.mode === 'mongodb' && bulkOps.length > 0) {
+      await RankedDailyActivityModel.bulkWrite(bulkOps, { ordered: false });
+    }
   }
 
   private rankedDailyActivityId(userId: string, date: string): string {
@@ -1422,10 +1576,320 @@ export class DataStore {
         { upsert: true },
       );
     }
+    this.invalidateLeaderboardCache();
+  }
+
+  private rebuildUserIndexes(): void {
+    this.usersByUsernameLower.clear();
+    this.usersByEmailLower.clear();
+    const mentions: Array<{ id: string; username: string }> = [];
+    for (const user of this.users.values()) {
+      this.usersByUsernameLower.set(user.username.toLowerCase(), user);
+      if (user.email) {
+        this.usersByEmailLower.set(user.email.toLowerCase(), user);
+      }
+      mentions.push({ id: user.id, username: user.username });
+    }
+    this.cachedMentionUsers = mentions;
+    this.mentionUsersDirty = false;
+  }
+
+  private indexUser(user: UserRecord): void {
+    this.usersByUsernameLower.set(user.username.toLowerCase(), user);
+    if (user.email) {
+      this.usersByEmailLower.set(user.email.toLowerCase(), user);
+    }
+    this.mentionUsersDirty = true;
+  }
+
+  private invalidateLeaderboardCache(): void {
+    this.leaderboardCache.clear();
+    this.overallRankByUser.clear();
+  }
+
+  private scheduleWriteFlush(): void {
+    if (this.mode !== 'mongodb') return;
+    if (
+      this.pendingPublicMessages.length >= WRITE_BEHIND_MAX_BATCH ||
+      this.pendingUserIds.size >= WRITE_BEHIND_MAX_BATCH
+    ) {
+      if (this.writeFlushTimer) {
+        clearTimeout(this.writeFlushTimer);
+        this.writeFlushTimer = null;
+      }
+      void this.flushPendingWrites();
+      return;
+    }
+    if (this.writeFlushTimer) return;
+    this.writeFlushTimer = setTimeout(() => {
+      this.writeFlushTimer = null;
+      void this.flushPendingWrites();
+    }, WRITE_BEHIND_FLUSH_MS);
+    this.writeFlushTimer.unref?.();
+  }
+
+  async flushPendingWrites(): Promise<void> {
+    if (this.writeFlushTimer) {
+      clearTimeout(this.writeFlushTimer);
+      this.writeFlushTimer = null;
+    }
+    if (this.writeFlushPromise) {
+      await this.writeFlushPromise;
+    }
+    if (
+      this.mode !== 'mongodb' ||
+      (this.pendingPublicMessages.length === 0 &&
+        this.pendingUserIds.size === 0 &&
+        this.pendingRankedUpdates.size === 0)
+    ) {
+      return;
+    }
+
+    const runFlush = async () => {
+      const messagesBatch = this.pendingPublicMessages.splice(0);
+      const userIdsBatch = Array.from(this.pendingUserIds);
+      this.pendingUserIds.clear();
+      const rankedBatch = Array.from(this.pendingRankedUpdates.entries());
+      this.pendingRankedUpdates.clear();
+
+      const tasks: Array<Promise<unknown>> = [];
+
+      if (messagesBatch.length > 0) {
+        tasks.push(
+          PublicMessageModel.insertMany(
+            messagesBatch.map((message) => ({
+              ...message,
+              _id: message.id,
+              loungeDate: getPublicLoungeDateKey(new Date(message.createdAt)),
+            })),
+            { ordered: false },
+          ).catch((error: unknown) => {
+            if (
+              typeof error === 'object' &&
+              error !== null &&
+              'code' in error &&
+              error.code === 11000
+            ) {
+              return;
+            }
+            console.error('Failed to batch-archive public messages:', error);
+          }),
+        );
+      }
+
+      if (userIdsBatch.length > 0) {
+        const userOps = userIdsBatch
+          .map((id) => this.users.get(id))
+          .filter((user): user is UserRecord => Boolean(user))
+          .map((user) => {
+            const { filter, update } = createUserPersistenceUpdate(user);
+            return { updateOne: { filter, update, upsert: true } };
+          });
+        if (userOps.length > 0) {
+          tasks.push(
+            UserModel.bulkWrite(userOps, { ordered: false }).catch(
+              (error: unknown) => {
+                console.error('Failed to batch-persist users:', error);
+              },
+            ),
+          );
+        }
+      }
+
+      if (rankedBatch.length > 0) {
+        tasks.push(
+          RankedDailyActivityModel.bulkWrite(
+            rankedBatch.map(([id, entry]) => ({
+              updateOne: {
+                filter: { _id: id },
+                update: {
+                  $inc: {
+                    validPublicMessages: entry.validPublicMessagesInc,
+                    xpMessages: entry.xpMessagesInc,
+                    giftValueReceived: entry.giftValueReceivedInc,
+                  },
+                  $set: entry.snapshot,
+                  $setOnInsert: {
+                    userId: entry.userId,
+                    date: entry.date,
+                  },
+                },
+                upsert: true,
+              },
+            })),
+            { ordered: false },
+          ).catch((error: unknown) => {
+            console.error(
+              'Failed to batch-persist ranked daily activity:',
+              error,
+            );
+          }),
+        );
+      }
+
+      await Promise.all(tasks);
+    };
+
+    this.writeFlushPromise = runFlush().finally(() => {
+      this.writeFlushPromise = null;
+    });
+    await this.writeFlushPromise;
+  }
+
+  enqueuePublicMessageArchive(message: PublicMessage): void {
+    if (this.mode !== 'mongodb') return;
+    this.pendingPublicMessages.push(message);
+    this.scheduleWriteFlush();
+  }
+
+  async recordPublicMessageStats(
+    userId: string,
+    options: {
+      isValidMessage: boolean;
+      goldAward: number;
+      deferFlush?: boolean;
+    },
+  ): Promise<void> {
+    const user = this.users.get(userId);
+    if (!user) return;
+
+    const now = new Date();
+    const todayIso = now.toISOString();
+    const todayDate = todayIso.slice(0, 10);
+    const previousXp = user.experiencePoints ?? user.validMessages;
+    const previousValid = user.validMessages;
+
+    user.experiencePoints = previousXp + 1;
+    if (options.isValidMessage) {
+      user.validMessages += 1;
+    }
+    user.lastActiveAt = todayIso;
+
+    if (options.isValidMessage && options.goldAward > 0) {
+      if (user.goldLastEarnedDate !== todayDate) {
+        user.goldEarnedToday = 0;
+        user.goldMessageEarnedToday = 0;
+        user.goldLastEarnedDate = todayDate;
+      }
+      const allowance = this.getTierAllowance(user.rewardTier);
+      const remaining = Math.min(
+        Math.max(0, allowance.dailyGoldCap - user.goldEarnedToday),
+        Math.max(
+          0,
+          this.rewardConfig.dailyMessageGoldCap -
+            (user.goldMessageEarnedToday ?? 0),
+        ),
+      );
+      if (remaining > 0) {
+        const granted = Math.min(options.goldAward, remaining);
+        user.goldEarnedTotal = this.getGoldEarnedTotal(user) + granted;
+        user.gold += granted;
+        user.goldEarnedToday += granted;
+        user.goldMessageEarnedToday =
+          (user.goldMessageEarnedToday ?? 0) + granted;
+        user.rankingPoints += granted;
+        user.rewardTier = computeTierForPoints(
+          user.rankingPoints,
+          this.rewardConfig.tiers,
+        );
+      }
+    }
+
+    this.evaluateAchievements(user);
+    this.invalidateLeaderboardCache();
+
+    const validDelta = Math.max(0, user.validMessages - previousValid);
+    const xpDelta = Math.max(
+      0,
+      (user.experiencePoints ?? user.validMessages) - previousXp,
+    );
+    const dateKey = getUtcDateKey(now);
+    const rankedId = this.rankedDailyActivityId(user.id, dateKey);
+    let activity = this.rankedDailyActivity.get(rankedId);
+    if (!activity) {
+      activity = {
+        id: rankedId,
+        userId: user.id,
+        date: dateKey,
+        validPublicMessages: 0,
+        xpMessages: 0,
+        giftValueReceived: 0,
+        giftsReceivedTotal: this.giftsReceivedByUser.get(user.id) ?? 0,
+        likesReceivedTotal: user.likesReceived,
+        goldBalance: user.gold,
+        validMessagesTotal: user.validMessages,
+        experiencePointsTotal: user.experiencePoints ?? user.validMessages,
+      };
+      this.rankedDailyActivity.set(rankedId, activity);
+      const activities = this.rankedActivityByUser.get(user.id) ?? [];
+      activities.push(activity);
+      activities.sort((a, b) => a.date.localeCompare(b.date));
+      this.rankedActivityByUser.set(user.id, activities);
+    }
+    activity.validPublicMessages += validDelta;
+    activity.xpMessages += xpDelta;
+    activity.likesReceivedTotal = user.likesReceived;
+    activity.goldBalance = user.gold;
+    activity.validMessagesTotal = user.validMessages;
+    activity.experiencePointsTotal = user.experiencePoints ?? user.validMessages;
+
+    if (this.mode !== 'mongodb') return;
+
+    if (options.deferFlush) {
+      this.pendingUserIds.add(user.id);
+      const existingPending = this.pendingRankedUpdates.get(rankedId);
+      if (existingPending) {
+        existingPending.validPublicMessagesInc += validDelta;
+        existingPending.xpMessagesInc += xpDelta;
+        existingPending.snapshot = {
+          likesReceivedTotal: activity.likesReceivedTotal,
+          goldBalance: activity.goldBalance,
+          validMessagesTotal: activity.validMessagesTotal,
+          experiencePointsTotal: activity.experiencePointsTotal,
+          giftsReceivedTotal: activity.giftsReceivedTotal,
+        };
+      } else {
+        this.pendingRankedUpdates.set(rankedId, {
+          userId: user.id,
+          date: dateKey,
+          validPublicMessagesInc: validDelta,
+          xpMessagesInc: xpDelta,
+          giftValueReceivedInc: 0,
+          snapshot: {
+            likesReceivedTotal: activity.likesReceivedTotal,
+            goldBalance: activity.goldBalance,
+            validMessagesTotal: activity.validMessagesTotal,
+            experiencePointsTotal: activity.experiencePointsTotal,
+            giftsReceivedTotal: activity.giftsReceivedTotal,
+          },
+        });
+      }
+      this.scheduleWriteFlush();
+      return;
+    }
+
+    await Promise.all([
+      this.persistUser(user),
+      this.recordRankedActivity(
+        user,
+        { validPublicMessages: validDelta, xpMessages: xpDelta },
+        dateKey,
+      ),
+    ]);
   }
 
   private async persistUser(user: UserRecord): Promise<void> {
+    const existing = this.users.get(user.id);
     this.users.set(user.id, user);
+    if (!existing) {
+      this.indexUser(user);
+    } else if (
+      existing.username !== user.username ||
+      existing.email !== user.email
+    ) {
+      this.rebuildUserIndexes();
+    }
+    this.invalidateLeaderboardCache();
     if (this.mode === 'mongodb') {
       const { filter, update } = createUserPersistenceUpdate(user);
       await UserModel.updateOne(filter, update, { upsert: true });
@@ -1445,6 +1909,17 @@ export class DataStore {
   // --- Users ---
   getUserById(id: string): UserRecord | undefined {
     return this.users.get(id);
+  }
+
+  listMentionUsers(): Array<{ id: string; username: string }> {
+    if (this.mentionUsersDirty) {
+      this.cachedMentionUsers = Array.from(this.users.values(), (user) => ({
+        id: user.id,
+        username: user.username,
+      }));
+      this.mentionUsersDirty = false;
+    }
+    return this.cachedMentionUsers;
   }
 
   registerGuestSession(guest: PublicUserSummary): void {
@@ -1485,32 +1960,19 @@ export class DataStore {
   }
 
   getUserByUsername(username: string): UserRecord | undefined {
-    const target = username.trim().toLowerCase();
-    for (const user of this.users.values()) {
-      if (user.username.toLowerCase() === target) return user;
-    }
-    return undefined;
+    return this.usersByUsernameLower.get(username.trim().toLowerCase());
   }
 
   getUserByEmail(email: string): UserRecord | undefined {
-    const target = email.trim().toLowerCase();
-    for (const user of this.users.values()) {
-      if (user.email?.toLowerCase() === target) return user;
-    }
-    return undefined;
+    return this.usersByEmailLower.get(email.trim().toLowerCase());
   }
 
   getUserByIdentifier(identifier: string): UserRecord | undefined {
     const target = identifier.trim().toLowerCase();
-    for (const user of this.users.values()) {
-      if (
-        user.username.toLowerCase() === target ||
-        user.email?.toLowerCase() === target
-      ) {
-        return user;
-      }
-    }
-    return undefined;
+    return (
+      this.usersByUsernameLower.get(target) ??
+      this.usersByEmailLower.get(target)
+    );
   }
 
   listUsers(): UserRecord[] {
@@ -1762,6 +2224,8 @@ export class DataStore {
     }
 
     this.users.delete(userId);
+    this.rebuildUserIndexes();
+    this.invalidateLeaderboardCache();
     for (const [recipientId, count] of removedGiftCounts) {
       const receivedCount = Math.max(
         0,
@@ -2922,7 +3386,7 @@ export class DataStore {
 
       results.push({
         conversationId: conv.id,
-        peer: structuredClone(peerSummary),
+        peer: peerSummary,
         unreadCount: conv.unreadCounts[userId] ?? 0,
         lastMessageText: lastMsg ? lastMsg.text : 'No messages yet',
         lastMessageAt: lastMsg ? lastMsg.createdAt : conv.updatedAt,
@@ -3696,17 +4160,51 @@ export class DataStore {
       .map((entry, index) => ({ rank: index + 1, ...entry }));
   }
 
+  async getOverallRankForUser(
+    userId: string,
+    referenceDate = new Date(),
+  ): Promise<number | null> {
+    const cacheKey = `overall:all_time:${getUtcDateKey(referenceDate)}`;
+    const cached = this.leaderboardCache.get(cacheKey);
+    if (!cached || cached.expiresAt <= Date.now()) {
+      await this.getLeaderboard('overall', 'all_time', referenceDate);
+    }
+    return this.overallRankByUser.get(userId) ?? null;
+  }
+
   // --- Leaderboards ---
   async getLeaderboard(
     category: LeaderboardCategory,
     period: LeaderboardPeriod,
     referenceDate = new Date(),
-  ) {
+  ): Promise<LeaderboardRow[]> {
+    const cacheKey = `${category}:${period}:${getUtcDateKey(referenceDate)}`;
+    const cached = this.leaderboardCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.rows;
+    }
+
+    let rows: LeaderboardRow[];
     if (category === 'overall') {
-      return this.getOverallLeaderboard(period, referenceDate);
+      rows = await this.getOverallLeaderboard(period, referenceDate);
+      if (period === 'all_time') {
+        this.overallRankByUser = new Map(
+          rows.map((entry) => [entry.user.id, entry.rank]),
+        );
+      }
+      this.leaderboardCache.set(cacheKey, {
+        expiresAt: Date.now() + LEADERBOARD_CACHE_TTL_MS,
+        rows,
+      });
+      return rows;
     }
     if (category === 'ranked') {
-      return this.getRankedLeaderboard(period, referenceDate);
+      rows = await this.getRankedLeaderboard(period, referenceDate);
+      this.leaderboardCache.set(cacheKey, {
+        expiresAt: Date.now() + LEADERBOARD_CACHE_TTL_MS,
+        rows,
+      });
+      return rows;
     }
 
     const factor = period === 'weekly' ? 0.22 : period === 'monthly' ? 0.55 : 1;
@@ -3744,7 +4242,7 @@ export class DataStore {
       }
     };
 
-    const rows = this.listUsers()
+    rows = this.listUsers()
       .filter((u) => u.status !== 'banned')
       .map((u) => {
         const base = getRawMetric(u);
@@ -3786,6 +4284,10 @@ export class DataStore {
         ...entry,
       }));
 
+    this.leaderboardCache.set(cacheKey, {
+      expiresAt: Date.now() + LEADERBOARD_CACHE_TTL_MS,
+      rows,
+    });
     return rows;
   }
 }

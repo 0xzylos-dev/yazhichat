@@ -25,6 +25,7 @@ import {
   MessageCircle,
   MessageSquare,
   Plus,
+  RefreshCw,
   Settings,
   Shield,
   Sparkles,
@@ -37,24 +38,86 @@ import {
 } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { createPortal } from 'react-dom';
-import { AuthGate } from './components/AuthGate';
-import { CommunityFeedView } from './components/CommunityFeedView';
-import { QueryCenterView } from './components/QueryCenterView';
-import { MaintenanceScreen } from './components/MaintenanceScreen';
-import { LeaderboardsView } from './components/LeaderboardsView';
-import { PrivateMessagesView } from './components/PrivateMessagesView';
-import { ProfileView, type ProfileQuickAction } from './components/ProfileView';
+import type { ProfileQuickAction } from './components/ProfileView';
 import { ProfileAvatarLink } from './components/ProfileAvatarLink';
-import { ReportModal } from './components/ReportModal';
-import { ReportsInboxView } from './components/ReportsInboxView';
-import { RewardsView } from './components/RewardsView';
-import { FmRadioPanel } from './components/FmRadioPanel';
 import { RoleBadge, UserAvatar } from './components/RoleBadge';
 import yazhiChatLogo from './assets/yazhichat-logo.svg';
-import { StaffConsoleView } from './components/StaffConsoleView';
-import { PublicChatView } from './components/PublicChatView';
-import { StaffLoungeView } from './components/StaffLoungeView';
-import { TemporaryAccessScreen } from './components/TemporaryAccessScreen';
+
+const AuthGate = lazy(() =>
+  import('./components/AuthGate').then(({ AuthGate: component }) => ({
+    default: component,
+  })),
+);
+const CommunityFeedView = lazy(() =>
+  import('./components/CommunityFeedView').then(
+    ({ CommunityFeedView: component }) => ({ default: component }),
+  ),
+);
+const QueryCenterView = lazy(() =>
+  import('./components/QueryCenterView').then(
+    ({ QueryCenterView: component }) => ({ default: component }),
+  ),
+);
+const MaintenanceScreen = lazy(() =>
+  import('./components/MaintenanceScreen').then(
+    ({ MaintenanceScreen: component }) => ({ default: component }),
+  ),
+);
+const LeaderboardsView = lazy(() =>
+  import('./components/LeaderboardsView').then(
+    ({ LeaderboardsView: component }) => ({ default: component }),
+  ),
+);
+const PrivateMessagesView = lazy(() =>
+  import('./components/PrivateMessagesView').then(
+    ({ PrivateMessagesView: component }) => ({ default: component }),
+  ),
+);
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then(({ ProfileView: component }) => ({
+    default: component,
+  })),
+);
+const ReportModal = lazy(() =>
+  import('./components/ReportModal').then(({ ReportModal: component }) => ({
+    default: component,
+  })),
+);
+const ReportsInboxView = lazy(() =>
+  import('./components/ReportsInboxView').then(
+    ({ ReportsInboxView: component }) => ({ default: component }),
+  ),
+);
+const RewardsView = lazy(() =>
+  import('./components/RewardsView').then(({ RewardsView: component }) => ({
+    default: component,
+  })),
+);
+const FmRadioPanel = lazy(() =>
+  import('./components/FmRadioPanel').then(({ FmRadioPanel: component }) => ({
+    default: component,
+  })),
+);
+const StaffConsoleView = lazy(() =>
+  import('./components/StaffConsoleView').then(
+    ({ StaffConsoleView: component }) => ({ default: component }),
+  ),
+);
+const PublicChatView = lazy(() =>
+  import('./components/PublicChatView').then(
+    ({ PublicChatView: component }) => ({ default: component }),
+  ),
+);
+const StaffLoungeView = lazy(() =>
+  import('./components/StaffLoungeView').then(
+    ({ StaffLoungeView: component }) => ({ default: component }),
+  ),
+);
+const TemporaryAccessScreen = lazy(() =>
+  import('./components/TemporaryAccessScreen').then(
+    ({ TemporaryAccessScreen: component }) => ({ default: component }),
+  ),
+);
 import {
   apiRequest,
   getSocketBaseUrl,
@@ -100,7 +163,7 @@ const ChatMediaPlaybackControls = lazy(() =>
 const STORAGE_KEY = 'yazhichat_session_v1';
 const NOTIFICATION_STORAGE_PREFIX = 'yazhichat_notifications_v1:';
 const NOTIFICATION_RETENTION_MS = 24 * 60 * 60 * 1000;
-const WELCOME_RULES_SECONDS = 15;
+const WELCOME_RULES_SECONDS = 5;
 const ALLOW_EARLY_WELCOME_RULES_DISMISSAL = true;
 const COMMUNITY_RULES = [
   {
@@ -317,7 +380,11 @@ const DEFAULT_SITE_SETTINGS: SiteSettingsData = {
 export function App() {
   const [session, setSession] = useState<SessionState | null>(null);
   const [fmRadioOpen, setFmRadioOpen] = useState(false);
-  const openFmRadio = useCallback(() => setFmRadioOpen(true), []);
+  const [fmRadioMounted, setFmRadioMounted] = useState(false);
+  const openFmRadio = useCallback(() => {
+    setFmRadioMounted(true);
+    setFmRadioOpen(true);
+  }, []);
   const closeFmRadio = useCallback(() => setFmRadioOpen(false), []);
   const [temporaryAccess, setTemporaryAccess] =
     useState<TemporaryAccessInfo | null>(() => readTemporaryAccessInfo());
@@ -380,6 +447,8 @@ export function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const notificationItemsRef = useRef<NotificationItem[]>([]);
   notificationItemsRef.current = notifications;
+  const skipNextNotificationSyncRef = useRef(false);
+  const notificationSyncInFlightRef = useRef(false);
   const notificationCenterItems = notifications.filter((item) =>
     NOTIFICATION_CENTER_CATEGORIES.has(item.category),
   );
@@ -420,6 +489,7 @@ export function App() {
   const [socket, setSocket] = useState<Socket | null>(null);
   const [openReportsCount, setOpenReportsCount] = useState(0);
   const [reportsOpen, setReportsOpen] = useState(false);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const [queryUnreadCount, setQueryUnreadCount] = useState(0);
   const [communityUnread, setCommunityUnread] = useState({
     friends_wall: 0,
@@ -809,11 +879,21 @@ export function App() {
   useEffect(() => {
     if (!sessionToken) return;
     void refreshCommunityUnread();
-    const intervalId = window.setInterval(
-      () => void refreshCommunityUnread(),
-      30_000,
-    );
-    return () => window.clearInterval(intervalId);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshCommunityUnread();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshCommunityUnread();
+      }
+    }, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(intervalId);
+    };
   }, [refreshCommunityUnread, sessionToken]);
 
   const refreshRewardNotifications = useCallback(async () => {
@@ -867,11 +947,21 @@ export function App() {
     }
 
     void refreshRewardNotifications();
-    const intervalId = window.setInterval(
-      () => void refreshRewardNotifications(),
-      30_000,
-    );
-    return () => window.clearInterval(intervalId);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshRewardNotifications();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshRewardNotifications();
+      }
+    }, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(intervalId);
+    };
   }, [refreshRewardNotifications, sessionToken]);
 
   useEffect(() => {
@@ -880,11 +970,21 @@ export function App() {
       return;
     }
     void refreshQueryUnreadCount();
-    const intervalId = window.setInterval(
-      () => void refreshQueryUnreadCount(),
-      30_000,
-    );
-    return () => window.clearInterval(intervalId);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshQueryUnreadCount();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshQueryUnreadCount();
+      }
+    }, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(intervalId);
+    };
   }, [refreshQueryUnreadCount, sessionToken]);
 
   useEffect(() => {
@@ -1149,52 +1249,68 @@ export function App() {
     }
   }, [notifications, session?.user.id]);
 
+  const syncNotificationsWithServer = useCallback(async () => {
+    const token = session?.token;
+    if (!token || notificationSyncInFlightRef.current) return;
+    notificationSyncInFlightRef.current = true;
+    try {
+      const currentItems = mergeNotificationHistory(
+        notificationItemsRef.current,
+        [],
+      );
+      const response = await apiRequest<{ notifications: unknown[] }>(
+        '/api/notifications/sync',
+        {
+          method: 'POST',
+          token,
+          body: { notifications: currentItems },
+        },
+      );
+      if (!Array.isArray(response.notifications)) return;
+      const remoteItems = response.notifications.filter(isNotificationItem);
+      const merged = mergeNotificationHistory(currentItems, remoteItems);
+      if (
+        JSON.stringify(merged) !==
+        JSON.stringify(notificationItemsRef.current)
+      ) {
+        skipNextNotificationSyncRef.current = true;
+        notificationItemsRef.current = merged;
+        setNotifications(merged);
+      }
+    } catch (error) {
+      console.error('Unable to sync notification history.', error);
+    } finally {
+      notificationSyncInFlightRef.current = false;
+    }
+  }, [session?.token]);
+
   useEffect(() => {
     if (!session?.token) return;
-    let active = true;
-    let syncing = false;
-    const syncNotifications = async () => {
-      if (syncing) return;
-      syncing = true;
-      try {
-        const currentItems = mergeNotificationHistory(
-          notificationItemsRef.current,
-          [],
-        );
-        const response = await apiRequest<{ notifications: unknown[] }>(
-          '/api/notifications/sync',
-          {
-            method: 'POST',
-            token: session.token,
-            body: { notifications: currentItems },
-          },
-        );
-        if (!active || !Array.isArray(response.notifications)) return;
-        const remoteItems = response.notifications.filter(isNotificationItem);
-        const merged = mergeNotificationHistory(currentItems, remoteItems);
-        if (
-          JSON.stringify(merged) !==
-          JSON.stringify(notificationItemsRef.current)
-        ) {
-          notificationItemsRef.current = merged;
-          setNotifications(merged);
-        }
-      } catch (error) {
-        console.error('Unable to sync notification history.', error);
-      } finally {
-        syncing = false;
-      }
-    };
+    void syncNotificationsWithServer();
+  }, [session?.token, syncNotificationsWithServer]);
 
-    void syncNotifications();
-    const timer = notificationsOpen
-      ? window.setInterval(() => void syncNotifications(), 10_000)
-      : undefined;
-    return () => {
-      active = false;
-      if (timer !== undefined) window.clearInterval(timer);
-    };
-  }, [session?.token, notifications, notificationsOpen]);
+  useEffect(() => {
+    if (!session?.token || !notificationsOpen) return;
+    void syncNotificationsWithServer();
+    const timer = window.setInterval(
+      () => void syncNotificationsWithServer(),
+      30_000,
+    );
+    return () => window.clearInterval(timer);
+  }, [notificationsOpen, session?.token, syncNotificationsWithServer]);
+
+  useEffect(() => {
+    if (!session?.token) return;
+    if (skipNextNotificationSyncRef.current) {
+      skipNextNotificationSyncRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(
+      () => void syncNotificationsWithServer(),
+      900,
+    );
+    return () => window.clearTimeout(timer);
+  }, [notifications, session?.token, syncNotificationsWithServer]);
 
   useEffect(() => {
     const nextExpiry = notifications
@@ -1221,10 +1337,6 @@ export function App() {
 
   // Restore saved session if still valid
   useEffect(() => {
-    apiRequest<{ status: string }>('/api/health/live')
-      .then(() => setApiOnline(true))
-      .catch(() => setApiOnline(false));
-
     const saved = localStorage.getItem(STORAGE_KEY);
     if (!saved) return;
     try {
@@ -1288,17 +1400,36 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [mutedStatus, mutedUntil, mutedUserId]);
 
-  // Load public bootstrap data + user directory
+  // Check lightweight site-status immediately pre-auth; fetch bootstrap + directory only when authenticated
   useEffect(() => {
+    let active = true;
+    if (!session?.user.id) {
+      setMessages([]);
+      setOnlineUsers([]);
+      setAllUsers([]);
+      apiRequest<{ siteSettings: SiteSettingsData }>('/api/chat/site-status')
+        .then((status) => {
+          if (!active) return;
+          setSiteSettings(status.siteSettings);
+          setSiteSettingsLoaded(true);
+          setApiOnline(true);
+        })
+        .catch(() => {
+          if (!active) return;
+          setApiOnline(false);
+          setSiteSettingsLoaded(true);
+        });
+      return () => {
+        active = false;
+      };
+    }
+
     apiRequest<{
-      messages: PublicMessage[];
-      onlineUsers: OnlineUserPresence[];
       siteSettings: SiteSettingsData;
       stickers: StickerPackItem[];
-    }>('/api/chat/bootstrap')
+    }>('/api/chat/bootstrap?includeMessages=0&includePresence=0')
       .then((boot) => {
-        setMessages(boot.messages);
-        setOnlineUsers(boot.onlineUsers);
+        if (!active) return;
         setSiteSettings(boot.siteSettings);
         setSiteSettingsLoaded(true);
         setStickers(boot.stickers);
@@ -1307,11 +1438,19 @@ export function App() {
           setAllUsers([]);
         } else {
           void apiRequest<{ users: PublicUserSummary[] }>('/api/users')
-            .then((response) => setAllUsers(response.users))
+            .then((response) => {
+              if (active) setAllUsers(response.users);
+            })
             .catch(() => undefined);
         }
       })
-      .catch(() => setSiteSettingsLoaded(true));
+      .catch(() => {
+        if (active) setSiteSettingsLoaded(true);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [session?.user.id]);
 
   // Socket.IO realtime connection tied to current session token
@@ -1324,14 +1463,18 @@ export function App() {
       auth: { token: session.token },
     });
     let kickNoticeShown = false;
+    let hasConnectedOnce = false;
     setSocket(nextSocket);
 
     nextSocket.on('connect', () => {
       setSocketOnline(true);
-      void refreshFriendRequests();
-      void refreshOpenReportsCount();
-      void refreshMyReportOutcomes();
-      void refreshQueryUnreadCount();
+      if (hasConnectedOnce) {
+        void refreshFriendRequests();
+        void refreshOpenReportsCount();
+        void refreshMyReportOutcomes();
+        void refreshQueryUnreadCount();
+      }
+      hasConnectedOnce = true;
     });
     nextSocket.on('disconnect', (reason) => {
       setSocketOnline(false);
@@ -2235,14 +2378,22 @@ export function App() {
 
   if (temporaryAccess) {
     return (
-      <TemporaryAccessScreen
-        access={temporaryAccess}
-        onReturnToSignIn={clearTemporaryAccess}
-      />
+      <Suspense
+        fallback={
+          <main className="site-status-loading" aria-live="polite">
+            Loading YazhiChat…
+          </main>
+        }
+      >
+        <TemporaryAccessScreen
+          access={temporaryAccess}
+          onReturnToSignIn={clearTemporaryAccess}
+        />
+      </Suspense>
     );
   }
 
-  if (!siteSettingsLoaded) {
+  if (!siteSettingsLoaded && session) {
     return (
       <main className="site-status-loading" aria-live="polite">
         Checking YazhiChat status…
@@ -2258,30 +2409,56 @@ export function App() {
     ? `${queryUnreadCount} unanswered quer${queryUnreadCount === 1 ? 'y' : 'ies'}`
     : `${queryUnreadCount} new repl${queryUnreadCount === 1 ? 'y' : 'ies'}`;
   if (siteSettings.maintenanceMode && !(isStaff && session?.staffRoomAccess)) {
-    return <MaintenanceScreen onAuthenticated={handleStaffRoomAuthenticated} />;
+    return (
+      <Suspense
+        fallback={
+          <main className="site-status-loading" aria-live="polite">
+            Loading YazhiChat…
+          </main>
+        }
+      >
+        <MaintenanceScreen onAuthenticated={handleStaffRoomAuthenticated} />
+      </Suspense>
+    );
   }
 
   if (siteSettings.maintenanceMode && session && isStaff) {
     return (
       <main className="staff-room-maintenance-shell">
-        <StaffLoungeView
-          session={session}
-          socket={socket}
-          onLeave={handleLogout}
-          leaveLabel="Sign out"
-          onDisableMaintenance={
-            session.user.role === 'OWNER'
-              ? () => void disableMaintenanceMode()
-              : undefined
+        <Suspense
+          fallback={
+            <div className="site-status-loading" aria-live="polite">
+              Loading Staff Lounge…
+            </div>
           }
-        />
+        >
+          <StaffLoungeView
+            session={session}
+            socket={socket}
+            onLeave={handleLogout}
+            leaveLabel="Sign out"
+            onDisableMaintenance={
+              session.user.role === 'OWNER'
+                ? () => void disableMaintenanceMode()
+                : undefined
+            }
+          />
+        </Suspense>
       </main>
     );
   }
 
   if (!session) {
     return (
-      <AuthGate onAuthenticated={handleAuthenticated} apiOnline={apiOnline} />
+      <Suspense
+        fallback={
+          <main className="site-status-loading" aria-live="polite">
+            Loading YazhiChat…
+          </main>
+        }
+      >
+        <AuthGate onAuthenticated={handleAuthenticated} apiOnline={apiOnline} />
+      </Suspense>
     );
   }
 
@@ -2323,63 +2500,70 @@ export function App() {
               </button>
             </header>
             <div className="nav-drawer-page-content">
-              {navDrawerPage === 'rewards' && (
-                <RewardsView
-                  session={session}
-                  onUserUpdated={(user, tier) => handleUserUpdated(user, tier)}
-                  onRewardsViewed={() => void markRewardNotificationsViewed()}
-                  onNotify={notify}
-                />
-              )}
-              {navDrawerPage === 'friends_wall' && (
-                <CommunityFeedView
-                  key="nav-friends-wall"
-                  feed="friends_wall"
-                  session={session}
-                  onNotify={notify}
-                  onFeedRead={handleCommunityFeedRead}
-                  onOpenProfile={(uid) => {
-                    setProfileTargetId(uid);
-                    setPage('profile');
-                    collapseNavShortcuts();
-                  }}
-                  socket={socket}
-                />
-              )}
-              {navDrawerPage === 'news' && (
-                <CommunityFeedView
-                  key="nav-news"
-                  feed="news"
-                  session={session}
-                  onNotify={notify}
-                  onFeedRead={handleCommunityFeedRead}
-                  onOpenProfile={(uid) => {
-                    setProfileTargetId(uid);
-                    setPage('profile');
-                    collapseNavShortcuts();
-                  }}
-                  socket={socket}
-                />
-              )}
-              {navDrawerPage === 'query-inbox' && isQueryStaff && (
-                <QueryCenterView
-                  mode="inbox"
-                  session={session}
-                  onNotify={notify}
-                  socket={socket}
-                  inDrawer
-                />
-              )}
-              {navDrawerPage === 'raise-query' && !isQueryStaff && (
-                <QueryCenterView
-                  mode="sender"
-                  session={session}
-                  onNotify={notify}
-                  onSenderQueriesRead={handleSenderQueriesRead}
-                  socket={socket}
-                  inDrawer
-                />
-              )}
+              <Suspense
+                fallback={
+                  <div className="site-status-loading" aria-live="polite">
+                    Loading…
+                  </div>
+                }
+              >
+                {navDrawerPage === 'rewards' && (
+                  <RewardsView
+                    session={session}
+                    onUserUpdated={(user, tier) => handleUserUpdated(user, tier)}
+                    onRewardsViewed={() => void markRewardNotificationsViewed()}
+                    onNotify={notify}
+                  />
+                )}
+                {navDrawerPage === 'friends_wall' && (
+                  <CommunityFeedView
+                    key="nav-friends-wall"
+                    feed="friends_wall"
+                    session={session}
+                    onNotify={notify}
+                    onFeedRead={handleCommunityFeedRead}
+                    onOpenProfile={(uid) => {
+                      setProfileTargetId(uid);
+                      setPage('profile');
+                      collapseNavShortcuts();
+                    }}
+                    socket={socket}
+                  />
+                )}
+                {navDrawerPage === 'news' && (
+                  <CommunityFeedView
+                    key="nav-news"
+                    feed="news"
+                    session={session}
+                    onNotify={notify}
+                    onFeedRead={handleCommunityFeedRead}
+                    onOpenProfile={(uid) => {
+                      setProfileTargetId(uid);
+                      setPage('profile');
+                      collapseNavShortcuts();
+                    }}
+                    socket={socket}
+                  />
+                )}
+                {navDrawerPage === 'query-inbox' && isQueryStaff && (
+                  <QueryCenterView
+                    mode="inbox"
+                    session={session}
+                    onNotify={notify}
+                    socket={socket}
+                    inDrawer
+                  />
+                )}
+                {navDrawerPage === 'raise-query' && !isQueryStaff && (
+                  <QueryCenterView
+                    mode="sender"
+                    session={session}
+                    onNotify={notify}
+                    onSenderQueriesRead={handleSenderQueriesRead}
+                    socket={socket}
+                    inDrawer
+                  />
+                )}
               {navDrawerPage === 'premium' && (
                 <section className="page-scroll">
                   <div className="page-container">
@@ -2396,6 +2580,7 @@ export function App() {
                   </div>
                 </section>
               )}
+              </Suspense>
             </div>
           </div>
         ) : (
@@ -2689,6 +2874,20 @@ export function App() {
           </div>
 
           <div className="topbar-right">
+            <button
+              type="button"
+              className={`icon-btn topbar-action-btn topbar-refresh-btn${manualRefreshing ? ' is-refreshing' : ''}`}
+              disabled={manualRefreshing}
+              onClick={() => {
+                if (manualRefreshing) return;
+                setManualRefreshing(true);
+                window.location.reload();
+              }}
+              title="Reload app"
+              aria-label="Reload app"
+            >
+              <RefreshCw size={24} />
+            </button>
             {isStaff && (
               <button
                 type="button"
@@ -2706,7 +2905,7 @@ export function App() {
                 }
                 aria-expanded={reportsOpen}
               >
-                <Flag size={23} />
+                <Flag size={24} />
                 {openReportsCount > 0 && (
                   <span className="reports-count-dot" aria-hidden="true">
                     {openReportsCount > 99 ? '99+' : openReportsCount}
@@ -2733,7 +2932,7 @@ export function App() {
               }
               aria-current={page === 'pm' ? 'page' : undefined}
             >
-              <MessageCircle size={21} />
+              <MessageCircle size={24} />
               {session.unreadPmCount > 0 && (
                 <span className="topbar-notification-badge">
                   {Math.min(9, session.unreadPmCount)}
@@ -2768,7 +2967,7 @@ export function App() {
                   aria-expanded={friendRequestsOpen}
                   aria-haspopup="dialog"
                 >
-                  <UserPlus size={21} />
+                  <UserPlus size={24} />
                   {pendingFriendRequests > 0 && (
                     <span className="topbar-notification-badge">
                       {Math.min(9, pendingFriendRequests)}
@@ -2805,7 +3004,7 @@ export function App() {
                 aria-expanded={notificationsOpen}
                 aria-haspopup="dialog"
               >
-                <Bell size={22} />
+                <Bell size={24} />
                 {unreadNotificationCount > 0 && (
                   <span className="topbar-notification-badge">
                     {Math.min(9, unreadNotificationCount)}
@@ -2908,6 +3107,13 @@ export function App() {
           </div>
         </header>
 
+        <Suspense
+          fallback={
+            <div className="site-status-loading" aria-live="polite">
+              Loading view…
+            </div>
+          }
+        >
         {page === 'chat' && (
           <PublicChatView
             session={session}
@@ -3081,6 +3287,7 @@ export function App() {
             }}
           />
         )}
+        </Suspense>
       </main>
 
       {welcomeRulesMode &&
@@ -3158,11 +3365,12 @@ export function App() {
                 </p>
               </header>
               <div className="welcome-rules-illustration-viewport">
-                <iframe
-                  className="welcome-rules-illustration"
-                  src="https://lottie.host/embed/61961b99-a03f-4f93-8280-3792062a50c1/8YF5HoTdKi.lottie"
-                  title="YazhiChat welcome animation"
-                  loading="eager"
+                <img
+                  src="/illustration/oho_welcomes.png"
+                  alt="YazhiChat welcome illustration"
+                  className="welcome-rules-illustration-img"
+                  decoding="async"
+                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                 />
               </div>
               {welcomeRulesMode === 'login' && (
@@ -3207,17 +3415,25 @@ export function App() {
               aria-modal="true"
               aria-labelledby="reports-inbox-title"
             >
-              <ReportsInboxView
-                session={session}
-                socket={socket}
-                onNotify={notify}
-                onClose={() => setReportsOpen(false)}
-                onOpenProfile={(userId) => {
-                  setReportsOpen(false);
-                  setProfileTargetId(userId);
-                  setPage('profile');
-                }}
-              />
+              <Suspense
+                fallback={
+                  <div className="site-status-loading" aria-live="polite">
+                    Loading reports…
+                  </div>
+                }
+              >
+                <ReportsInboxView
+                  session={session}
+                  socket={socket}
+                  onNotify={notify}
+                  onClose={() => setReportsOpen(false)}
+                  onOpenProfile={(userId) => {
+                    setReportsOpen(false);
+                    setProfileTargetId(userId);
+                    setPage('profile');
+                  }}
+                />
+              </Suspense>
             </aside>
           </>,
           document.body,
@@ -3653,36 +3869,36 @@ export function App() {
 
       <Suspense fallback={null}>
         <ChatMediaPlaybackControls />
+        {fmRadioMounted && (
+          <FmRadioPanel
+            session={session}
+            open={fmRadioOpen}
+            onClose={closeFmRadio}
+            onNotify={notify}
+          />
+        )}
+        {reportTargetMsg ? (
+          <ReportModal
+            session={session}
+            message={reportTargetMsg}
+            onClose={() => {
+              setReportTargetMsg(null);
+              setReportTargetUser(null);
+            }}
+            onSubmitted={(msg) => notify(msg)}
+          />
+        ) : reportTargetUser ? (
+          <ReportModal
+            session={session}
+            targetUser={reportTargetUser}
+            onClose={() => {
+              setReportTargetMsg(null);
+              setReportTargetUser(null);
+            }}
+            onSubmitted={(msg) => notify(msg)}
+          />
+        ) : null}
       </Suspense>
-
-      <FmRadioPanel
-        session={session}
-        open={fmRadioOpen}
-        onClose={closeFmRadio}
-        onNotify={notify}
-      />
-
-      {reportTargetMsg ? (
-        <ReportModal
-          session={session}
-          message={reportTargetMsg}
-          onClose={() => {
-            setReportTargetMsg(null);
-            setReportTargetUser(null);
-          }}
-          onSubmitted={(msg) => notify(msg)}
-        />
-      ) : reportTargetUser ? (
-        <ReportModal
-          session={session}
-          targetUser={reportTargetUser}
-          onClose={() => {
-            setReportTargetMsg(null);
-            setReportTargetUser(null);
-          }}
-          onSubmitted={(msg) => notify(msg)}
-        />
-      ) : null}
     </div>
   );
 }

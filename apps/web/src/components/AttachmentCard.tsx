@@ -8,18 +8,22 @@ import { startChatMedia, type ChatMediaKind } from '../lib/chatMediaPlayback';
 export function AttachmentCard({
   attachment,
   stickers = [],
+  stickersById,
   inline = false,
   onStickerClick,
 }: {
   attachment: MessageAttachment;
   stickers?: StickerPackItem[];
+  stickersById?: ReadonlyMap<string, StickerPackItem>;
   inline?: boolean;
   onStickerClick?: () => void;
 }) {
   const stickerUrl =
     attachment.stickerId && attachment.kind === 'sticker'
-      ? (stickers.find((sticker) => sticker.id === attachment.stickerId)?.url ??
-        attachment.url)
+      ? ((stickersById
+          ? stickersById.get(attachment.stickerId)?.url
+          : stickers.find((sticker) => sticker.id === attachment.stickerId)
+              ?.url) ?? attachment.url)
       : attachment.url;
   const fileMediaKind = getFileMediaKind(attachment.mimeType, attachment.url);
   const [imageOpen, setImageOpen] = useState(false);

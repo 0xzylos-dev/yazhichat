@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -6,6 +6,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { config, isR2Configured } from '../config.js';
 
 export const MAX_PUBLIC_IMAGE_BYTES = 1.5 * 1024 * 1024;
@@ -661,4 +662,164 @@ export async function deleteStoredPublicImage(
   }
 
   await unlink(join(localImageDirectory, `${id}.${imageExtensions[mimeType]}`));
+}
+
+export type PresignedUploadScope =
+  | 'public_chat'
+  | 'community_feed'
+  | 'avatar'
+  | 'profile_background'
+  | 'bgm';
+
+export interface PresignedUploadTokenPayload {
+  id: string;
+  ownerId: string;
+  scope: PresignedUploadScope;
+  objectKey: string;
+  publicUrl: string;
+  mimeType: string;
+  sizeBytes: number;
+  exp: number;
+}
+
+const PRESIGN_TTL_SECONDS = 300;
+const COMMIT_TOKEN_TTL_MS = 10 * 60 * 1000;
+
+function resolveObjectKeyForScope(
+  scope: PresignedUploadScope,
+  id: string,
+  mimeType: string,
+): string | null {
+  switch (scope) {
+    case 'public_chat':
+    case 'community_feed': {
+      if (!isPublicChatMediaMimeType(mimeType)) return null;
+      return `public-chat/${id}.${publicChatMediaExtensions[mimeType]}`;
+    }
+    case 'avatar': {
+      if (!isPublicImageMimeType(mimeType)) return null;
+      return `profile-avatars/${id}.${imageExtensions[mimeType]}`;
+    }
+    case 'profile_background': {
+      if (!isProfileBackgroundMimeType(mimeType)) return null;
+      return `profile-backgrounds/${id}.${profileBackgroundExtensions[mimeType]}`;
+    }
+    case 'bgm': {
+      if (!isProfileBgmMimeType(mimeType)) return null;
+      return `profile-bgm/${id}.${profileBgmExtensions[mimeType]}`;
+    }
+  }
+}
+
+export function signUploadCommitToken(
+  payload: Omit<PresignedUploadTokenPayload, 'exp'>,
+): string {
+  const fullPayload: PresignedUploadTokenPayload = {
+    ...payload,
+    exp: Date.now() + COMMIT_TOKEN_TTL_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString(
+    'base64url',
+  );
+  const sig = createHmac('sha256', config.SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyUploadCommitToken(
+  token: string,
+): PresignedUploadTokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = createHmac('sha256', config.SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (
+    sigBuf.length !== expectedBuf.length ||
+    !timingSafeEqual(sigBuf, expectedBuf)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8'),
+    ) as PresignedUploadTokenPayload;
+    if (
+      !parsed ||
+      typeof parsed.id !== 'string' ||
+      typeof parsed.ownerId !== 'string' ||
+      typeof parsed.objectKey !== 'string' ||
+      typeof parsed.publicUrl !== 'string' ||
+      typeof parsed.mimeType !== 'string' ||
+      typeof parsed.sizeBytes !== 'number' ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp < Date.now()
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function createPresignedR2Upload(options: {
+  ownerId: string;
+  scope: PresignedUploadScope;
+  mimeType: string;
+  sizeBytes: number;
+}): Promise<{
+  id: string;
+  objectKey: string;
+  uploadUrl: string;
+  publicUrl: string;
+  commitToken: string;
+} | null> {
+  if (!r2Client || !config.R2_BUCKET_NAME) {
+    return null;
+  }
+  const id = randomUUID();
+  const objectKey = resolveObjectKeyForScope(
+    options.scope,
+    id,
+    options.mimeType,
+  );
+  if (!objectKey) return null;
+
+  const command = new PutObjectCommand({
+    Bucket: config.R2_BUCKET_NAME,
+    Key: objectKey,
+    ContentType: options.mimeType,
+    ContentLength: options.sizeBytes,
+    CacheControl: 'public, max-age=31536000, immutable',
+  });
+  const uploadUrl = await getSignedUrl(
+    r2Client as unknown as Parameters<typeof getSignedUrl>[0],
+    command as unknown as Parameters<typeof getSignedUrl>[1],
+    {
+      expiresIn: PRESIGN_TTL_SECONDS,
+    },
+  );
+  const publicUrl = `${config.R2_PUBLIC_BASE_URL.replace(/\/+$/, '')}/${objectKey}`;
+  const commitToken = signUploadCommitToken({
+    id,
+    ownerId: options.ownerId,
+    scope: options.scope,
+    objectKey,
+    publicUrl,
+    mimeType: options.mimeType,
+    sizeBytes: options.sizeBytes,
+  });
+  return {
+    id,
+    objectKey,
+    uploadUrl,
+    publicUrl,
+    commitToken,
+  };
 }

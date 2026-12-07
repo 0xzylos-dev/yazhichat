@@ -1,10 +1,14 @@
 import {
   createHmac,
   randomBytes,
+  scrypt,
   scryptSync,
   timingSafeEqual,
 } from 'node:crypto';
+import { promisify } from 'node:util';
 import { config } from '../config.js';
+
+const scryptAsync = promisify(scrypt);
 import type {
   AgeRange,
   GenderIdentity,
@@ -37,6 +41,33 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   const [salt, keyHex] = parts;
   if (!salt || !keyHex) return false;
   const derived = scryptSync(password, salt, 64);
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return timingSafeEqual(derived, keyBuf);
+}
+
+/**
+ * Non-blocking password hashing on libuv's worker pool so concurrent registrations
+ * or password updates never stall the Express/Socket.IO event loop.
+ */
+export async function hashPasswordAsync(password: string): Promise<string> {
+  const salt = randomBytes(16).toString('hex');
+  const derived = (await scryptAsync(password, salt, 64)) as Buffer;
+  return `${salt}:${derived.toString('hex')}`;
+}
+
+/**
+ * Non-blocking password verification on libuv's worker pool.
+ */
+export async function verifyPasswordAsync(
+  password: string,
+  storedHash: string,
+): Promise<boolean> {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  if (!salt || !keyHex) return false;
+  const derived = (await scryptAsync(password, salt, 64)) as Buffer;
   const keyBuf = Buffer.from(keyHex, 'hex');
   if (derived.length !== keyBuf.length) return false;
   return timingSafeEqual(derived, keyBuf);

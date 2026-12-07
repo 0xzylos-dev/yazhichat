@@ -12,9 +12,10 @@ import {
 } from '../domain/permissions.js';
 import {
   hashPassword,
+  hashPasswordAsync,
   SlidingWindowLimiter,
   signSessionToken,
-  verifyPassword,
+  verifyPasswordAsync,
 } from '../domain/security.js';
 import { UNDERAGE_BLOCK_REASON } from '../domain/underage.js';
 import type { PublicUserSummary, UserRecord } from '../domain/types.js';
@@ -263,7 +264,7 @@ export function createAuthRouter(io: Server): Router {
       id: `usr_${randomUUID().slice(0, 10)}`,
       username: uname,
       email,
-      passwordHash: hashPassword(parsed.data.password),
+      passwordHash: await hashPasswordAsync(parsed.data.password),
       role: 'REGISTERED',
       status: 'active',
       avatarUrl: `data:image/svg+xml;utf8,${encodeURIComponent(avatarSvg)}`,
@@ -355,7 +356,7 @@ export function createAuthRouter(io: Server): Router {
         user.username.toLowerCase() === identifier.toLowerCase()) ||
       (loginMethod === 'EMAIL' &&
         user.email.toLowerCase() === identifier.toLowerCase());
-    const passwordValid = verifyPassword(
+    const passwordValid = await verifyPasswordAsync(
       parsed.data.password,
       user?.passwordHash ?? dummyAccountPasswordHash,
     );
@@ -446,14 +447,16 @@ export function createAuthRouter(io: Server): Router {
     }
 
     const user = dataStore.getUserByUsername(parsed.data.username);
-    const accountValid = verifyPassword(
-      parsed.data.accountPassword,
-      user?.passwordHash ?? dummyAccountPasswordHash,
-    );
-    const secretValid = verifyPassword(
-      parsed.data.secretPassword,
-      staffRoomSecret.passwordHash,
-    );
+    const [accountValid, secretValid] = await Promise.all([
+      verifyPasswordAsync(
+        parsed.data.accountPassword,
+        user?.passwordHash ?? dummyAccountPasswordHash,
+      ),
+      verifyPasswordAsync(
+        parsed.data.secretPassword,
+        staffRoomSecret.passwordHash,
+      ),
+    ]);
     if (
       !user ||
       !accountValid ||
@@ -543,7 +546,10 @@ export function createAuthRouter(io: Server): Router {
       const user = dataStore.getUserById(req.auth!.sub);
       if (
         !user ||
-        !verifyPassword(parsed.data.currentPassword, user.passwordHash)
+        !(await verifyPasswordAsync(
+          parsed.data.currentPassword,
+          user.passwordHash,
+        ))
       ) {
         res.status(401).json({ error: 'Current password is incorrect' });
         return;
@@ -593,7 +599,10 @@ export function createAuthRouter(io: Server): Router {
       const user = dataStore.getUserById(req.auth!.sub);
       if (
         !user ||
-        !verifyPassword(parsed.data.currentPassword, user.passwordHash)
+        !(await verifyPasswordAsync(
+          parsed.data.currentPassword,
+          user.passwordHash,
+        ))
       ) {
         res.status(401).json({ error: 'Current password is incorrect' });
         return;
@@ -605,8 +614,9 @@ export function createAuthRouter(io: Server): Router {
         return;
       }
 
+      const newPasswordHash = await hashPasswordAsync(parsed.data.newPassword);
       const updated = await dataStore.updateUser(user.id, (account) => {
-        account.passwordHash = hashPassword(parsed.data.newPassword);
+        account.passwordHash = newPasswordHash;
         account.authVersion = (account.authVersion ?? 0) + 1;
       });
       if (!updated) {
