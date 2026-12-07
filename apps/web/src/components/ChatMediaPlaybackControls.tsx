@@ -62,6 +62,10 @@ export function ChatMediaPlaybackControls() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const youtubeFrameRef = useRef<HTMLIFrameElement>(null);
+  const youtubeReadyRef = useRef(false);
+  const pendingYouTubeCommandsRef = useRef<
+    Array<{ func: string; args: unknown[] }>
+  >([]);
   const dragRef = useRef<ActiveDrag | null>(null);
   const suppressClickRef = useRef(false);
   const [floatingPosition, setFloatingPosition] =
@@ -223,9 +227,11 @@ export function ChatMediaPlaybackControls() {
 
   useEffect(() => {
     if (!video || video.provider !== 'youtube') return;
+    youtubeReadyRef.current = false;
+    pendingYouTubeCommandsRef.current = [];
     setProgress((current) => ({
       ...current,
-      video: { currentTime: 0, duration: 0, playing: true, ended: false },
+      video: { currentTime: 0, duration: 0, playing: false, ended: false },
     }));
 
     const handleYouTubeMessage = (event: MessageEvent) => {
@@ -244,6 +250,33 @@ export function ChatMediaPlaybackControls() {
         return;
       }
       if (!isRecord(payload)) return;
+
+      if (payload.event === 'onReady') {
+        youtubeReadyRef.current = true;
+        const frame = youtubeFrameRef.current?.contentWindow;
+        frame?.postMessage(
+          JSON.stringify({
+            event: 'command',
+            func: 'addEventListener',
+            args: ['onStateChange'],
+          }),
+          '*',
+        );
+        for (const command of pendingYouTubeCommandsRef.current.splice(0)) {
+          frame?.postMessage(
+            JSON.stringify({
+              event: 'command',
+              func: command.func,
+              args: command.args,
+            }),
+            '*',
+          );
+        }
+        postYouTubeCommand('getCurrentTime');
+        postYouTubeCommand('getDuration');
+        postYouTubeCommand('getPlayerState');
+        return;
+      }
 
       const info = isRecord(payload.info) ? payload.info : null;
       const currentTime =
@@ -270,47 +303,37 @@ export function ChatMediaPlaybackControls() {
           ...current.video,
           ...(currentTime !== undefined ? { currentTime } : {}),
           ...(duration !== undefined ? { duration } : {}),
-          ...(playerState !== undefined
-            ? {
-                playing: playerState === 1,
-                ended: playerState === 0,
-                ...(playerState === 0 && duration !== undefined
-                  ? { currentTime: duration }
-                  : {}),
-              }
-            : {}),
+          ...(playerState === 1 || playerState === 3
+            ? { playing: true, ended: false }
+            : playerState === 2
+              ? { playing: false, ended: false }
+              : playerState === 0
+                ? {
+                    playing: false,
+                    ended: true,
+                    ...(duration !== undefined
+                      ? { currentTime: duration }
+                      : {}),
+                  }
+                : {}),
         },
       }));
     };
 
     window.addEventListener('message', handleYouTubeMessage);
-    youtubeFrameRef.current?.contentWindow?.postMessage(
-      JSON.stringify({ event: 'listening', id: 'yazhichat-player' }),
-      '*',
-    );
-    youtubeFrameRef.current?.contentWindow?.postMessage(
-      JSON.stringify({
-        event: 'command',
-        func: 'addEventListener',
-        args: ['onReady'],
-      }),
-      '*',
-    );
-    youtubeFrameRef.current?.contentWindow?.postMessage(
-      JSON.stringify({
-        event: 'command',
-        func: 'addEventListener',
-        args: ['onStateChange'],
-      }),
-      '*',
-    );
+    initializeYouTubePlayer();
     const timer = window.setInterval(() => {
-      postYouTubeCommand('getCurrentTime');
-      postYouTubeCommand('getDuration');
+      if (youtubeReadyRef.current) {
+        postYouTubeCommand('getCurrentTime');
+        postYouTubeCommand('getDuration');
+        postYouTubeCommand('getPlayerState');
+      }
     }, 1_000);
     return () => {
       window.removeEventListener('message', handleYouTubeMessage);
       window.clearInterval(timer);
+      youtubeReadyRef.current = false;
+      pendingYouTubeCommandsRef.current = [];
     };
   }, [video]);
 
@@ -364,8 +387,29 @@ export function ChatMediaPlaybackControls() {
   }
 
   function postYouTubeCommand(func: string, args: unknown[] = []) {
+    if (!youtubeReadyRef.current) {
+      pendingYouTubeCommandsRef.current.push({ func, args });
+      return;
+    }
     youtubeFrameRef.current?.contentWindow?.postMessage(
       JSON.stringify({ event: 'command', func, args }),
+      '*',
+    );
+  }
+
+  function initializeYouTubePlayer() {
+    const frame = youtubeFrameRef.current?.contentWindow;
+    if (!frame) return;
+    frame.postMessage(
+      JSON.stringify({ event: 'listening', id: 'yazhichat-player' }),
+      '*',
+    );
+    frame.postMessage(
+      JSON.stringify({
+        event: 'command',
+        func: 'addEventListener',
+        args: ['onReady'],
+      }),
       '*',
     );
   }
@@ -565,6 +609,7 @@ export function ChatMediaPlaybackControls() {
             (media.provider === 'youtube' ? (
               <iframe
                 ref={youtubeFrameRef}
+                onLoad={initializeYouTubePlayer}
                 className="chat-media-video"
                 src={`https://www.youtube-nocookie.com/embed/${media.youtubeId}?autoplay=1&controls=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`}
                 title={media.title}

@@ -8739,6 +8739,149 @@ button.community-feed-profile-link {
   overflow-wrap: anywhere;
 }
 
+.staff-identity-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.staff-identity-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.staff-identity-heading p {
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.staff-identity-search {
+  display: flex;
+  min-width: min(100%, 220px);
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+}
+
+.staff-identity-search input {
+  width: 100%;
+  min-height: 38px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.staff-identity-list {
+  display: grid;
+  gap: 8px;
+}
+
+.staff-identity-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-canvas);
+}
+
+.staff-identity-user {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.staff-identity-user-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.staff-identity-user-copy strong,
+.staff-identity-user-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.staff-identity-user-copy strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.staff-identity-user-copy span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.staff-identity-username-input {
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.staff-identity-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.staff-identity-edit {
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 34px;
+  justify-content: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.staff-identity-edit:hover {
+  border-color: var(--accent-primary);
+  background: var(--bg-hover);
+}
+
+.staff-identity-edit:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.staff-identity-protected {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.staff-identity-empty {
+  padding: 18px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
 @media (max-width: 560px) {
   .staff-console-hero {
     gap: 14px;

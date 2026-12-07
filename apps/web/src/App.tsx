@@ -1608,18 +1608,54 @@ export function App() {
           const presence = usersById.get(user.id);
           const chatDisplay = presence?.chatDisplay;
           if (
-            !chatDisplay ||
-            (user.chatDisplay?.usernameColor === chatDisplay.usernameColor &&
-              user.chatDisplay?.usernameFont === chatDisplay.usernameFont &&
-              user.chatDisplay?.messageColor === chatDisplay.messageColor &&
-              user.chatDisplay?.messageFont === chatDisplay.messageFont)
+            !presence ||
+            (user.username === presence.username &&
+              user.tagline === presence.tagline &&
+              user.chatDisplay?.usernameColor === chatDisplay?.usernameColor &&
+              user.chatDisplay?.usernameFont === chatDisplay?.usernameFont &&
+              user.chatDisplay?.messageColor === chatDisplay?.messageColor &&
+              user.chatDisplay?.messageFont === chatDisplay?.messageFont)
           ) {
             return user;
           }
           changed = true;
-          return { ...user, chatDisplay };
+          return {
+            ...user,
+            username: presence.username,
+            tagline: presence.tagline,
+            ...(chatDisplay ? { chatDisplay } : {}),
+          };
         });
         return changed ? next : current;
+      });
+      setSession((current) => {
+        const presence = current ? usersById.get(current.user.id) : undefined;
+        if (!current || !presence) return current;
+        const chatDisplay = presence.chatDisplay ?? current.user.chatDisplay;
+        if (
+          current.user.username === presence.username &&
+          current.user.tagline === presence.tagline &&
+          current.user.chatDisplay?.usernameColor ===
+            chatDisplay?.usernameColor &&
+          current.user.chatDisplay?.usernameFont ===
+            chatDisplay?.usernameFont &&
+          current.user.chatDisplay?.messageColor ===
+            chatDisplay?.messageColor &&
+          current.user.chatDisplay?.messageFont === chatDisplay?.messageFont
+        ) {
+          return current;
+        }
+        const next = {
+          ...current,
+          user: {
+            ...current.user,
+            username: presence.username,
+            tagline: presence.tagline,
+            ...(chatDisplay ? { chatDisplay } : {}),
+          },
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        return next;
       });
       setMessages((current) => {
         let changed = false;
@@ -1627,7 +1663,8 @@ export function App() {
           const user = usersById.get(message.senderId);
           if (
             !user ||
-            (user.avatarUrl === message.senderAvatarUrl &&
+            (user.username === message.senderUsername &&
+              user.avatarUrl === message.senderAvatarUrl &&
               user.role === message.senderRole &&
               user.gender === message.senderGender)
           ) {
@@ -1636,6 +1673,7 @@ export function App() {
           changed = true;
           return {
             ...message,
+            senderUsername: user.username,
             senderAvatarUrl: user.avatarUrl,
             senderRole: user.role,
             senderGender: user.gender,
@@ -1644,6 +1682,49 @@ export function App() {
         return changed ? next : current;
       });
     });
+    nextSocket.on(
+      'user:identity_updated',
+      (identity: {
+        userId: string;
+        username: string;
+        tagline: string;
+        chatDisplay: NonNullable<PublicUserSummary['chatDisplay']>;
+      }) => {
+        setAllUsers((current) =>
+          current.map((user) =>
+            user.id === identity.userId
+              ? {
+                  ...user,
+                  username: identity.username,
+                  tagline: identity.tagline,
+                  chatDisplay: identity.chatDisplay,
+                }
+              : user,
+          ),
+        );
+        setSession((current) => {
+          if (!current || current.user.id !== identity.userId) return current;
+          const next = {
+            ...current,
+            user: {
+              ...current.user,
+              username: identity.username,
+              tagline: identity.tagline,
+              chatDisplay: identity.chatDisplay,
+            },
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          return next;
+        });
+        setMessages((current) =>
+          current.map((message) =>
+            message.senderId === identity.userId
+              ? { ...message, senderUsername: identity.username }
+              : message,
+          ),
+        );
+      },
+    );
     nextSocket.on('room:settings', (next: SiteSettingsData) => {
       setSiteSettings(next);
       if (next.maintenanceMode) {

@@ -4,6 +4,10 @@ import type { NextFunction, Request, Response } from 'express';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
 import { isR2Configured } from '../config.js';
+import {
+  CHAT_DISPLAY_COLOR_SCHEMA,
+  CHAT_TEXT_FONT_SCHEMA,
+} from '../domain/chatDisplay.js';
 import { PROFILE_BACKGROUND_THEMES, type Role } from '../domain/types.js';
 import { isUserRestricted } from '../domain/permissions.js';
 import {
@@ -105,52 +109,10 @@ const updateProfileSchema = z.object({
       loginMethod: z
         .enum(['USERNAME_OR_EMAIL', 'USERNAME', 'EMAIL'])
         .optional(),
-      loungeUsernameColor: z
-        .string()
-        .regex(
-          /^(#[0-9a-fA-F]{6}|gradient:(sunset|ocean|aurora|candy|fire|gold|ice|berry|lime|twilight|lagoon|rainbow)|neon:(red|orange|amber|yellow|lime|green|mint|cyan|sky|blue|indigo|violet|purple|pink|rose))$/,
-        )
-        .optional(),
-      loungeUsernameFont: z
-        .enum([
-          'default',
-          'sans',
-          'rounded',
-          'serif',
-          'elegant',
-          'book',
-          'monospace',
-          'typewriter',
-          'display',
-          'condensed',
-          'handwritten',
-          'bold',
-          'humanist',
-        ])
-        .optional(),
-      loungeMessageColor: z
-        .string()
-        .regex(
-          /^(#[0-9a-fA-F]{6}|gradient:(sunset|ocean|aurora|candy|fire|gold|ice|berry|lime|twilight|lagoon|rainbow)|neon:(red|orange|amber|yellow|lime|green|mint|cyan|sky|blue|indigo|violet|purple|pink|rose))$/,
-        )
-        .optional(),
-      loungeMessageFont: z
-        .enum([
-          'default',
-          'sans',
-          'rounded',
-          'serif',
-          'elegant',
-          'book',
-          'monospace',
-          'typewriter',
-          'display',
-          'condensed',
-          'handwritten',
-          'bold',
-          'humanist',
-        ])
-        .optional(),
+      loungeUsernameColor: CHAT_DISPLAY_COLOR_SCHEMA.optional(),
+      loungeUsernameFont: CHAT_TEXT_FONT_SCHEMA.optional(),
+      loungeMessageColor: CHAT_DISPLAY_COLOR_SCHEMA.optional(),
+      loungeMessageFont: CHAT_TEXT_FONT_SCHEMA.optional(),
     })
     .optional(),
 });

@@ -33,7 +33,6 @@ import {
   UserRound,
   Users,
   Ban,
-  ChevronDown,
   Globe2,
   X,
 } from 'lucide-react';
@@ -51,16 +50,11 @@ import {
   stopBgmPlayback,
 } from '../lib/sound';
 import profileMusicAnimation from '../assets/profile-music-animation.json';
-import {
-  CHAT_TEXT_FONT_FAMILIES,
-  CHAT_TEXT_GRADIENTS,
-  CHAT_TEXT_NEON_COLORS,
-  getChatTextColorStyle,
-} from '../types';
+import { DEFAULT_CHAT_DISPLAY_PREFERENCES } from '../types';
 import type {
   AchievementDef,
   AvatarCrop,
-  ChatTextFont,
+  ChatDisplayPreferences,
   PublicUserSummary,
   GiftCatalogItem,
   GiftRecord,
@@ -72,6 +66,7 @@ import type {
   UserPreferences,
 } from '../types';
 import { AUTHORITY_LEVEL, MODERATION_WARNING_CATEGORIES } from '../types';
+import { ChatDisplayPreferencesSheet } from './ChatDisplayPreferencesSheet';
 import { MemberDirectoryFilter } from './MemberDirectoryPanel';
 import { UserAvatar } from './RoleBadge';
 import { UserRankBadge } from './UserRankBadge';
@@ -254,26 +249,6 @@ type ProfileModerationAction = 'mute' | 'restrict' | 'kick' | 'ban' | 'warn';
 type ProfileKickUnit = 'minutes' | 'hours' | 'days';
 type ProfileKickChoice = '' | '2' | '5' | '10' | '30' | 'custom';
 
-type ChatDisplayDraft = Required<
-  Pick<
-    UserPreferences,
-    | 'loungeUsernameColor'
-    | 'loungeUsernameFont'
-    | 'loungeMessageColor'
-    | 'loungeMessageFont'
-  >
->;
-type ChatDisplayColorKey = 'loungeUsernameColor' | 'loungeMessageColor';
-type ChatDisplayFontKey = 'loungeUsernameFont' | 'loungeMessageFont';
-type ChatDisplayTab = 'username' | 'message';
-type ChatDisplayColorCategory = 'solid' | 'neon' | 'gradient';
-type ChatDisplayFontMenuPosition = {
-  top: number;
-  left: number;
-  width: number;
-  maxHeight: number;
-};
-
 type BooleanPreferenceKey = {
   [Key in keyof UserPreferences]-?: UserPreferences[Key] extends
     boolean | undefined
@@ -281,102 +256,22 @@ type BooleanPreferenceKey = {
     : never;
 }[keyof UserPreferences];
 
-const CHAT_TEXT_FONT_OPTIONS: Array<[ChatTextFont, string]> = [
-  ['default', 'App default'],
-  ['sans', 'Modern sans'],
-  ['rounded', 'Rounded'],
-  ['serif', 'Serif'],
-  ['elegant', 'Elegant serif'],
-  ['book', 'Book'],
-  ['monospace', 'Monospace'],
-  ['typewriter', 'Typewriter'],
-  ['display', 'Display'],
-  ['condensed', 'Condensed'],
-  ['handwritten', 'Handwritten'],
-  ['bold', 'Bold display'],
-  ['humanist', 'Humanist'],
-];
-
-const CHAT_DISPLAY_COLOR_CATEGORIES: Record<
-  ChatDisplayColorCategory,
-  Array<{ name: string; value: string }>
-> = {
-  solid: [
-    { name: 'Ink', value: '#111827' },
-    { name: 'Deep navy', value: '#182b43' },
-    { name: 'Slate', value: '#475569' },
-    { name: 'Gray', value: '#6b7280' },
-    { name: 'Silver', value: '#cbd5e1' },
-    { name: 'White', value: '#f8fafc' },
-    { name: 'Brown', value: '#654321' },
-    { name: 'Sand', value: '#d6a77a' },
-    { name: 'Red', value: '#b91c1c' },
-    { name: 'Orange', value: '#c2410c' },
-    { name: 'Amber', value: '#b45309' },
-    { name: 'Yellow', value: '#a16207' },
-    { name: 'Green', value: '#15803d' },
-    { name: 'Teal', value: '#0f766e' },
-    { name: 'Cyan', value: '#0e7490' },
-    { name: 'Blue', value: '#1d4ed8' },
-    { name: 'Indigo', value: '#4338ca' },
-    { name: 'Violet', value: '#6d28d9' },
-    { name: 'Purple', value: '#7e22ce' },
-    { name: 'Pink', value: '#be185d' },
-    { name: 'Rose', value: '#be123c' },
-    { name: 'Coral', value: '#e11d48' },
-    { name: 'Mint', value: '#047857' },
-    { name: 'Sky', value: '#0369a1' },
-    { name: 'Electric red', value: '#ff1744' },
-    { name: 'Electric orange', value: '#ff6d00' },
-    { name: 'Electric amber', value: '#ffab00' },
-    { name: 'Electric yellow', value: '#eaff00' },
-    { name: 'Electric lime', value: '#76ff03' },
-    { name: 'Electric green', value: '#00e676' },
-    { name: 'Electric mint', value: '#00f5d4' },
-    { name: 'Electric cyan', value: '#00e5ff' },
-    { name: 'Electric sky', value: '#00b0ff' },
-    { name: 'Electric blue', value: '#2979ff' },
-    { name: 'Electric indigo', value: '#651fff' },
-    { name: 'Electric violet', value: '#d500f9' },
-    { name: 'Electric purple', value: '#e040fb' },
-    { name: 'Electric pink', value: '#ff2d95' },
-    { name: 'Electric rose', value: '#ff4081' },
-  ],
-  neon: [
-    { name: 'Neon red', value: 'neon:red' },
-    { name: 'Neon orange', value: 'neon:orange' },
-    { name: 'Neon amber', value: 'neon:amber' },
-    { name: 'Neon yellow', value: 'neon:yellow' },
-    { name: 'Neon lime', value: 'neon:lime' },
-    { name: 'Neon green', value: 'neon:green' },
-    { name: 'Neon mint', value: 'neon:mint' },
-    { name: 'Neon cyan', value: 'neon:cyan' },
-    { name: 'Neon sky', value: 'neon:sky' },
-    { name: 'Neon blue', value: 'neon:blue' },
-    { name: 'Neon indigo', value: 'neon:indigo' },
-    { name: 'Neon violet', value: 'neon:violet' },
-    { name: 'Neon purple', value: 'neon:purple' },
-    { name: 'Neon pink', value: 'neon:pink' },
-    { name: 'Neon rose', value: 'neon:rose' },
-  ],
-  gradient: Object.entries(CHAT_TEXT_GRADIENTS).map(([name]) => ({
-    name: `${name.charAt(0).toUpperCase()}${name.slice(1)} gradient`,
-    value: `gradient:${name}`,
-  })),
-};
-
-function isChatTextFont(value: string): value is ChatTextFont {
-  return CHAT_TEXT_FONT_OPTIONS.some(([font]) => font === value);
-}
-
 function createChatDisplayDraft(
   preferences?: UserPreferences,
-): ChatDisplayDraft {
+): ChatDisplayPreferences {
   return {
-    loungeUsernameColor: preferences?.loungeUsernameColor ?? '#182b43',
-    loungeUsernameFont: preferences?.loungeUsernameFont ?? 'default',
-    loungeMessageColor: preferences?.loungeMessageColor ?? '#182b43',
-    loungeMessageFont: preferences?.loungeMessageFont ?? 'default',
+    usernameColor:
+      preferences?.loungeUsernameColor ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameColor,
+    usernameFont:
+      preferences?.loungeUsernameFont ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameFont,
+    messageColor:
+      preferences?.loungeMessageColor ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
+    messageFont:
+      preferences?.loungeMessageFont ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.messageFont,
   };
 }
 
@@ -585,19 +480,10 @@ export function ProfileView({
   const [goldRecipientSearch, setGoldRecipientSearch] = useState('');
   const [goldTransferAmount, setGoldTransferAmount] = useState('1000');
   const [soundSettingsOpen, setSoundSettingsOpen] = useState(false);
-  const [chatDisplayDraft, setChatDisplayDraft] = useState<ChatDisplayDraft>(
-    () => createChatDisplayDraft(session.preferences),
-  );
-  const [chatDisplayTab, setChatDisplayTab] =
-    useState<ChatDisplayTab>('username');
-  const [chatDisplayFontOpen, setChatDisplayFontOpen] = useState(false);
-  const [chatDisplayFontMenuPosition, setChatDisplayFontMenuPosition] =
-    useState<ChatDisplayFontMenuPosition | null>(null);
-  const [chatDisplayColorCategory, setChatDisplayColorCategory] =
-    useState<ChatDisplayColorCategory>('solid');
-  const chatDisplayFontRootRef = useRef<HTMLDivElement>(null);
-  const chatDisplayFontMenuRef = useRef<HTMLDivElement>(null);
-  const chatDisplayFontTriggerRef = useRef<HTMLButtonElement>(null);
+  const [chatDisplayDraft, setChatDisplayDraft] =
+    useState<ChatDisplayPreferences>(() =>
+      createChatDisplayDraft(session.preferences),
+    );
   const soundPopoverRef = useRef<HTMLDivElement>(null);
   const heroCardRef = useRef<HTMLElement>(null);
   const avatarViewerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -634,8 +520,7 @@ export function ProfileView({
   const [accentColor, setAccentColor] = useState('#a991ff');
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('');
-  const [avatarCrop, setAvatarCrop] =
-    useState<AvatarCrop>(DEFAULT_AVATAR_CROP);
+  const [avatarCrop, setAvatarCrop] = useState<AvatarCrop>(DEFAULT_AVATAR_CROP);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const profileBackgroundFileInputRef = useRef<HTMLInputElement>(null);
   const bgmFileInputRef = useRef<HTMLInputElement>(null);
@@ -776,9 +661,7 @@ export function ProfileView({
     if (!soundSettingsOpen) return;
     const closeOnOutsideClick = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
-      if (
-        soundPopoverRef.current?.contains(event.target)
-      ) {
+      if (soundPopoverRef.current?.contains(event.target)) {
         return;
       }
       setSoundSettingsOpen(false);
@@ -793,57 +676,6 @@ export function ProfileView({
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, [soundSettingsOpen]);
-
-  useEffect(() => {
-    if (!chatDisplayFontOpen) return;
-    const positionMenu = () => {
-      const trigger = chatDisplayFontTriggerRef.current;
-      if (!trigger) return;
-      const triggerRect = trigger.getBoundingClientRect();
-      const panel = chatDisplayFontRootRef.current?.closest(
-        '.profile-chat-display-panel',
-      );
-      const footer = panel?.querySelector('.sheet-footer');
-      const footerTop =
-        footer?.getBoundingClientRect().top ?? window.innerHeight - 12;
-      const panelTop = panel?.getBoundingClientRect().top ?? 12;
-      const width = Math.min(280, window.innerWidth - 24);
-      const belowTop = triggerRect.bottom + 5;
-      const spaceBelow = footerTop - belowTop - 8;
-      const spaceAbove = triggerRect.top - panelTop - 8;
-      const openAbove = spaceBelow < 190 && spaceAbove > spaceBelow;
-      const maxHeight = Math.max(
-        72,
-        Math.min(220, openAbove ? spaceAbove : spaceBelow),
-      );
-      const top = openAbove
-        ? Math.max(panelTop + 8, triggerRect.top - maxHeight - 5)
-        : belowTop;
-      const left = Math.max(
-        12,
-        Math.min(triggerRect.right - width, window.innerWidth - width - 12),
-      );
-      setChatDisplayFontMenuPosition({ top, left, width, maxHeight });
-    };
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!(event.target instanceof Node)) return;
-      if (
-        !chatDisplayFontRootRef.current?.contains(event.target) &&
-        !chatDisplayFontMenuRef.current?.contains(event.target)
-      ) {
-        setChatDisplayFontOpen(false);
-      }
-    };
-    positionMenu();
-    window.addEventListener('resize', positionMenu);
-    window.addEventListener('scroll', positionMenu, true);
-    document.addEventListener('pointerdown', closeOnOutsideClick);
-    return () => {
-      window.removeEventListener('resize', positionMenu);
-      window.removeEventListener('scroll', positionMenu, true);
-      document.removeEventListener('pointerdown', closeOnOutsideClick);
-    };
-  }, [chatDisplayFontOpen]);
 
   useEffect(() => {
     if (!avatarViewerOpen) return;
@@ -1435,12 +1267,7 @@ export function ProfileView({
 
     handledQuickActionRef.current = quickAction.requestId;
     applyProfileQuickAction(quickAction);
-  }, [
-    quickAction,
-    profile?.id,
-    targetUserId,
-    session.user.id,
-  ]);
+  }, [quickAction, profile?.id, targetUserId, session.user.id]);
 
   useEffect(() => {
     if (!quickAction) {
@@ -1470,11 +1297,7 @@ export function ProfileView({
   ]);
 
   useEffect(() => {
-    if (
-      quickAction?.action !== 'settings' ||
-      !showSettings ||
-      activeSheet
-    ) {
+    if (quickAction?.action !== 'settings' || !showSettings || activeSheet) {
       return;
     }
 
@@ -1490,7 +1313,10 @@ export function ProfileView({
     try {
       const saved = await updatePreferences({
         ...currentPreferences,
-        ...chatDisplayDraft,
+        loungeUsernameColor: chatDisplayDraft.usernameColor,
+        loungeUsernameFont: chatDisplayDraft.usernameFont,
+        loungeMessageColor: chatDisplayDraft.messageColor,
+        loungeMessageFont: chatDisplayDraft.messageFont,
       });
       if (saved) {
         setActiveSheet(null);
@@ -1499,175 +1325,6 @@ export function ProfileView({
     } finally {
       setSaving(false);
     }
-  }
-
-  function renderChatDisplayColorControl(
-    key: ChatDisplayColorKey,
-    label: string,
-  ) {
-    const color = chatDisplayDraft[key].toLowerCase();
-
-    return (
-      <div className="profile-chat-display-control">
-        <div className="profile-chat-display-color-heading">
-          <div
-            className="profile-chat-display-category-tabs"
-            role="tablist"
-            aria-label={`${label} category`}
-          >
-            {(
-              [
-                ['solid', 'Solid'],
-                ['neon', 'Neon'],
-                ['gradient', 'Gradient'],
-              ] as const
-            ).map(([category, categoryLabel]) => (
-              <button
-                key={category}
-                id={`chat-display-category-${category}`}
-                type="button"
-                role="tab"
-                aria-selected={chatDisplayColorCategory === category}
-                className={
-                  chatDisplayColorCategory === category ? 'is-active' : ''
-                }
-                onClick={() => setChatDisplayColorCategory(category)}
-              >
-                {categoryLabel}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div
-          className="profile-chat-color-grid"
-          role="group"
-          aria-label={`${label} ${chatDisplayColorCategory} colors`}
-        >
-          {CHAT_DISPLAY_COLOR_CATEGORIES[chatDisplayColorCategory].map(
-            (swatch) => (
-              <button
-                key={swatch.value}
-                type="button"
-                className="profile-chat-color-swatch"
-                style={{
-                  background:
-                    CHAT_TEXT_GRADIENTS[
-                      swatch.value.startsWith('gradient:')
-                        ? swatch.value.slice('gradient:'.length)
-                        : ''
-                    ] ??
-                    CHAT_TEXT_NEON_COLORS[
-                      swatch.value.startsWith('neon:')
-                        ? swatch.value.slice('neon:'.length)
-                        : ''
-                    ] ??
-                    swatch.value,
-                }}
-                aria-label={swatch.name}
-                title={swatch.name}
-                aria-pressed={color === swatch.value}
-                onClick={() =>
-                  setChatDisplayDraft((current) => ({
-                    ...current,
-                    [key]: swatch.value,
-                  }))
-                }
-              />
-            ),
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  function renderChatDisplayFontControl(
-    key: ChatDisplayFontKey,
-    label: string,
-    ariaLabel: string,
-  ) {
-    const selectedFont = chatDisplayDraft[key];
-    const selectedLabel =
-      CHAT_TEXT_FONT_OPTIONS.find(([font]) => font === selectedFont)?.[1] ??
-      'App default';
-    const listboxId = 'chat-display-font-options';
-
-    return (
-      <div className="profile-chat-display-font-control">
-        <span className="profile-chat-display-control-title">{label}</span>
-        <div
-          className={`profile-chat-display-font-dropdown${chatDisplayFontOpen ? ' open' : ''}`}
-          ref={chatDisplayFontRootRef}
-        >
-          <button
-            ref={chatDisplayFontTriggerRef}
-            type="button"
-            className="profile-chat-display-font-select"
-            aria-label={ariaLabel}
-            aria-haspopup="listbox"
-            aria-expanded={chatDisplayFontOpen}
-            aria-controls={listboxId}
-            onClick={() => {
-              if (!chatDisplayFontOpen) setChatDisplayFontOpen(true);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowDown' && !chatDisplayFontOpen) {
-                event.preventDefault();
-                setChatDisplayFontOpen(true);
-              }
-            }}
-          >
-            <span style={{ fontFamily: CHAT_TEXT_FONT_FAMILIES[selectedFont] }}>
-              {selectedLabel}
-            </span>
-            <ChevronDown size={14} aria-hidden="true" />
-          </button>
-        </div>
-        {chatDisplayFontOpen &&
-          chatDisplayFontMenuPosition &&
-          createPortal(
-            <div
-              ref={chatDisplayFontMenuRef}
-              id={listboxId}
-              className="profile-chat-display-font-options"
-              role="listbox"
-              aria-label={ariaLabel}
-              style={{
-                position: 'fixed',
-                top: chatDisplayFontMenuPosition.top,
-                left: chatDisplayFontMenuPosition.left,
-                width: chatDisplayFontMenuPosition.width,
-                maxHeight: chatDisplayFontMenuPosition.maxHeight,
-              }}
-            >
-              {CHAT_TEXT_FONT_OPTIONS.map(([font, optionLabel]) => (
-                <button
-                  key={font}
-                  type="button"
-                  role="option"
-                  aria-selected={selectedFont === font}
-                  className={
-                    selectedFont === font
-                      ? 'profile-chat-display-font-option selected'
-                      : 'profile-chat-display-font-option'
-                  }
-                  style={{ fontFamily: CHAT_TEXT_FONT_FAMILIES[font] }}
-                  onClick={() => {
-                    if (isChatTextFont(font)) {
-                      setChatDisplayDraft((current) => ({
-                        ...current,
-                        [key]: font,
-                      }));
-                    }
-                  }}
-                >
-                  {optionLabel}
-                </button>
-              ))}
-            </div>,
-            document.body,
-          )}
-      </div>
-    );
   }
 
   async function togglePreference(key: BooleanPreferenceKey) {
@@ -2519,9 +2176,7 @@ export function ProfileView({
             />,
             document.body,
           )}
-        <div
-          className={`profile-hero-layout ${heroEditMode ? 'editing' : ''}`}
-        >
+        <div className={`profile-hero-layout ${heroEditMode ? 'editing' : ''}`}>
           <section
             ref={heroCardRef}
             className={`profile-hero-card profile-theme-${profile.profileBackgroundTheme ?? 'default'}${profile.profileBackgroundUrl ? ' profile-hero-card--media-background' : ''}`}
@@ -4810,7 +4465,6 @@ export function ProfileView({
                   />
                 </div>
               )}
-
             </div>
 
             <div className="sheet-footer">
@@ -5101,140 +4755,14 @@ export function ProfileView({
       )}
 
       {activeSheet === 'chat-display' && (
-        <div
-          className="sheet-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="profile-chat-display-title"
-        >
-          <div className="sheet-panel profile-chat-display-panel">
-            <div className="sheet-header">
-              <div>
-                <h3 id="profile-chat-display-title">
-                  Chat display preferences
-                </h3>
-              </div>
-              <button
-                type="button"
-                className="mini-action-btn"
-                onClick={() => setActiveSheet(null)}
-                aria-label="Close chat display preferences"
-                title="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <section
-              className="profile-chat-display-preview"
-              aria-label="Chat display preview"
-            >
-              <strong
-                className="profile-chat-display-preview-username"
-                style={{
-                  ...getChatTextColorStyle(
-                    chatDisplayDraft.loungeUsernameColor,
-                  ),
-                  fontFamily:
-                    CHAT_TEXT_FONT_FAMILIES[
-                      chatDisplayDraft.loungeUsernameFont
-                    ],
-                }}
-              >
-                {session.user.username}
-              </strong>
-              <p
-                className="profile-chat-display-preview-message"
-                style={{
-                  ...getChatTextColorStyle(chatDisplayDraft.loungeMessageColor),
-                  fontFamily:
-                    CHAT_TEXT_FONT_FAMILIES[chatDisplayDraft.loungeMessageFont],
-                }}
-              >
-                Lorem ipsum dolor sit amet, consectetur adipiscing elit.
-              </p>
-            </section>
-            <div className="sheet-body profile-chat-display-body">
-              <div
-                className="profile-chat-display-tabs"
-                role="tablist"
-                aria-label="Chat display settings"
-              >
-                <button
-                  id="chat-display-tab-username"
-                  type="button"
-                  role="tab"
-                  aria-selected={chatDisplayTab === 'username'}
-                  aria-controls="chat-display-tabpanel"
-                  className={chatDisplayTab === 'username' ? 'is-active' : ''}
-                  onClick={() => setChatDisplayTab('username')}
-                >
-                  Username
-                </button>
-                <button
-                  id="chat-display-tab-message"
-                  type="button"
-                  role="tab"
-                  aria-selected={chatDisplayTab === 'message'}
-                  aria-controls="chat-display-tabpanel"
-                  className={chatDisplayTab === 'message' ? 'is-active' : ''}
-                  onClick={() => setChatDisplayTab('message')}
-                >
-                  Messages
-                </button>
-              </div>
-              <div
-                id="chat-display-tabpanel"
-                className="profile-chat-display-tabpanel"
-                role="tabpanel"
-                aria-labelledby={`chat-display-tab-${chatDisplayTab}`}
-              >
-                {chatDisplayTab === 'username' ? (
-                  <>
-                    {renderChatDisplayColorControl(
-                      'loungeUsernameColor',
-                      'Username color',
-                    )}
-                    {renderChatDisplayFontControl(
-                      'loungeUsernameFont',
-                      'Font',
-                      'Lounge username font',
-                    )}
-                  </>
-                ) : (
-                  <>
-                    {renderChatDisplayColorControl(
-                      'loungeMessageColor',
-                      'Message color',
-                    )}
-                    {renderChatDisplayFontControl(
-                      'loungeMessageFont',
-                      'Font',
-                      'Main lounge message font',
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="sheet-footer">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setActiveSheet(null)}
-                disabled={saving}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => void saveChatDisplaySettings()}
-                disabled={saving}
-              >
-                {saving ? 'Saving...' : 'Save preferences'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ChatDisplayPreferencesSheet
+          username={session.user.username}
+          value={chatDisplayDraft}
+          saving={saving}
+          onChange={setChatDisplayDraft}
+          onClose={() => setActiveSheet(null)}
+          onSave={saveChatDisplaySettings}
+        />
       )}
 
       {activeSheet === 'privacy' && (

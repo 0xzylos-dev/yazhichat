@@ -9,8 +9,13 @@ import {
   isUserRestricted,
 } from '../domain/permissions.js';
 import {
+  CHAT_DISPLAY_COLOR_SCHEMA,
+  CHAT_TEXT_FONT_SCHEMA,
+} from '../domain/chatDisplay.js';
+import {
   AUTHORITY_LEVEL,
   MODERATION_WARNING_CATEGORIES,
+  getPublicChatDisplayPreferences,
 } from '../domain/types.js';
 import {
   isManagedStaffRole,
@@ -63,6 +68,28 @@ const dismissReasonLabels: Record<
   already_addressed: 'Issue already addressed',
   other: 'Other',
 };
+
+const identityUpdateSchema = z
+  .object({
+    username: z
+      .string()
+      .min(3)
+      .max(20)
+      .regex(
+        /^[a-zA-Z0-9_](?:[a-zA-Z0-9_ ]*[a-zA-Z0-9_])?$/,
+        'Username may contain letters, numbers, underscores, and spaces, but cannot start or end with a space',
+      ),
+    chatDisplay: z
+      .object({
+        usernameColor: CHAT_DISPLAY_COLOR_SCHEMA.optional(),
+        usernameFont: CHAT_TEXT_FONT_SCHEMA.optional(),
+        messageColor: CHAT_DISPLAY_COLOR_SCHEMA.optional(),
+        messageFont: CHAT_TEXT_FONT_SCHEMA.optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 
 const resolveReportSchema = z
   .object({
@@ -1677,6 +1704,94 @@ export function createModerationRouter(io: Server): Router {
       });
 
       res.json({ user: updated ? toPublicUser(updated) : null });
+    },
+  );
+
+  router.patch(
+    '/users/:id/identity',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      if (auth.role !== 'OWNER' && auth.role !== 'ADMIN') {
+        res
+          .status(403)
+          .json({ error: 'Only owners and admins can edit usernames' });
+        return;
+      }
+
+      const parsed = identityUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid identity update',
+        });
+        return;
+      }
+
+      const target = dataStore.getUserById(String(req.params.id));
+      if (!target) {
+        res.status(404).json({ error: 'Target user not found' });
+        return;
+      }
+      if (
+        auth.role === 'ADMIN' &&
+        (target.role === 'OWNER' ||
+          (target.role === 'ADMIN' && target.id !== auth.sub))
+      ) {
+        res
+          .status(403)
+          .json({ error: 'Admins cannot edit owners or other admins' });
+        return;
+      }
+
+      const existingUsername = dataStore.getUserByUsername(
+        parsed.data.username,
+      );
+      if (existingUsername && existingUsername.id !== target.id) {
+        res.status(409).json({ error: 'That username is already in use' });
+        return;
+      }
+
+      const updated = await dataStore.updateUser(target.id, (user) => {
+        user.username = parsed.data.username;
+        if (parsed.data.chatDisplay) {
+          user.preferences.loungeUsernameColor =
+            parsed.data.chatDisplay.usernameColor ??
+            user.preferences.loungeUsernameColor;
+          user.preferences.loungeUsernameFont =
+            parsed.data.chatDisplay.usernameFont ??
+            user.preferences.loungeUsernameFont;
+          user.preferences.loungeMessageColor =
+            parsed.data.chatDisplay.messageColor ??
+            user.preferences.loungeMessageColor;
+          user.preferences.loungeMessageFont =
+            parsed.data.chatDisplay.messageFont ??
+            user.preferences.loungeMessageFont;
+        }
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Target user not found' });
+        return;
+      }
+
+      publicRoom.updatePresenceUser(updated);
+      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      io.emit('user:identity_updated', {
+        userId: updated.id,
+        username: updated.username,
+        tagline: updated.tagline,
+        chatDisplay: getPublicChatDisplayPreferences(updated.preferences),
+      });
+      await dataStore.recordAudit({
+        actorId: auth.sub,
+        actorUsername: auth.username,
+        actorRole: auth.role,
+        targetId: target.id,
+        targetUsername: updated.username,
+        action: 'USERNAME_UPDATED',
+        details: `Updated username and chat display settings for ${updated.username}`,
+      });
+
+      res.json({ user: toPublicUser(updated, auth.sub) });
     },
   );
 

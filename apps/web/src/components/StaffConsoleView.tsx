@@ -19,6 +19,8 @@ import {
   Info,
   Lock,
   MessageSquareWarning,
+  Palette,
+  Pencil,
   Search,
   Settings,
   ShieldAlert,
@@ -39,7 +41,9 @@ import {
 } from './MemberDirectoryPanel';
 import {
   AUTHORITY_LEVEL,
+  DEFAULT_CHAT_DISPLAY_PREFERENCES,
   type AuditEventItem,
+  type ChatDisplayPreferences,
   type GenderIdentity,
   type MediaMetadataItem,
   type OnlineUserPresence,
@@ -54,17 +58,15 @@ import {
   type SessionState,
   type SiteSettingsData,
   type UnderageDeviceBlockSummary,
+  getChatTextColorStyle,
 } from '../types';
-import {
-  roleDisplayName,
-  RoleBadge,
-  TierBadge,
-  UserAvatar,
-} from './RoleBadge';
+import { roleDisplayName, RoleBadge, TierBadge, UserAvatar } from './RoleBadge';
+import { ChatDisplayPreferencesSheet } from './ChatDisplayPreferencesSheet';
 import { UserRankBadge } from './UserRankBadge';
 
 type StaffTab =
   | 'reports'
+  | 'rename'
   | 'chat'
   | 'restrictions'
   | 'users'
@@ -120,6 +122,11 @@ interface StaffUserFilters {
   gender: string;
   rewardTier: string;
   onlineOnly: boolean;
+}
+
+interface StaffIdentityDraft {
+  username: string;
+  chatDisplay: ChatDisplayPreferences;
 }
 
 const EMPTY_STAFF_USER_FILTERS: StaffUserFilters = {
@@ -414,6 +421,19 @@ export function StaffConsoleView({
   onOpenReports: () => void;
 }) {
   const [tab, setTab] = useState<StaffTab>('reports');
+  const [renameQuery, setRenameQuery] = useState('');
+  const [editingIdentityUserId, setEditingIdentityUserId] = useState<
+    string | null
+  >(null);
+  const [identityDraft, setIdentityDraft] = useState<StaffIdentityDraft | null>(
+    null,
+  );
+  const [chatStyleUserId, setChatStyleUserId] = useState<string | null>(null);
+  const [chatStyleInitialDraft, setChatStyleInitialDraft] =
+    useState<ChatDisplayPreferences | null>(null);
+  const [savingIdentityUserId, setSavingIdentityUserId] = useState<
+    string | null
+  >(null);
   const [expandedUserActionsId, setExpandedUserActionsId] = useState<
     string | null
   >(null);
@@ -485,6 +505,12 @@ export function StaffConsoleView({
   }
 
   const isOwner = session.user.role === 'OWNER';
+  const canEditIdentity = isOwner || session.user.role === 'ADMIN';
+  const canEditIdentityTarget = (user: PublicUserSummary) =>
+    isOwner ||
+    (session.user.role === 'ADMIN' &&
+      user.role !== 'OWNER' &&
+      (user.role !== 'ADMIN' || user.id === session.user.id));
   const canBan = session.permissions.includes('moderation:ban');
   const canManageMods = session.permissions.includes('staff:manage_moderators');
   const canConfigRewards = session.permissions.includes('rewards:configure');
@@ -503,14 +529,17 @@ export function StaffConsoleView({
     () => new Set((data?.onlineUsers ?? []).map((user) => user.userId)),
     [data?.onlineUsers],
   );
+  const renameUsers = useMemo(() => {
+    const query = renameQuery.trim().toLowerCase();
+    return [...(data?.users ?? [])]
+      .filter((user) => !query || user.username.toLowerCase().includes(query))
+      .sort((a, b) => a.username.localeCompare(b.username));
+  }, [data?.users, renameQuery]);
   const visibleStaffUsers = useMemo(() => {
     const query = appliedUserFilters.query.trim().toLowerCase();
     return (data?.users ?? [])
       .filter((user) => {
-        if (
-          query &&
-          !user.username.toLowerCase().includes(query)
-        ) {
+        if (query && !user.username.toLowerCase().includes(query)) {
           return false;
         }
         if (
@@ -579,7 +608,7 @@ export function StaffConsoleView({
     };
   }, [userFiltersOpen]);
 
-  async function loadOverview() {
+  const loadOverview = useCallback(async () => {
     try {
       const res = await apiRequest<ModerationOverview>(
         '/api/moderation/overview',
@@ -606,7 +635,7 @@ export function StaffConsoleView({
         'error',
       );
     }
-  }
+  }, [onNotify, session.token, session.user.role]);
 
   const loadUnderageBlocks = useCallback(async () => {
     try {
@@ -626,8 +655,16 @@ export function StaffConsoleView({
 
   useEffect(() => {
     void loadOverview();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.token]);
+  }, [loadOverview]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const refreshIdentity = () => void loadOverview();
+    socket.on('user:identity_updated', refreshIdentity);
+    return () => {
+      socket.off('user:identity_updated', refreshIdentity);
+    };
+  }, [loadOverview, socket]);
 
   useEffect(() => {
     if (tab === 'underage' && isOwner) void loadUnderageBlocks();
@@ -754,14 +791,98 @@ export function StaffConsoleView({
     }
   }
 
+  function startIdentityEdit(user: PublicUserSummary) {
+    if (!canEditIdentityTarget(user)) return;
+    setChatStyleUserId(null);
+    setChatStyleInitialDraft(null);
+    setEditingIdentityUserId(user.id);
+    setIdentityDraft({
+      username: user.username,
+      chatDisplay: user.chatDisplay ?? DEFAULT_CHAT_DISPLAY_PREFERENCES,
+    });
+  }
+
+  function cancelIdentityEdit() {
+    setEditingIdentityUserId(null);
+    setIdentityDraft(null);
+    setChatStyleUserId(null);
+    setChatStyleInitialDraft(null);
+  }
+
+  function openChatStyleEditor(user: PublicUserSummary) {
+    if (!canEditIdentityTarget(user)) return;
+    const currentDraft =
+      editingIdentityUserId === user.id && identityDraft
+        ? identityDraft
+        : {
+            username: user.username,
+            chatDisplay: user.chatDisplay ?? DEFAULT_CHAT_DISPLAY_PREFERENCES,
+          };
+    if (editingIdentityUserId !== user.id || !identityDraft) {
+      setEditingIdentityUserId(user.id);
+      setIdentityDraft(currentDraft);
+    }
+    setChatStyleInitialDraft(currentDraft.chatDisplay);
+    setChatStyleUserId(user.id);
+  }
+
+  function closeChatStyleEditor() {
+    if (chatStyleInitialDraft) {
+      setIdentityDraft((current) =>
+        current ? { ...current, chatDisplay: chatStyleInitialDraft } : current,
+      );
+    }
+    setChatStyleUserId(null);
+    setChatStyleInitialDraft(null);
+  }
+
+  async function saveIdentityEdit(userId: string) {
+    if (!identityDraft) return;
+    setSavingIdentityUserId(userId);
+    try {
+      const response = await apiRequest<{ user: PublicUserSummary }>(
+        `/api/moderation/users/${encodeURIComponent(userId)}/identity`,
+        {
+          method: 'PATCH',
+          token: session.token,
+          body: {
+            username: identityDraft.username,
+            chatDisplay: identityDraft.chatDisplay,
+          },
+        },
+      );
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              users: current.users.map((user) =>
+                user.id === response.user.id
+                  ? { ...user, ...response.user }
+                  : user,
+              ),
+            }
+          : current,
+      );
+      cancelIdentityEdit();
+      onNotify('Username and chat appearance updated');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not update username',
+        'error',
+      );
+    } finally {
+      setSavingIdentityUserId(null);
+    }
+  }
+
   async function handleRoleChange(userId: string, role: Role | 'REVERT') {
     try {
       const response = await apiRequest<{ user: PublicUserSummary | null }>(
         `/api/moderation/users/${userId}/role`,
         {
-        method: 'POST',
-        token: session.token,
-        body: { role, reason: `Updated via ${session.user.role} Console` },
+          method: 'POST',
+          token: session.token,
+          body: { role, reason: `Updated via ${session.user.role} Console` },
         },
       );
       onNotify(
@@ -924,6 +1045,12 @@ export function StaffConsoleView({
       label: canManageMods ? 'Users & Staff' : 'Active Users',
       icon: <Users size={14} />,
       show: true,
+    },
+    {
+      id: 'rename',
+      label: 'Rename',
+      icon: <Pencil size={14} />,
+      show: canEditIdentity,
     },
     {
       id: 'underage',
@@ -1260,6 +1387,142 @@ export function StaffConsoleView({
               </button>
             ))}
         </nav>
+
+        {tab === 'rename' && (
+          <div className="card staff-identity-panel">
+            <div className="staff-identity-heading">
+              <div>
+                <h3 className="staff-console-section-title">
+                  Username & Chat Style
+                </h3>
+                <p>
+                  Edit account names and the username/message appearance shown
+                  in public chat. Mood uses each user’s profile tagline.
+                </p>
+              </div>
+              <label className="staff-identity-search">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={renameQuery}
+                  onChange={(event) => setRenameQuery(event.target.value)}
+                  placeholder="Find a user"
+                  aria-label="Find a user to rename"
+                />
+              </label>
+            </div>
+            <div className="staff-identity-list">
+              {renameUsers.length === 0 ? (
+                <div className="staff-identity-empty">
+                  No users match that search.
+                </div>
+              ) : (
+                renameUsers.map((user) => {
+                  const isEditing = editingIdentityUserId === user.id;
+                  const canEdit = canEditIdentityTarget(user);
+                  const draft =
+                    isEditing && identityDraft
+                      ? identityDraft
+                      : {
+                          username: user.username,
+                          chatDisplay:
+                            user.chatDisplay ??
+                            DEFAULT_CHAT_DISPLAY_PREFERENCES,
+                        };
+                  return (
+                    <div className="staff-identity-row" key={user.id}>
+                      <div className="staff-identity-user">
+                        <UserAvatar
+                          src={user.avatarUrl}
+                          name={user.username}
+                          size={38}
+                          role={user.role}
+                          gender={user.gender}
+                        />
+                        <div className="staff-identity-user-copy">
+                          {isEditing ? (
+                            <input
+                              className="staff-identity-username-input"
+                              type="text"
+                              minLength={3}
+                              maxLength={20}
+                              value={draft.username}
+                              style={getChatTextColorStyle(
+                                draft.chatDisplay.usernameColor,
+                              )}
+                              aria-label={`Username for ${user.username}`}
+                              onChange={(event) =>
+                                setIdentityDraft((current) =>
+                                  current
+                                    ? {
+                                        ...current,
+                                        username: event.target.value,
+                                      }
+                                    : current,
+                                )
+                              }
+                            />
+                          ) : (
+                            <strong
+                              style={getChatTextColorStyle(
+                                draft.chatDisplay.usernameColor,
+                              )}
+                            >
+                              {user.username}
+                            </strong>
+                          )}
+                          <span>{user.tagline.trim() || 'No mood set'}</span>
+                        </div>
+                      </div>
+                      {canEdit ? (
+                        <div className="staff-identity-actions">
+                          <button
+                            type="button"
+                            className="staff-identity-edit"
+                            aria-label={
+                              isEditing
+                                ? `Save ${user.username} username and chat style`
+                                : `Edit ${user.username} username`
+                            }
+                            disabled={
+                              savingIdentityUserId === user.id ||
+                              (isEditing && draft.username.trim().length < 3)
+                            }
+                            onClick={() =>
+                              isEditing
+                                ? void saveIdentityEdit(user.id)
+                                : startIdentityEdit(user)
+                            }
+                          >
+                            {isEditing ? (
+                              <Check size={15} aria-hidden="true" />
+                            ) : (
+                              <Pencil size={15} aria-hidden="true" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className="staff-identity-edit"
+                            aria-label={`Edit ${user.username} chat colors and fonts`}
+                            disabled={savingIdentityUserId === user.id}
+                            onClick={() => openChatStyleEditor(user)}
+                          >
+                            <Palette size={15} aria-hidden="true" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="staff-identity-protected">
+                          <Lock size={13} aria-hidden="true" />
+                          Protected
+                        </span>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
 
         {tab === 'reports' && (
           <div className="card" style={{ display: 'grid', gap: 12 }}>
@@ -2574,6 +2837,20 @@ export function StaffConsoleView({
               </table>
             </div>
           </section>
+        )}
+        {chatStyleUserId && identityDraft && (
+          <ChatDisplayPreferencesSheet
+            username={identityDraft.username}
+            value={identityDraft.chatDisplay}
+            saving={savingIdentityUserId === chatStyleUserId}
+            onChange={(chatDisplay) =>
+              setIdentityDraft((current) =>
+                current ? { ...current, chatDisplay } : current,
+              )
+            }
+            onClose={closeChatStyleEditor}
+            onSave={() => saveIdentityEdit(chatStyleUserId)}
+          />
         )}
       </div>
     </div>

@@ -319,6 +319,22 @@ export type ChatTextFont =
   | 'bold'
   | 'humanist';
 
+export const CHAT_TEXT_FONT_OPTIONS: Array<[ChatTextFont, string]> = [
+  ['default', 'App default'],
+  ['sans', 'Modern sans'],
+  ['rounded', 'Rounded'],
+  ['serif', 'Serif'],
+  ['elegant', 'Elegant serif'],
+  ['book', 'Book'],
+  ['monospace', 'Monospace'],
+  ['typewriter', 'Typewriter'],
+  ['display', 'Display'],
+  ['condensed', 'Condensed'],
+  ['handwritten', 'Handwritten'],
+  ['bold', 'Bold display'],
+  ['humanist', 'Humanist'],
+];
+
 export interface ChatDisplayPreferences {
   usernameColor: string;
   usernameFont: ChatTextFont;

@@ -1740,6 +1740,120 @@ describe('YazhiChat API architecture & permissions', () => {
     }
   });
 
+  it('limits username and chat-style edits to authorized staff', async () => {
+    const [ownerLogin, adminLogin, moderatorLogin, memberLogin] =
+      await Promise.all([
+        request(app)
+          .post('/api/auth/login')
+          .send({ identifier: 'zylos', password: '1234567890' }),
+        request(app)
+          .post('/api/auth/login')
+          .send({ identifier: 'soren', password: 'YazhiDemo!2026' }),
+        request(app)
+          .post('/api/auth/login')
+          .send({ identifier: 'lyra', password: 'YazhiDemo!2026' }),
+        request(app)
+          .post('/api/auth/login')
+          .send({ identifier: 'mira', password: 'YazhiDemo!2026' }),
+      ]);
+    const ownerToken = ownerLogin.body.token as string;
+    const adminToken = adminLogin.body.token as string;
+    const moderatorToken = moderatorLogin.body.token as string;
+    const memberId = memberLogin.body.user.id as string;
+    const ownerId = ownerLogin.body.user.id as string;
+    const member = dataStore.getUserById(memberId);
+    const rankedUser = dataStore.getUserById('usr_ranked');
+    if (!member || !rankedUser) {
+      throw new Error('Expected seeded member and ranked users');
+    }
+
+    const originalMemberUsername = member.username;
+    const originalMemberPreferences = { ...member.preferences };
+    const originalRankedRole = rankedUser.role;
+    try {
+      const updated = await request(app)
+        .patch(`/api/moderation/users/${memberId}/identity`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          username: 'Mira Chat Editor',
+          chatDisplay: {
+            usernameColor: '#123456',
+            usernameFont: 'serif',
+            messageColor: '#abcdef',
+            messageFont: 'monospace',
+          },
+        });
+      expect(updated.status).toBe(200);
+      expect(updated.body.user).toMatchObject({
+        username: 'Mira Chat Editor',
+        chatDisplay: {
+          usernameColor: '#123456',
+          usernameFont: 'serif',
+          messageColor: '#abcdef',
+          messageFont: 'monospace',
+        },
+      });
+      expect(dataStore.getUserById(memberId)?.preferences).toMatchObject({
+        loungeUsernameColor: '#123456',
+        loungeUsernameFont: 'serif',
+        loungeMessageColor: '#abcdef',
+        loungeMessageFont: 'monospace',
+      });
+
+      const duplicateName = await request(app)
+        .patch(`/api/moderation/users/${memberId}/identity`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ username: 'zylos' });
+      expect(duplicateName.status).toBe(409);
+
+      const invalidName = await request(app)
+        .patch(`/api/moderation/users/${memberId}/identity`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ username: ' Invalid ' });
+      expect(invalidName.status).toBe(400);
+
+      const ownerProtected = await request(app)
+        .patch(`/api/moderation/users/${ownerId}/identity`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ username: 'zylos_edited' });
+      expect(ownerProtected.status).toBe(403);
+
+      await dataStore.updateUser(rankedUser.id, (user) => {
+        user.role = 'ADMIN';
+      });
+      const otherAdminProtected = await request(app)
+        .patch(`/api/moderation/users/${rankedUser.id}/identity`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ username: 'ranked_edited' });
+      expect(otherAdminProtected.status).toBe(403);
+
+      const moderatorDenied = await request(app)
+        .patch(`/api/moderation/users/${memberId}/identity`)
+        .set('Authorization', `Bearer ${moderatorToken}`)
+        .send({ username: 'Moderator Rename' });
+      expect(moderatorDenied.status).toBe(403);
+
+      const ownerAllowed = await request(app)
+        .patch(`/api/moderation/users/${rankedUser.id}/identity`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ username: rankedUser.username });
+      expect(ownerAllowed.status).toBe(200);
+    } finally {
+      const restoredMember = await dataStore.updateUser(memberId, (user) => {
+        user.username = originalMemberUsername;
+        user.preferences = originalMemberPreferences;
+      });
+      const restoredRankedUser = await dataStore.updateUser(
+        rankedUser.id,
+        (user) => {
+          user.role = originalRankedRole;
+        },
+      );
+      if (restoredMember) publicRoom.updatePresenceUser(restoredMember);
+      if (restoredRankedUser) publicRoom.updatePresenceUser(restoredRankedUser);
+    }
+  });
+
   it('allows reports without optional moderator details', async () => {
     const reporterLogin = await request(app)
       .post('/api/auth/login')

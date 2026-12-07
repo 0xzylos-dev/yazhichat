@@ -140,6 +140,7 @@ export class PublicRoomState {
     user: Pick<
       UserRecord,
       | 'id'
+      | 'username'
       | 'role'
       | 'gender'
       | 'rewardTier'
@@ -152,6 +153,7 @@ export class PublicRoomState {
   ): void {
     for (const message of this.messages) {
       if (message.senderId === user.id) {
+        message.senderUsername = user.username;
         message.senderAvatarUrl = user.avatarUrl;
         message.senderAvatarCrop = user.avatarCrop;
         message.senderRole = user.role;
@@ -160,6 +162,7 @@ export class PublicRoomState {
     }
     for (const entry of this.socketsById.values()) {
       if (entry.presence.userId === user.id) {
+        entry.presence.username = user.username;
         entry.presence.role = user.role;
         entry.presence.gender = user.gender;
         entry.presence.rewardTier = user.rewardTier;
@@ -172,6 +175,8 @@ export class PublicRoomState {
         );
       }
     }
+    const typingUser = this.typingUsers.get(user.id);
+    if (typingUser) typingUser.username = user.username;
   }
 
   listOnlineUsers(): OnlineUserPresence[] {
