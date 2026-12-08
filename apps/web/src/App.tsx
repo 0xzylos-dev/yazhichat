@@ -549,6 +549,8 @@ export function App() {
     friends_wall: 0,
     news: 0,
   });
+  const notificationSummaryErrorShown = useRef(false);
+  const notificationSummaryInFlight = useRef(false);
   const [rewardNotificationCounts, setRewardNotificationCounts] =
     useState<RewardNotificationCounts>({
       unseenCount: 0,
@@ -929,48 +931,6 @@ export function App() {
     void refreshCommunityUnread();
   }, [refreshCommunityUnread]);
 
-  useEffect(() => {
-    if (!sessionToken) return;
-    void refreshCommunityUnread();
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshCommunityUnread();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshCommunityUnread();
-      }
-    }, 60_000);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.clearInterval(intervalId);
-    };
-  }, [refreshCommunityUnread, sessionToken]);
-
-  const refreshRewardNotifications = useCallback(async () => {
-    if (!sessionToken) return;
-    try {
-      const counts = await apiRequest<RewardNotificationCounts>(
-        '/api/rewards/notifications',
-        { token: sessionToken },
-      );
-      setRewardNotificationCounts(counts);
-      rewardNotificationErrorShown.current = false;
-    } catch (err) {
-      if (!rewardNotificationErrorShown.current) {
-        notify(
-          err instanceof Error
-            ? `Reward notifications unavailable: ${err.message}`
-            : 'Reward notifications are temporarily unavailable',
-          'error',
-        );
-        rewardNotificationErrorShown.current = true;
-      }
-    }
-  }, [notify, sessionToken]);
-
   const markRewardNotificationsViewed = useCallback(async () => {
     if (!sessionToken) return;
     try {
@@ -993,52 +953,61 @@ export function App() {
     }
   }, [notify, sessionToken]);
 
-  useEffect(() => {
-    if (!sessionToken) {
-      setRewardNotificationCounts({ unseenCount: 0, unclaimedCount: 0 });
-      return;
+  const refreshNotificationSummary = useCallback(async () => {
+    if (!sessionToken || notificationSummaryInFlight.current) return;
+    notificationSummaryInFlight.current = true;
+    try {
+      const summary = await apiRequest<{
+        communityUnread: { friends_wall: number; news: number };
+        rewardNotifications: RewardNotificationCounts;
+        queryUnreadCount: number;
+      }>('/api/notifications/summary', { token: sessionToken });
+      setCommunityUnread(summary.communityUnread);
+      setRewardNotificationCounts(summary.rewardNotifications);
+      setQueryUnreadCount(summary.queryUnreadCount);
+      notificationSummaryErrorShown.current = false;
+      feedUnreadErrorShown.current = false;
+      rewardNotificationErrorShown.current = false;
+      queryUnreadErrorShown.current = false;
+    } catch (error) {
+      if (!notificationSummaryErrorShown.current) {
+        notify(
+          error instanceof Error
+            ? `Notification counts unavailable: ${error.message}`
+            : 'Notification counts are temporarily unavailable',
+          'error',
+        );
+        notificationSummaryErrorShown.current = true;
+      }
+    } finally {
+      notificationSummaryInFlight.current = false;
     }
-
-    void refreshRewardNotifications();
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshRewardNotifications();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshRewardNotifications();
-      }
-    }, 60_000);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.clearInterval(intervalId);
-    };
-  }, [refreshRewardNotifications, sessionToken]);
+  }, [notify, sessionToken]);
 
   useEffect(() => {
     if (!sessionToken) {
+      setCommunityUnread({ friends_wall: 0, news: 0 });
+      setRewardNotificationCounts({ unseenCount: 0, unclaimedCount: 0 });
       setQueryUnreadCount(0);
       return;
     }
-    void refreshQueryUnreadCount();
+    void refreshNotificationSummary();
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void refreshQueryUnreadCount();
+        void refreshNotificationSummary();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void refreshQueryUnreadCount();
+        void refreshNotificationSummary();
       }
     }, 60_000);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(intervalId);
     };
-  }, [refreshQueryUnreadCount, sessionToken]);
+  }, [refreshNotificationSummary, sessionToken]);
 
   useEffect(() => {
     if (!giftNotification) return;
@@ -1490,7 +1459,9 @@ export function App() {
         if (boot.siteSettings.maintenanceMode) {
           setAllUsers([]);
         } else {
-          void apiRequest<{ users: PublicUserSummary[] }>('/api/users')
+          void apiRequest<{ users: PublicUserSummary[] }>(
+            '/api/users?limit=500',
+          )
             .then((response) => {
               if (active) setAllUsers(response.users);
             })
@@ -1797,86 +1768,31 @@ export function App() {
     );
     nextSocket.on('presence:update', (list: OnlineUserPresence[]) => {
       setOnlineUsers(list);
-      const usersById = new Map(list.map((user) => [user.userId, user]));
-      setAllUsers((current) => {
-        let changed = false;
-        const next = current.map((user) => {
-          const presence = usersById.get(user.id);
-          const chatDisplay = presence?.chatDisplay;
-          if (
-            !presence ||
-            (user.username === presence.username &&
-              user.tagline === presence.tagline &&
-              user.chatDisplay?.usernameColor === chatDisplay?.usernameColor &&
-              user.chatDisplay?.usernameFont === chatDisplay?.usernameFont &&
-              user.chatDisplay?.messageColor === chatDisplay?.messageColor &&
-              user.chatDisplay?.messageFont === chatDisplay?.messageFont)
-          ) {
-            return user;
-          }
-          changed = true;
-          return {
-            ...user,
-            username: presence.username,
-            tagline: presence.tagline,
-            ...(chatDisplay ? { chatDisplay } : {}),
-          };
-        });
-        return changed ? next : current;
-      });
-      setSession((current) => {
-        const presence = current ? usersById.get(current.user.id) : undefined;
-        if (!current || !presence) return current;
-        const chatDisplay = presence.chatDisplay ?? current.user.chatDisplay;
-        if (
-          current.user.username === presence.username &&
-          current.user.tagline === presence.tagline &&
-          current.user.chatDisplay?.usernameColor ===
-            chatDisplay?.usernameColor &&
-          current.user.chatDisplay?.usernameFont ===
-            chatDisplay?.usernameFont &&
-          current.user.chatDisplay?.messageColor ===
-            chatDisplay?.messageColor &&
-          current.user.chatDisplay?.messageFont === chatDisplay?.messageFont
-        ) {
-          return current;
-        }
-        const next = {
-          ...current,
-          user: {
-            ...current.user,
-            username: presence.username,
-            tagline: presence.tagline,
-            ...(chatDisplay ? { chatDisplay } : {}),
-          },
-        };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    });
+    nextSocket.on('presence:joined', (presence: OnlineUserPresence) => {
+      setOnlineUsers((current) => [
+        ...current.filter((item) => item.userId !== presence.userId),
+        presence,
+      ]);
+    });
+    nextSocket.on('presence:changed', (presence: OnlineUserPresence) => {
+      setOnlineUsers((current) => {
+        const index = current.findIndex(
+          (item) => item.userId === presence.userId,
+        );
+        if (index === -1) return [...current, presence];
+        if (current[index] === presence) return current;
+        const next = current.slice();
+        next[index] = presence;
         return next;
       });
-      setMessages((current) => {
-        let changed = false;
-        const next = current.map((message) => {
-          const user = usersById.get(message.senderId);
-          if (
-            !user ||
-            (user.username === message.senderUsername &&
-              user.avatarUrl === message.senderAvatarUrl &&
-              user.role === message.senderRole &&
-              user.gender === message.senderGender)
-          ) {
-            return message;
-          }
-          changed = true;
-          return {
-            ...message,
-            senderUsername: user.username,
-            senderAvatarUrl: user.avatarUrl,
-            senderRole: user.role,
-            senderGender: user.gender,
-          };
-        });
-        return changed ? next : current;
-      });
+    });
+    nextSocket.on('presence:left', ({ userId }: { userId: string }) => {
+      setOnlineUsers((current) =>
+        current.some((item) => item.userId === userId)
+          ? current.filter((item) => item.userId !== userId)
+          : current,
+      );
     });
     nextSocket.on(
       'user:identity_updated',
@@ -1912,13 +1828,6 @@ export function App() {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
           return next;
         });
-        setMessages((current) =>
-          current.map((message) =>
-            message.senderId === identity.userId
-              ? { ...message, senderUsername: identity.username }
-              : message,
-          ),
-        );
       },
     );
     nextSocket.on('room:settings', (next: SiteSettingsData) => {
@@ -1958,7 +1867,9 @@ export function App() {
         if (session.permissions.includes('moderation:reports')) {
           nextSocket.emit('staff-room:join');
         }
-        void apiRequest<{ users: PublicUserSummary[] }>('/api/users')
+        void apiRequest<{ users: PublicUserSummary[] }>(
+          '/api/users?limit=500',
+        )
           .then((response) => setAllUsers(response.users))
           .catch(() => undefined);
       }

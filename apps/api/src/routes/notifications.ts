@@ -89,6 +89,26 @@ const syncNotificationsSchema = z.object({
 export function createNotificationsRouter() {
   const router = Router();
 
+  router.get('/summary', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const rewards = auth.isGuest
+      ? { unseenCount: 0, unclaimedCount: 0 }
+      : (dataStore.getRewardNotificationCounts(auth.sub) ?? {
+          unseenCount: 0,
+          unclaimedCount: 0,
+        });
+    res.json({
+      communityUnread: dataStore.getCommunityFeedUnreadCounts(auth.sub),
+      rewardNotifications: rewards,
+      queryUnreadCount:
+        auth.role === 'OWNER' || auth.role === 'ADMIN'
+          ? dataStore.getOpenSupportQueryCount()
+          : auth.isGuest
+            ? 0
+            : dataStore.getUnreadSupportQueryCount(auth.sub),
+    });
+  });
+
   router.post('/sync', requireAuth, async (req: AuthenticatedRequest, res) => {
     const parsed = syncNotificationsSchema.safeParse(req.body);
     if (!parsed.success) {

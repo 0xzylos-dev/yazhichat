@@ -142,9 +142,12 @@ export function attachSocketGateway(io: Server): void {
           connectedAt: new Date().toISOString(),
         };
 
+        const wasOnline = publicRoom.isUserOnline(presence.userId);
         publicRoom.registerSocket(socket.id, presence);
-        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
-        broadcastPublicJoinNotice(io, socket, presence.username);
+        if (!wasOnline) {
+          io.to('public').emit('presence:joined', presence);
+          broadcastPublicJoinNotice(io, socket, presence.username);
+        }
       }
 
       if (staffRoomAllowed) {
@@ -191,9 +194,12 @@ export function attachSocketGateway(io: Server): void {
           isGuest: session.isGuest,
           connectedAt: new Date().toISOString(),
         };
+        const wasOnline = publicRoom.isUserOnline(presence.userId);
         publicRoom.registerSocket(socket.id, presence);
-        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
-        broadcastPublicJoinNotice(io, socket, presence.username);
+        if (!wasOnline) {
+          io.to('public').emit('presence:joined', presence);
+          broadcastPublicJoinNotice(io, socket, presence.username);
+        }
       }
       socket.emit('public:history', publicRoom.getMessages());
       socket.emit('presence:update', publicRoom.listOnlineUsers());
@@ -584,7 +590,9 @@ export function attachSocketGateway(io: Server): void {
     socket.on('disconnect', () => {
       const removed = publicRoom.unregisterSocket(socket.id);
       if (removed) {
-        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+        if (!publicRoom.isUserOnline(removed.userId)) {
+          io.to('public').emit('presence:left', { userId: removed.userId });
+        }
         io.to('public').emit('typing:update', publicRoom.listTypingUsers());
       }
     });

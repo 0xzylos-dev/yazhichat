@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Server } from 'socket.io';
 import { getPublicChatDisplayPreferences } from '../domain/types.js';
 import type {
   MentionRef,
@@ -31,6 +32,8 @@ interface SocketEntry {
 export class PublicRoomState {
   private messages: PublicMessage[] = [];
   private socketsById = new Map<string, SocketEntry>();
+  private socketCountByUser = new Map<string, number>();
+  private presenceByUser = new Map<string, OnlineUserPresence>();
   private socketsVersion = 0;
   private cachedMentionKnownUsers: Pick<UserRecord, 'id' | 'username'>[] | null =
     null;
@@ -129,6 +132,11 @@ export class PublicRoomState {
 
   registerSocket(socketId: string, presence: OnlineUserPresence): void {
     this.socketsById.set(socketId, { socketId, presence });
+    this.socketCountByUser.set(
+      presence.userId,
+      (this.socketCountByUser.get(presence.userId) ?? 0) + 1,
+    );
+    this.presenceByUser.set(presence.userId, presence);
     this.socketsVersion += 1;
   }
 
@@ -137,11 +145,21 @@ export class PublicRoomState {
     this.socketsById.delete(socketId);
     if (!existing) return null;
     this.socketsVersion += 1;
+    const remainingCount = (this.socketCountByUser.get(existing.presence.userId) ?? 1) - 1;
+    if (remainingCount <= 0) {
+      this.socketCountByUser.delete(existing.presence.userId);
+      this.presenceByUser.delete(existing.presence.userId);
+    } else {
+      this.socketCountByUser.set(existing.presence.userId, remainingCount);
+      if (this.presenceByUser.get(existing.presence.userId) === existing.presence) {
+        const remaining = Array.from(this.socketsById.values()).find(
+          (entry) => entry.presence.userId === existing.presence.userId,
+        );
+        if (remaining) this.presenceByUser.set(existing.presence.userId, remaining.presence);
+      }
+    }
     // Clear typing if no other sockets remain for this user
-    const stillConnected = Array.from(this.socketsById.values()).some(
-      (s) => s.presence.userId === existing.presence.userId,
-    );
-    if (!stillConnected) {
+    if (remainingCount <= 0) {
       this.typingUsers.delete(existing.presence.userId);
     }
     return existing.presence;
@@ -162,15 +180,6 @@ export class PublicRoomState {
       | 'preferences'
     >,
   ): void {
-    for (const message of this.messages) {
-      if (message.senderId === user.id) {
-        message.senderUsername = user.username;
-        message.senderAvatarUrl = user.avatarUrl;
-        message.senderAvatarCrop = user.avatarCrop;
-        message.senderRole = user.role;
-        message.senderGender = user.gender;
-      }
-    }
     for (const entry of this.socketsById.values()) {
       if (entry.presence.userId === user.id) {
         entry.presence.username = user.username;
@@ -192,11 +201,15 @@ export class PublicRoomState {
   }
 
   listOnlineUsers(): OnlineUserPresence[] {
-    const dedup = new Map<string, OnlineUserPresence>();
-    for (const entry of this.socketsById.values()) {
-      dedup.set(entry.presence.userId, entry.presence);
-    }
-    return Array.from(dedup.values());
+    return Array.from(this.presenceByUser.values());
+  }
+
+  isUserOnline(userId: string): boolean {
+    return this.socketCountByUser.has(userId);
+  }
+
+  getOnlineUser(userId: string): OnlineUserPresence | undefined {
+    return this.presenceByUser.get(userId);
   }
 
   setTyping(
@@ -300,3 +313,12 @@ export class PublicRoomState {
 }
 
 export const publicRoom = new PublicRoomState();
+
+export function broadcastPresenceChange(io: Server, userId: string): void {
+  const presence = publicRoom.getOnlineUser(userId);
+  if (presence) {
+    io.to('public').emit('presence:changed', presence);
+  } else {
+    io.to('public').emit('presence:left', { userId });
+  }
+}

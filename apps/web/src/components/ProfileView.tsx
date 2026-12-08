@@ -441,6 +441,7 @@ export function ProfileView({
   >('info');
   const [profileFriends, setProfileFriends] = useState<PublicUserSummary[]>([]);
   const [profileFriendsHidden, setProfileFriendsHidden] = useState(false);
+  const profileFriendsLoadedFor = useRef(new Set<string>());
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<
     PublicUserSummary[]
   >([]);
@@ -458,6 +459,7 @@ export function ProfileView({
   const [ignoreSearch, setIgnoreSearch] = useState('');
   const [giftCatalog, setGiftCatalog] = useState<GiftCatalogItem[]>([]);
   const [receivedGifts, setReceivedGifts] = useState<GiftRecord[]>([]);
+  const profileGiftsLoadedFor = useRef(new Set<string>());
   const [giftHistoryHidden, setGiftHistoryHidden] = useState(false);
   const [giftError, setGiftError] = useState('');
   const [giftPickerOpen, setGiftPickerOpen] = useState(false);
@@ -776,46 +778,72 @@ export function ProfileView({
   }, [isOwn, session.user.profileLikesReceived]);
 
   useEffect(() => {
-    if (session.isGuest) return;
+    if (
+      session.isGuest ||
+      (activeTab !== 'friends' && activeTab !== 'gifts')
+    ) {
+      return;
+    }
+    let active = true;
     setGiftError('');
-    void apiRequest<{ friends: PublicUserSummary[]; hidden?: boolean }>(
-      `/api/users/${targetUserId}/friends`,
-      { token: session.token },
-    )
-      .then((response) => {
-        setProfileFriends(response.friends);
-        setProfileFriendsHidden(Boolean(response.hidden));
-      })
-      .catch((error) =>
-        setGiftError(
-          error instanceof Error ? error.message : 'Could not load friends',
+    if (
+      activeTab === 'friends' &&
+      !profileFriendsLoadedFor.current.has(targetUserId)
+    ) {
+      void apiRequest<{ friends: PublicUserSummary[]; hidden?: boolean }>(
+        `/api/users/${targetUserId}/friends`,
+        { token: session.token },
+      )
+        .then((response) => {
+          if (!active) return;
+          profileFriendsLoadedFor.current.add(targetUserId);
+          setProfileFriends(response.friends);
+          setProfileFriendsHidden(Boolean(response.hidden));
+        })
+        .catch((error) => {
+          profileFriendsLoadedFor.current.delete(targetUserId);
+          if (active) {
+            setGiftError(
+              error instanceof Error ? error.message : 'Could not load friends',
+            );
+          }
+        });
+    }
+    if (
+      activeTab === 'gifts' &&
+      !profileGiftsLoadedFor.current.has(targetUserId)
+    ) {
+      void Promise.all([
+        apiRequest<{ catalog: GiftCatalogItem[] }>('/api/gifts/catalog', {
+          token: session.token,
+        }),
+        apiRequest<{ gifts: GiftRecord[]; hidden: boolean }>(
+          `/api/gifts/${targetUserId}`,
+          { token: session.token },
         ),
-      );
-    void apiRequest<{ catalog: GiftCatalogItem[] }>('/api/gifts/catalog', {
-      token: session.token,
-    })
-      .then((response) => setGiftCatalog(response.catalog))
-      .catch((error) =>
-        setGiftError(
-          error instanceof Error ? error.message : 'Could not load gifts',
-        ),
-      );
-    void apiRequest<{ gifts: GiftRecord[]; hidden: boolean }>(
-      `/api/gifts/${targetUserId}`,
-      { token: session.token },
-    )
-      .then((response) => {
-        setReceivedGifts(response.gifts);
-        setGiftHistoryHidden(response.hidden);
-      })
-      .catch((error) =>
-        setGiftError(
-          error instanceof Error
-            ? error.message
-            : 'Could not load gift history',
-        ),
-      );
-  }, [targetUserId, session.token, session.isGuest]);
+      ])
+        .then(([catalog, history]) => {
+          if (!active) return;
+          profileGiftsLoadedFor.current.add(targetUserId);
+          setGiftCatalog(catalog.catalog);
+          setReceivedGifts(history.gifts);
+          setGiftHistoryHidden(history.hidden);
+        })
+        .catch((error) => {
+          profileGiftsLoadedFor.current.delete(targetUserId);
+          if (active) {
+            setGiftError(
+              error instanceof Error
+                ? error.message
+                : 'Could not load gift history',
+            );
+          }
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [activeTab, targetUserId, session.token, session.isGuest]);
 
   useEffect(() => {
     let active = true;
@@ -878,7 +906,7 @@ export function ProfileView({
     }
     let active = true;
     setGiftUsersLoading(true);
-    void apiRequest<{ users: PublicUserSummary[] }>('/api/users', {
+    void apiRequest<{ users: PublicUserSummary[] }>('/api/users?limit=500', {
       token: session.token,
     })
       .then((response) => {
@@ -1530,7 +1558,7 @@ export function ProfileView({
             token: session.token,
           },
         ),
-        apiRequest<{ users: PublicUserSummary[] }>('/api/users', {
+        apiRequest<{ users: PublicUserSummary[] }>('/api/users?limit=500', {
           token: session.token,
         }),
       ]);

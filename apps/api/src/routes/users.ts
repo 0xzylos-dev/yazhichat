@@ -25,7 +25,7 @@ import {
   requirePermission,
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
-import { publicRoom } from '../realtime/publicRoom.js';
+import { broadcastPresenceChange, publicRoom } from '../realtime/publicRoom.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
 import {
   createPresignedR2Upload,
@@ -612,19 +612,16 @@ export function createUsersRouter(io: Server): Router {
     const offsetParam =
       typeof req.query.offset === 'string' ? Number.parseInt(req.query.offset, 10) : 0;
 
-    let filtered = dataStore.listUsers().filter((u) => u.status !== 'banned');
-    if (q) {
-      filtered = filtered.filter((u) => u.username.toLowerCase().includes(q));
-    }
     const offset = Number.isFinite(offsetParam) && offsetParam > 0 ? offsetParam : 0;
-    const slice =
+    const limit =
       Number.isFinite(limitParam) && limitParam > 0
-        ? filtered.slice(offset, offset + Math.min(limitParam, 500))
-        : filtered.slice(offset);
+        ? Math.min(limitParam, 500)
+        : 500;
+    const { users, total } = dataStore.searchUsers(q, offset, limit);
 
     res.json({
-      users: slice.map((u) => toPublicUser(u)),
-      total: filtered.length,
+      users: users.map((u) => toPublicUser(u)),
+      total,
     });
   });
 
@@ -1037,7 +1034,7 @@ export function createUsersRouter(io: Server): Router {
       }
 
       publicRoom.updatePresenceUser(updated);
-      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      broadcastPresenceChange(io, updated.id);
       if (roleDowngradedFrom) {
         io.to(`user:${updated.id}`).emit('account:role', {
           role: updated.role,
@@ -1305,7 +1302,7 @@ export function createUsersRouter(io: Server): Router {
       }
 
       publicRoom.updatePresenceUser(updated);
-      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      broadcastPresenceChange(io, updated.id);
 
       res.json({ user: toPublicUser(updated) });
     },
@@ -1414,7 +1411,7 @@ export function createUsersRouter(io: Server): Router {
         }
       }
       publicRoom.updatePresenceUser(updated);
-      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      broadcastPresenceChange(io, updated.id);
       res.json({ user: toPublicUser(updated) });
     },
   );
@@ -1454,7 +1451,7 @@ export function createUsersRouter(io: Server): Router {
         }
       }
       publicRoom.updatePresenceUser(updated);
-      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      broadcastPresenceChange(io, updated.id);
       res.json({ user: toPublicUser(updated) });
     },
   );
@@ -1882,7 +1879,7 @@ export function createUsersRouter(io: Server): Router {
           }
         }
         publicRoom.updatePresenceUser(updated);
-        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+        broadcastPresenceChange(io, updated.id);
         res.json({ user: toPublicUser(updated) });
         return;
       }

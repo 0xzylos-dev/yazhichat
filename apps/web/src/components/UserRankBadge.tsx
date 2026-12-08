@@ -93,6 +93,19 @@ export const UserRankBadge = memo(function UserRankBadge({
     );
   }
 
+  if (role === 'REGISTERED') {
+    return (
+      <img
+        className={classes}
+        style={{ ...style, objectFit: 'contain' }}
+        src="/background/verified_badge.png"
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+      />
+    );
+  }
+
   return (
     <LottieLight
       className={classes}

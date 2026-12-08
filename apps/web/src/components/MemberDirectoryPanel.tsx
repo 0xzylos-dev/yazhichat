@@ -279,6 +279,8 @@ export function MemberDirectoryPanel({
   const [friendsError, setFriendsError] = useState('');
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [searchUsers, setSearchUsers] = useState<PublicUserSummary[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [ageFilter, setAgeFilter] = useState('');
   const [genderFilter, setGenderFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -289,6 +291,36 @@ export function MemberDirectoryPanel({
   );
   const staffActionContainerRef = useRef<HTMLDivElement>(null);
   const staffActionTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const normalizedQuery = query.trim();
+    if (activeTab !== 'search' || normalizedQuery.length < 2) {
+      setSearchUsers([]);
+      setSearchLoading(false);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setSearchLoading(true);
+      void apiRequest<{ users: PublicUserSummary[] }>(
+        `/api/users?q=${encodeURIComponent(normalizedQuery)}&limit=100`,
+        { token: session.token },
+      )
+        .then((response) => {
+          if (active) setSearchUsers(response.users);
+        })
+        .catch(() => {
+          if (active) setSearchUsers([]);
+        })
+        .finally(() => {
+          if (active) setSearchLoading(false);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, query, session.token]);
 
   const onlineIds = useMemo(
     () => new Set(onlineUsers.map((presence) => presence.userId)),
@@ -334,7 +366,8 @@ export function MemberDirectoryPanel({
   );
   const filteredUsers = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    return users
+    const sourceUsers = normalizedQuery.length >= 2 ? searchUsers : users;
+    return sourceUsers
       .filter((user) => user.id !== session.user.id && user.status !== 'banned')
       .filter((user) => {
         if (
@@ -358,6 +391,7 @@ export function MemberDirectoryPanel({
     onlineOnly,
     query,
     roleFilter,
+    searchUsers,
     session.user.id,
     tierFilter,
     users,
@@ -981,7 +1015,9 @@ export function MemberDirectoryPanel({
               Online only
             </label>
             <div className="member-directory-list">
-              {filteredUsers.length ? (
+              {searchLoading ? (
+                <p className="member-directory-empty">Searching members…</p>
+              ) : filteredUsers.length ? (
                 filteredUsers.map((member) => {
                   const friend = friendData.friends.some(
                     (user) => user.id === member.id,

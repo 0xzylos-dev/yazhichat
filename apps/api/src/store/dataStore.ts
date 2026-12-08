@@ -499,6 +499,7 @@ export class DataStore {
   private mode: 'memory' | 'mongodb' = 'memory';
   private users = new Map<string, UserRecord>();
   private usersByUsernameLower = new Map<string, UserRecord>();
+  private userIdsByInitial = new Map<string, Set<string>>();
   private usersByEmailLower = new Map<string, UserRecord>();
   private cachedMentionUsers: Array<{ id: string; username: string }> = [];
   private mentionUsersDirty = true;
@@ -534,6 +535,7 @@ export class DataStore {
     { summary: PublicUserSummary; expiresAt: number }
   >();
   private conversations = new Map<string, PrivateConversationRecord>();
+  private conversationIdsByUser = new Map<string, Set<string>>();
   private pmMessages = new Map<string, PrivateMessageItem[]>();
   private reports: ReportItem[] = [];
   private auditEvents: AuditEventItem[] = [];
@@ -828,6 +830,7 @@ export class DataStore {
     this.friendships = new Map();
     const { conversations, messages } = createSeedPrivateData();
     this.conversations = new Map(conversations.map((c) => [c.id, c]));
+    this.rebuildConversationIndex();
     this.pmMessages = new Map();
     for (const msg of messages) {
       const list = this.pmMessages.get(msg.conversationId) ?? [];
@@ -1163,6 +1166,7 @@ export class DataStore {
         return [rec.id, rec];
       }),
     );
+    this.rebuildConversationIndex();
 
     // Mongo-backed PM history is queried per conversation. Loading every PM
     // into this process makes startup time and memory grow with account age.
@@ -1573,9 +1577,14 @@ export class DataStore {
   private rebuildUserIndexes(): void {
     this.usersByUsernameLower.clear();
     this.usersByEmailLower.clear();
+    this.userIdsByInitial.clear();
     const mentions: Array<{ id: string; username: string }> = [];
     for (const user of this.users.values()) {
       this.usersByUsernameLower.set(user.username.toLowerCase(), user);
+      const initial = user.username.toLowerCase()[0] ?? '';
+      const ids = this.userIdsByInitial.get(initial) ?? new Set<string>();
+      ids.add(user.id);
+      this.userIdsByInitial.set(initial, ids);
       if (user.email) {
         this.usersByEmailLower.set(user.email.toLowerCase(), user);
       }
@@ -1585,8 +1594,39 @@ export class DataStore {
     this.mentionUsersDirty = false;
   }
 
+  private rebuildConversationIndex(): void {
+    this.conversationIdsByUser = new Map();
+    for (const conversation of this.conversations.values()) {
+      for (const userId of conversation.participants) {
+        const ids = this.conversationIdsByUser.get(userId) ?? new Set<string>();
+        ids.add(conversation.id);
+        this.conversationIdsByUser.set(userId, ids);
+      }
+    }
+  }
+
+  private indexConversation(conversation: PrivateConversationRecord): void {
+    for (const userId of conversation.participants) {
+      const ids = this.conversationIdsByUser.get(userId) ?? new Set<string>();
+      ids.add(conversation.id);
+      this.conversationIdsByUser.set(userId, ids);
+    }
+  }
+
+  private unindexConversation(conversation: PrivateConversationRecord): void {
+    for (const userId of conversation.participants) {
+      const ids = this.conversationIdsByUser.get(userId);
+      ids?.delete(conversation.id);
+      if (ids?.size === 0) this.conversationIdsByUser.delete(userId);
+    }
+  }
+
   private indexUser(user: UserRecord): void {
     this.usersByUsernameLower.set(user.username.toLowerCase(), user);
+    const initial = user.username.toLowerCase()[0] ?? '';
+    const ids = this.userIdsByInitial.get(initial) ?? new Set<string>();
+    ids.add(user.id);
+    this.userIdsByInitial.set(initial, ids);
     if (user.email) {
       this.usersByEmailLower.set(user.email.toLowerCase(), user);
     }
@@ -1787,7 +1827,6 @@ export class DataStore {
     }
 
     this.evaluateAchievements(user);
-    this.invalidateLeaderboardCache();
 
     const validDelta = Math.max(0, user.validMessages - previousValid);
     const xpDelta = Math.max(
@@ -1880,7 +1919,6 @@ export class DataStore {
     ) {
       this.rebuildUserIndexes();
     }
-    this.invalidateLeaderboardCache();
     if (this.mode === 'mongodb') {
       const { filter, update } = createUserPersistenceUpdate(user);
       await UserModel.updateOne(filter, update, { upsert: true });
@@ -1968,6 +2006,31 @@ export class DataStore {
 
   listUsers(): UserRecord[] {
     return Array.from(this.users.values());
+  }
+
+  searchUsers(
+    query: string,
+    offset: number,
+    limit: number,
+  ): { users: UserRecord[]; total: number } {
+    const normalized = query.trim().toLowerCase();
+    const source = normalized
+      ? Array.from(this.userIdsByInitial.get(normalized[0]!) ?? [])
+          .map((id) => this.users.get(id))
+          .filter((user): user is UserRecord => Boolean(user))
+      : this.listUsers();
+    const filtered = source
+      .filter(
+        (user) =>
+          user.status !== 'banned' &&
+          (!normalized || user.username.toLowerCase().includes(normalized)),
+      )
+      .sort((left, right) =>
+        left.username.localeCompare(right.username, undefined, {
+          sensitivity: 'base',
+        }),
+      );
+    return { users: filtered.slice(offset, offset + limit), total: filtered.length };
   }
 
   getActiveUnderageDeviceBlock(
@@ -2272,6 +2335,7 @@ export class DataStore {
     }
     for (const [id, conversation] of this.conversations) {
       if (conversation.participants.includes(userId)) {
+        this.unindexConversation(conversation);
         this.conversations.delete(id);
       }
     }
@@ -2986,6 +3050,8 @@ export class DataStore {
     const previousExperience =
       existing.experiencePoints ?? existing.validMessages;
     const previousValidMessages = existing.validMessages;
+    const previousUsername = existing.username;
+    const previousEmail = existing.email;
     updater(existing);
     if (existing.ageRange && !VALID_AGE_RANGES.has(existing.ageRange)) {
       delete existing.ageRange;
@@ -2994,6 +3060,12 @@ export class DataStore {
       existing.rankingPoints,
       this.rewardConfig.tiers,
     );
+    if (
+      previousUsername !== existing.username ||
+      previousEmail !== existing.email
+    ) {
+      this.rebuildUserIndexes();
+    }
     this.evaluateAchievements(existing);
     await this.persistUser(existing);
     await this.recordRankedActivity(existing, {
@@ -3360,8 +3432,9 @@ export class DataStore {
       lastMessageAt: string;
     }> = [];
 
-    for (const conv of this.conversations.values()) {
-      if (!conv.participants.includes(userId)) continue;
+    for (const conversationId of this.conversationIdsByUser.get(userId) ?? []) {
+      const conv = this.conversations.get(conversationId);
+      if (!conv) continue;
       const peerId = conv.participants.find((p) => p !== userId);
       if (!peerId) continue;
       const peer = this.users.get(peerId);
@@ -3487,6 +3560,7 @@ export class DataStore {
     conv.lastMessageAt = now;
     conv.updatedAt = now;
     this.conversations.set(convId, conv);
+    this.indexConversation(conv);
 
     if (this.mode === 'mongodb') {
       await PrivateMessageModel.create({ ...message, _id: message.id });
@@ -3597,16 +3671,16 @@ export class DataStore {
     }
 
     this.pmMessages.delete(convId);
+    this.unindexConversation(conversation);
     this.conversations.delete(convId);
     return true;
   }
 
   getTotalUnreadPmCount(userId: string): number {
     let total = 0;
-    for (const conv of this.conversations.values()) {
-      if (conv.participants.includes(userId)) {
-        total += conv.unreadCounts[userId] ?? 0;
-      }
+    for (const conversationId of this.conversationIdsByUser.get(userId) ?? []) {
+      const conv = this.conversations.get(conversationId);
+      if (conv) total += conv.unreadCounts[userId] ?? 0;
     }
     return total;
   }

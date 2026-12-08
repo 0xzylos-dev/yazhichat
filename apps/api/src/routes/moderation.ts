@@ -34,7 +34,7 @@ import {
   requirePermission,
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
-import { publicRoom } from '../realtime/publicRoom.js';
+import { broadcastPresenceChange, publicRoom } from '../realtime/publicRoom.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
 
 const createReportSchema = z.object({
@@ -716,7 +716,7 @@ export function createModerationRouter(io: Server): Router {
 
     if (updated) {
       publicRoom.updatePresenceUser(updated);
-      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      broadcastPresenceChange(io, updated.id);
       io.to(`user:${updated.id}`).emit('account:status', {
         status: updated.status,
         mutedUntil: updated.mutedUntil,
@@ -1177,7 +1177,7 @@ export function createModerationRouter(io: Server): Router {
 
       if (updated) {
         publicRoom.updatePresenceUser(updated);
-        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+        broadcastPresenceChange(io, updated.id);
         io.to(`user:${updated.id}`).emit('account:status', {
           status: updated.status,
           mutedUntil: updated.mutedUntil,
@@ -1326,7 +1326,7 @@ export function createModerationRouter(io: Server): Router {
 
       if (updated) {
         publicRoom.updatePresenceUser(updated);
-        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+        broadcastPresenceChange(io, updated.id);
         io.to(`user:${updated.id}`).emit('account:status', {
           status: updated.status,
           restrictedUntil: updated.restrictedUntil,
@@ -1688,7 +1688,7 @@ export function createModerationRouter(io: Server): Router {
 
       if (updated) {
         publicRoom.updatePresenceUser(updated);
-        io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+        broadcastPresenceChange(io, updated.id);
         io.to(`user:${updated.id}`).emit('account:role', { role: nextRole });
       }
 
@@ -1774,7 +1774,7 @@ export function createModerationRouter(io: Server): Router {
       }
 
       publicRoom.updatePresenceUser(updated);
-      io.to('public').emit('presence:update', publicRoom.listOnlineUsers());
+      broadcastPresenceChange(io, updated.id);
       io.emit('user:identity_updated', {
         userId: updated.id,
         username: updated.username,

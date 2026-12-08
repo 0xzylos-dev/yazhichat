@@ -263,6 +263,8 @@ export function PrivateMessagesView({
     INITIAL_VISIBLE_PM_MESSAGES,
   );
   const [search, setSearch] = useState('');
+  const [searchedUsers, setSearchedUsers] = useState<PublicUserSummary[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [draft, setDraft] = useState('');
   const [composerFocused, setComposerFocused] = useState(false);
   const [visualCaretX, setVisualCaretX] = useState<number | null>(null);
@@ -581,6 +583,36 @@ export function PrivateMessagesView({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPeer?.id]);
+
+  useEffect(() => {
+    const query = search.trim();
+    if (query.length < 2) {
+      setSearchedUsers([]);
+      setSearchLoading(false);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setSearchLoading(true);
+      void apiRequest<{ users: PublicUserSummary[] }>(
+        `/api/users?q=${encodeURIComponent(query)}&limit=50`,
+        { token: session.token },
+      )
+        .then((response) => {
+          if (active) setSearchedUsers(response.users);
+        })
+        .catch(() => {
+          if (active) setSearchedUsers([]);
+        })
+        .finally(() => {
+          if (active) setSearchLoading(false);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [search, session.token]);
 
   useEffect(() => {
     if (threadRef.current) {
@@ -1091,9 +1123,12 @@ export function PrivateMessagesView({
 
   const filteredPmUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const users = q
-      ? allUsers.filter((user) => user.username.toLowerCase().includes(q))
-      : conversations.map((conversation) => conversation.peer);
+    const users =
+      q.length >= 2
+        ? searchedUsers
+        : q
+          ? allUsers.filter((user) => user.username.toLowerCase().includes(q))
+          : conversations.map((conversation) => conversation.peer);
     return users
       .filter((user) => user.role !== 'GUEST')
       .map((user) => ({
@@ -1102,7 +1137,7 @@ export function PrivateMessagesView({
           (conversation) => conversation.peer.id === user.id,
         ),
       }));
-  }, [allUsers, conversations, search]);
+  }, [allUsers, conversations, search, searchedUsers]);
   const stickersById = useMemo(
     () => new Map(stickers.map((sticker) => [sticker.id, sticker])),
     [stickers],
@@ -1157,7 +1192,9 @@ export function PrivateMessagesView({
   );
 
   function openDirectoryConversation(userId: string) {
-    const peer = allUsers.find((user) => user.id === userId);
+    const peer =
+      allUsers.find((user) => user.id === userId) ??
+      searchedUsers.find((user) => user.id === userId);
     if (!peer || peer.role === 'GUEST') return;
     setSelectedPeer(peer);
     setMobileThreadOpen(true);
@@ -1262,6 +1299,9 @@ export function PrivateMessagesView({
         )}
 
         <div className="sidebar-scroll">
+          {searchLoading && (
+            <p className="pm-empty">Searching members…</p>
+          )}
           {filteredPmUsers.map(({ user, conversation }) => (
             <div
               key={user.id}
