@@ -79,6 +79,7 @@ const EmojiPicker = lazy(() => import('emoji-picker-react'));
 
 const INITIAL_VISIBLE_PM_MESSAGES = 70;
 const PM_WINDOW_STEP = 70;
+const pmThreadCache = new Map<string, PrivateMessageItem[]>();
 
 interface PrivateMessageRowProps {
   message: PrivateMessageItem;
@@ -247,6 +248,7 @@ export function PrivateMessagesView({
     null,
   );
   const [messages, setMessages] = useState<PrivateMessageItem[]>([]);
+  const [loadingThread, setLoadingThread] = useState(false);
   const [visibleMessageCount, setVisibleMessageCount] = useState(
     INITIAL_VISIBLE_PM_MESSAGES,
   );
@@ -503,12 +505,20 @@ export function PrivateMessagesView({
 
   async function loadThread(peerId: string) {
     if (!canAccessPrivateMessages) return;
+    const cacheKey = `${session.user.id}:${peerId}`;
+    const cached = pmThreadCache.get(cacheKey);
+    if (cached) {
+      setMessages(cached);
+    } else {
+      setLoadingThread(true);
+    }
     try {
       const data = await apiRequest<{
         peer: PublicUserSummary;
         messages: PrivateMessageItem[];
         totalUnread: number;
       }>(`/api/pm/conversations/${peerId}/messages`, { token: session.token });
+      pmThreadCache.set(cacheKey, data.messages);
       setMessages(data.messages);
       onUnreadCountChange(data.totalUnread);
       onMinimizedPmRead(peerId);
@@ -520,6 +530,8 @@ export function PrivateMessagesView({
         err instanceof Error ? err.message : 'Failed to load messages',
         'error',
       );
+    } finally {
+      setLoadingThread(false);
     }
   }
 
@@ -1377,7 +1389,9 @@ export function PrivateMessagesView({
                     style={{ opacity: 0.4, marginBottom: 8 }}
                   />
                   <div>
-                    No messages yet with {selectedPeer.username}. Say hello!
+                    {loadingThread
+                      ? 'Loading messages…'
+                      : `No messages yet with ${selectedPeer.username}. Say hello!`}
                   </div>
                 </div>
               )}

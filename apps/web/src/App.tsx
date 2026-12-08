@@ -9,7 +9,6 @@ import {
 } from 'react';
 import {
   Award,
-  Bell,
   Check,
   CircleArrowLeft,
   ChevronLeft,
@@ -22,15 +21,12 @@ import {
   LogOut,
   Megaphone,
   Menu,
-  MessageCircle,
   MessageSquare,
   Plus,
-  RefreshCw,
   Settings,
   Shield,
   Sparkles,
   Trophy,
-  UserPlus,
   UserRound,
   Users,
   Volume2,
@@ -161,6 +157,7 @@ const ChatMediaPlaybackControls = lazy(() =>
   ),
 );
 const STORAGE_KEY = 'yazhichat_session_v1';
+const PUBLIC_CACHE_PREFIX = 'yazhichat_public_cache_v1:';
 const NOTIFICATION_STORAGE_PREFIX = 'yazhichat_notifications_v1:';
 const NOTIFICATION_RETENTION_MS = 24 * 60 * 60 * 1000;
 const WELCOME_RULES_SECONDS = 5;
@@ -377,6 +374,50 @@ const DEFAULT_SITE_SETTINGS: SiteSettingsData = {
   maintenanceMode: false,
 };
 
+type HeaderSolidIconName =
+  | 'refresh'
+  | 'reports'
+  | 'messages'
+  | 'friends'
+  | 'bell';
+
+const HEADER_SOLID_ICON_PATHS: Record<HeaderSolidIconName, string> = {
+  refresh:
+    'M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35Z',
+  reports:
+    'M4 3h2v18H4zM6 4c2.6-2 5.2 2 7.8 0S19 6 21 4v10c-2.2 2-4.4-2-7.2 0S8.6 12 6 14z',
+  messages:
+    'M20 2H4a2 2 0 0 0-2 2v17l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Z',
+  friends:
+    'M15 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM15 14c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4ZM5 7v3H2v2h3v3h2v-3h3v-2H7V7z',
+  bell:
+    'M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6v-5a7 7 0 0 0-5-6.71V4a2 2 0 1 0-4 0v.29A7 7 0 0 0 5 11v5l-2 2v1h18v-1z',
+};
+
+function HeaderSolidIcon({ name }: { name: HeaderSolidIconName }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width="35"
+      height="35"
+      fill="currentColor"
+    >
+      <path d={HEADER_SOLID_ICON_PATHS[name]} />
+      {name === 'messages' && (
+        <path
+          d="M7 10h.01M12 10h.01M17 10h.01"
+          fill="none"
+          stroke="white"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      )}
+    </svg>
+  );
+}
+
 export function App() {
   const [session, setSession] = useState<SessionState | null>(null);
   const [fmRadioOpen, setFmRadioOpen] = useState(false);
@@ -394,7 +435,21 @@ export function App() {
   const pageRef = useRef(page);
   pageRef.current = page;
 
-  const [messages, setMessages] = useState<PublicMessage[]>([]);
+  const [messages, setMessages] = useState<PublicMessage[]>(() => {
+    try {
+      const rawSession = localStorage.getItem(STORAGE_KEY);
+      if (!rawSession) return [];
+      const parsedSession = JSON.parse(rawSession) as { user?: { id?: string } };
+      const uid = parsedSession?.user?.id;
+      if (!uid) return [];
+      const cached = sessionStorage.getItem(`${PUBLIC_CACHE_PREFIX}${uid}`);
+      if (!cached) return [];
+      const parsed = JSON.parse(cached);
+      return Array.isArray(parsed) ? (parsed as PublicMessage[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [publicJoinNotices, setPublicJoinNotices] = useState<
     PublicJoinNotice[]
   >([]);
@@ -2393,13 +2448,17 @@ export function App() {
     );
   }
 
-  if (!siteSettingsLoaded && session) {
-    return (
-      <main className="site-status-loading" aria-live="polite">
-        Checking YazhiChat status…
-      </main>
-    );
-  }
+  useEffect(() => {
+    if (!session?.user.id || messages.length === 0) return;
+    try {
+      sessionStorage.setItem(
+        `${PUBLIC_CACHE_PREFIX}${session.user.id}`,
+        JSON.stringify(messages.slice(-60)),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [messages, session?.user.id]);
 
   const isStaff = Boolean(session?.permissions.includes('moderation:reports'));
   const isQueryStaff =
@@ -2886,7 +2945,7 @@ export function App() {
               title="Reload app"
               aria-label="Reload app"
             >
-              <RefreshCw size={24} />
+              <HeaderSolidIcon name="refresh" />
             </button>
             {isStaff && (
               <button
@@ -2905,7 +2964,7 @@ export function App() {
                 }
                 aria-expanded={reportsOpen}
               >
-                <Flag size={24} />
+                <HeaderSolidIcon name="reports" />
                 {openReportsCount > 0 && (
                   <span className="reports-count-dot" aria-hidden="true">
                     {openReportsCount > 99 ? '99+' : openReportsCount}
@@ -2932,7 +2991,7 @@ export function App() {
               }
               aria-current={page === 'pm' ? 'page' : undefined}
             >
-              <MessageCircle size={24} />
+              <HeaderSolidIcon name="messages" />
               {session.unreadPmCount > 0 && (
                 <span className="topbar-notification-badge">
                   {Math.min(9, session.unreadPmCount)}
@@ -2967,7 +3026,7 @@ export function App() {
                   aria-expanded={friendRequestsOpen}
                   aria-haspopup="dialog"
                 >
-                  <UserPlus size={24} />
+                  <HeaderSolidIcon name="friends" />
                   {pendingFriendRequests > 0 && (
                     <span className="topbar-notification-badge">
                       {Math.min(9, pendingFriendRequests)}
@@ -3004,7 +3063,7 @@ export function App() {
                 aria-expanded={notificationsOpen}
                 aria-haspopup="dialog"
               >
-                <Bell size={24} />
+                <HeaderSolidIcon name="bell" />
                 {unreadNotificationCount > 0 && (
                   <span className="topbar-notification-badge">
                     {Math.min(9, unreadNotificationCount)}

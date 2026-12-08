@@ -1348,8 +1348,9 @@ a:hover {
   min-height: 54px;
   padding: 0 10px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgb(255 255 255 / 72%);
-  backdrop-filter: blur(16px);
+  background: url('/background/header_background.jpeg') center / cover
+    no-repeat;
+  backdrop-filter: none;
   flex-shrink: 0;
   min-width: 0;
 }
@@ -2034,6 +2035,11 @@ a:hover {
   background: transparent;
   box-shadow: none;
   color: var(--text-secondary);
+  padding: 0;
+}
+
+.topbar-right .icon-btn.topbar-action-btn > svg {
+  flex: 0 0 16px;
 }
 
 .topbar-right .icon-btn.topbar-action-btn:hover,
@@ -3372,6 +3378,12 @@ a:hover {
   min-width: 0;
   min-height: 0;
   position: relative;
+}
+
+.public-chat-layout .chat-main {
+  background:
+    linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 12%)),
+    url('/background/main_background.jpeg') center / cover no-repeat;
 }
 
 .room-banner {
