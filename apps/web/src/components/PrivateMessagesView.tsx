@@ -95,6 +95,7 @@ function cachePmThread(key: string, messages: PrivateMessageItem[]) {
 interface PrivateMessageRowProps {
   message: PrivateMessageItem;
   isMe: boolean;
+  isSending: boolean;
   stickersById: ReadonlyMap<string, StickerPackItem>;
   onReinsertSticker: (attachment: MessageAttachment) => void;
 }
@@ -102,6 +103,7 @@ interface PrivateMessageRowProps {
 const PrivateMessageRow = memo(function PrivateMessageRow({
   message: m,
   isMe,
+  isSending,
   stickersById,
   onReinsertSticker,
 }: PrivateMessageRowProps) {
@@ -181,10 +183,12 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
         </span>
         {isMe && (
           <span
-            title={m.readAt ? 'Seen' : 'Sent'}
-            aria-label={m.readAt ? 'Seen' : 'Sent'}
+            title={isSending ? 'Sending' : m.readAt ? 'Seen' : 'Sent'}
+            aria-label={isSending ? 'Sending' : m.readAt ? 'Seen' : 'Sent'}
           >
-            {m.readAt ? (
+            {isSending ? (
+              <span aria-hidden="true">…</span>
+            ) : m.readAt ? (
               <CheckCheck size={12} color="#60d4a0" />
             ) : (
               <Check size={12} color="var(--text-muted)" />
@@ -269,6 +273,9 @@ export function PrivateMessagesView({
   const [composerFocused, setComposerFocused] = useState(false);
   const [visualCaretX, setVisualCaretX] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
+  const [pendingMessageIds, setPendingMessageIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [pendingMedia, setPendingMedia] = useState<File | null>(null);
   const [uploadedMedia, setUploadedMedia] = useState<UploadedChatMedia | null>(
     null,
@@ -623,21 +630,43 @@ export function PrivateMessagesView({
   useEffect(() => {
     if (!socket || !canAccessPrivateMessages) return;
 
-    const handleReceive = (payload: { message: PrivateMessageItem }) => {
+    const handleReceive = (payload: {
+      message: PrivateMessageItem;
+      clientMessageId?: string;
+    }) => {
       const msg = payload.message;
       const peerId =
         msg.senderId === session.user.id ? msg.recipientId : msg.senderId;
       const cacheKey = `${session.user.id}:${peerId}`;
+      const pendingId = payload.clientMessageId
+        ? `pending_${payload.clientMessageId}`
+        : undefined;
       const cached = pmThreadCache.get(cacheKey) ?? [];
-      if (!cached.some((existing) => existing.id === msg.id)) {
-        cachePmThread(cacheKey, [...cached.slice(-99), msg]);
+      const withoutPending = pendingId
+        ? cached.filter((existing) => existing.id !== pendingId)
+        : cached;
+      if (!withoutPending.some((existing) => existing.id === msg.id)) {
+        cachePmThread(cacheKey, [...withoutPending.slice(-99), msg]);
+      } else if (pendingId) {
+        cachePmThread(cacheKey, withoutPending);
+      }
+      if (pendingId) {
+        setPendingMessageIds((current) => {
+          if (!current.has(pendingId)) return current;
+          const next = new Set(current);
+          next.delete(pendingId);
+          return next;
+        });
       }
       if (selectedPeer?.id === peerId) {
-        setMessages((prev) =>
-          prev.some((existing) => existing.id === msg.id)
-            ? prev
-            : [...prev.slice(-99), msg],
-        );
+        setMessages((prev) => {
+          const next = pendingId
+            ? prev.filter((existing) => existing.id !== pendingId)
+            : prev;
+          return next.some((existing) => existing.id === msg.id)
+            ? next
+            : [...next.slice(-99), msg];
+        });
         if (msg.recipientId === session.user.id) {
           onMinimizedPmRead(peerId);
           void apiRequest<{ totalUnread: number }>(
@@ -649,7 +678,31 @@ export function PrivateMessagesView({
           ).then((res) => onUnreadCountChange(res.totalUnread));
         }
       }
-      void loadConversations();
+      const unreadDelta =
+        msg.recipientId === session.user.id && selectedPeer?.id !== peerId
+          ? 1
+          : 0;
+      if (unreadDelta) onUnreadCountChange(session.unreadPmCount + unreadDelta);
+      setConversations((current) => {
+        const existing = current.find((item) => item.peer.id === peerId);
+        const peer =
+          existing?.peer ??
+          (selectedPeer?.id === peerId
+            ? selectedPeer
+            : allUsers.find((user) => user.id === peerId));
+        if (!peer) return current;
+        const next: ConversationSummary = {
+          conversationId: msg.conversationId,
+          peer,
+          unreadCount: (existing?.unreadCount ?? 0) + unreadDelta,
+          lastMessageText:
+            msg.text || `[${msg.attachments[0]?.kind ?? 'media'}]`,
+          lastMessageAt: msg.createdAt,
+        };
+        return [next, ...current.filter((item) => item.peer.id !== peerId)].sort(
+          (left, right) => right.lastMessageAt.localeCompare(left.lastMessageAt),
+        );
+      });
     };
 
     const handleConversationDeleted = (payload: {
@@ -942,6 +995,11 @@ export function PrivateMessagesView({
 
   async function sendMessage(attachment?: MessageAttachment) {
     if (!selectedPeer || sending || isMuted) return;
+    const peer = selectedPeer;
+    const originalDraft = draft;
+    const originalStickerTokens = selectedStickerTokens;
+    const originalPendingMedia = pendingMedia;
+    const originalUploadedMedia = uploadedMedia;
     const catalog = stickers.map((item) => ({
       source: 'catalog' as const,
       id: item.id,
@@ -992,6 +1050,7 @@ export function PrivateMessagesView({
     }
 
     setSending(true);
+    let optimisticId: string | null = null;
     try {
       let nextAttachment = attachment;
       if (!nextAttachment && uploadedMedia) {
@@ -1021,8 +1080,41 @@ export function PrivateMessagesView({
         };
       }
 
-      const result = await apiRequest<{ message: PrivateMessageItem }>(
-        `/api/pm/conversations/${selectedPeer.id}/messages`,
+      const clientMessageId = crypto.randomUUID();
+      const optimisticMessageId = `pending_${clientMessageId}`;
+      optimisticId = optimisticMessageId;
+      const optimisticMessage: PrivateMessageItem = {
+        id: optimisticMessageId,
+        conversationId:
+          conversations.find((item) => item.peer.id === peer.id)
+            ?.conversationId ?? `pending_${peer.id}`,
+        senderId: session.user.id,
+        recipientId: peer.id,
+        text,
+        attachments: [...(nextAttachment ? [nextAttachment] : []), ...stickerAttachments],
+        createdAt: new Date().toISOString(),
+      };
+      const cacheKey = `${session.user.id}:${peer.id}`;
+      const cached = pmThreadCache.get(cacheKey) ?? [];
+      setMessages((prev) => [...prev.slice(-99), optimisticMessage]);
+      cachePmThread(cacheKey, [...cached.slice(-99), optimisticMessage]);
+      setPendingMessageIds((current) =>
+        new Set(current).add(optimisticMessageId),
+      );
+      setDraft('');
+      setSelectedStickerTokens([]);
+      setPendingMedia(null);
+      setUploadedMedia(null);
+      composerSelectionRef.current = null;
+      setActivePopover(null);
+      setSending(false);
+      socket?.emit('pm:typing', { peerId: peer.id, isTyping: false });
+
+      const result = await apiRequest<{
+        message: PrivateMessageItem;
+        clientMessageId?: string;
+      }>(
+        `/api/pm/conversations/${encodeURIComponent(peer.id)}/messages`,
         {
           method: 'POST',
           token: session.token,
@@ -1030,29 +1122,56 @@ export function PrivateMessagesView({
             text,
             ...(nextAttachment ? { attachment: nextAttachment } : {}),
             stickers: stickerAttachments,
+            clientMessageId,
           },
         },
       );
-      setMessages((prev) =>
-        prev.some((message) => message.id === result.message.id)
-          ? prev
-          : [...prev.slice(-99), result.message],
+      setMessages((prev) => {
+        const next = prev.filter(
+          (message) => message.id !== optimisticMessageId,
+        );
+        return next.some((message) => message.id === result.message.id)
+          ? next
+          : [...next.slice(-99), result.message];
+      });
+      const latest = pmThreadCache.get(cacheKey) ?? [];
+      const withoutOptimistic = latest.filter(
+        (message) => message.id !== optimisticMessageId,
       );
-      const cacheKey = `${session.user.id}:${selectedPeer.id}`;
-      const cached = pmThreadCache.get(cacheKey) ?? [];
-      if (!cached.some((message) => message.id === result.message.id)) {
-        cachePmThread(cacheKey, [...cached.slice(-99), result.message]);
+      if (!withoutOptimistic.some((message) => message.id === result.message.id)) {
+        cachePmThread(cacheKey, [...withoutOptimistic.slice(-99), result.message]);
+      } else {
+        cachePmThread(cacheKey, withoutOptimistic);
       }
-      setDraft('');
-      setSelectedStickerTokens([]);
-      composerSelectionRef.current = null;
-      if (!attachment) {
-        setPendingMedia(null);
-        setUploadedMedia(null);
-      }
-      if (attachment?.kind !== 'gif') setActivePopover(null);
-      socket?.emit('pm:typing', { peerId: selectedPeer.id, isTyping: false });
+      setPendingMessageIds((current) => {
+        if (!current.has(optimisticMessageId)) return current;
+        const next = new Set(current);
+        next.delete(optimisticMessageId);
+        return next;
+      });
     } catch (err) {
+      if (optimisticId) {
+        const failedOptimisticId = optimisticId;
+        setMessages((prev) =>
+          prev.filter((message) => message.id !== failedOptimisticId),
+        );
+        const cached = pmThreadCache.get(`${session.user.id}:${peer.id}`) ?? [];
+        cachePmThread(
+          `${session.user.id}:${peer.id}`,
+          cached.filter((message) => message.id !== failedOptimisticId),
+        );
+        setPendingMessageIds((current) => {
+          const next = new Set(current);
+          next.delete(failedOptimisticId);
+          return next;
+        });
+      }
+      setDraft((current) => current || originalDraft);
+      setSelectedStickerTokens((current) =>
+        current.length ? current : originalStickerTokens,
+      );
+      setPendingMedia((current) => current ?? originalPendingMedia);
+      setUploadedMedia((current) => current ?? originalUploadedMedia);
       onNotify(
         err instanceof Error ? err.message : 'Failed to send private message',
         'error',
@@ -1502,6 +1621,7 @@ export function PrivateMessagesView({
                   key={m.id}
                   message={m}
                   isMe={m.senderId === session.user.id}
+                  isSending={pendingMessageIds.has(m.id)}
                   stickersById={stickersById}
                   onReinsertSticker={stableReinsertSticker}
                 />

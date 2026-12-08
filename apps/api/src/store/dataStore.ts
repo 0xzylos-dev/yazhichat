@@ -3563,32 +3563,41 @@ export class DataStore {
     this.indexConversation(conv);
 
     if (this.mode === 'mongodb') {
-      await PrivateMessageModel.create({ ...message, _id: message.id });
-      const overflow = await PrivateMessageModel.find({ conversationId: convId })
+      const { id, ...rest } = conv;
+      await Promise.all([
+        PrivateMessageModel.create({ ...message, _id: message.id }),
+        PrivateConversationModel.updateOne(
+          { _id: id },
+          { $set: rest },
+          { upsert: true },
+        ),
+      ]);
+      void PrivateMessageModel.find({ conversationId: convId })
         .sort({ createdAt: -1, _id: -1 })
         .skip(MAX_PM_MESSAGES_PER_CONVERSATION)
         .select('_id')
-        .lean();
-      if (overflow.length > 0) {
-        await PrivateMessageModel.deleteMany({
-          _id: { $in: overflow.map((item) => item._id) },
-        });
-      }
-      const { id, ...rest } = conv;
-      await PrivateConversationModel.updateOne(
-        { _id: id },
-        { $set: rest },
-        { upsert: true },
-      );
+        .lean()
+        .then((overflow) =>
+          overflow.length > 0
+            ? PrivateMessageModel.deleteMany({
+                _id: { $in: overflow.map((item) => item._id) },
+              })
+            : undefined,
+        )
+        .catch((error) =>
+          console.error('Unable to trim private message history:', error),
+        );
     }
 
     const sender = this.users.get(senderId);
     if (sender) {
-      await this.updateUser(senderId, (user) => {
+      void this.updateUser(senderId, (user) => {
         user.experiencePoints =
           (user.experiencePoints ?? user.validMessages) + 1;
         user.lastActiveAt = now;
-      });
+      }).catch((error) =>
+        console.error('Unable to persist private-message activity:', error),
+      );
     }
 
     return { conversation: conv, message };
@@ -3612,18 +3621,20 @@ export class DataStore {
       }
     }
     if (this.mode === 'mongodb') {
-      await PrivateConversationModel.updateOne(
-        { _id: convId },
-        { $set: { [`unreadCounts.${userId}`]: 0 } },
-      );
-      await PrivateMessageModel.updateMany(
-        {
-          conversationId: convId,
-          recipientId: userId,
-          readAt: { $exists: false },
-        },
-        { $set: { readAt: now } },
-      );
+      await Promise.all([
+        PrivateConversationModel.updateOne(
+          { _id: convId },
+          { $set: { [`unreadCounts.${userId}`]: 0 } },
+        ),
+        PrivateMessageModel.updateMany(
+          {
+            conversationId: convId,
+            recipientId: userId,
+            readAt: { $exists: false },
+          },
+          { $set: { readAt: now } },
+        ),
+      ]);
     }
     return now;
   }

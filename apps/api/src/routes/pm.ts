@@ -145,6 +145,7 @@ const pmStickerSchema = pmAttachmentSchema.refine(
 const sendPmSchema = z
   .object({
     text: z.string().trim().max(1000).default(''),
+    clientMessageId: z.uuid().optional(),
     attachment: pmAttachmentSchema.optional(),
     stickers: z.array(pmStickerSchema).max(10).optional(),
   })
@@ -217,23 +218,28 @@ export function createPmRouter(io: Server): Router {
         return;
       }
 
-      const readAt = await dataStore.markConversationRead(auth.sub, peerId);
+      const after =
+        typeof req.query.after === 'string' &&
+        Number.isFinite(Date.parse(req.query.after))
+          ? req.query.after
+          : undefined;
+      const [readAt, messages] = await Promise.all([
+        dataStore.markConversationRead(auth.sub, peerId),
+        dataStore.listConversationMessages(auth.sub, peerId, after),
+      ]);
       if (readAt) {
         io.to(`user:${peerId}`).emit('pm:read', {
           readerId: auth.sub,
           readAt,
         });
       }
-      const after =
-        typeof req.query.after === 'string' &&
-        Number.isFinite(Date.parse(req.query.after))
-          ? req.query.after
-          : undefined;
-      const messages = await dataStore.listConversationMessages(
-        auth.sub,
-        peerId,
-        after,
-      );
+      if (readAt) {
+        for (const message of messages) {
+          if (message.recipientId === auth.sub && !message.readAt) {
+            message.readAt = readAt;
+          }
+        }
+      }
 
       res.json({
         peer,
@@ -436,12 +442,20 @@ export function createPmRouter(io: Server): Router {
       const payload = {
         message,
         sender,
+        ...(parsed.data.clientMessageId
+          ? { clientMessageId: parsed.data.clientMessageId }
+          : {}),
       };
 
       io.to(`user:${peer.id}`).emit('pm:receive', payload);
       io.to(`user:${sender.id}`).emit('pm:sent', payload);
 
-      res.status(201).json({ message });
+      res.status(201).json({
+        message,
+        ...(parsed.data.clientMessageId
+          ? { clientMessageId: parsed.data.clientMessageId }
+          : {}),
+      });
     },
   );
 
