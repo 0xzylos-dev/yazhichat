@@ -1062,7 +1062,6 @@ export class DataStore {
       requestDocs,
       friendshipDocs,
       convDocs,
-      pmDocs,
       feedPostDocs,
       supportQueryDocs,
       reportDocs,
@@ -1083,7 +1082,6 @@ export class DataStore {
       FriendRequestModel.find().lean(),
       FriendshipModel.find().lean(),
       PrivateConversationModel.find().lean(),
-      PrivateMessageModel.find().sort({ createdAt: 1 }).lean(),
       CommunityFeedPostModel.find().sort({ createdAt: -1 }).limit(500).lean(),
       SupportQueryModel.find().sort({ updatedAt: -1 }).lean(),
       ReportModel.find().sort({ createdAt: -1 }).lean(),
@@ -1166,16 +1164,9 @@ export class DataStore {
       }),
     );
 
+    // Mongo-backed PM history is queried per conversation. Loading every PM
+    // into this process makes startup time and memory grow with account age.
     this.pmMessages = new Map();
-    for (const doc of pmDocs) {
-      const msg = {
-        ...doc,
-        id: String(doc._id),
-      } as unknown as PrivateMessageItem;
-      const list = this.pmMessages.get(msg.conversationId) ?? [];
-      list.push(msg);
-      this.pmMessages.set(msg.conversationId, list);
-    }
 
     this.communityFeedPosts = feedPostDocs.map(
       (doc) =>
@@ -3379,17 +3370,17 @@ export class DataStore {
       if (!peerSummary) continue;
 
       const clearedAt = conv.clearedBefore[userId];
-      const msgs = (this.pmMessages.get(conv.id) ?? []).filter(
-        (m) => !clearedAt || m.createdAt > clearedAt,
-      );
-      const lastMsg = msgs[msgs.length - 1];
+      const hasVisibleMessage =
+        !clearedAt || conv.lastMessageAt > clearedAt;
 
       results.push({
         conversationId: conv.id,
         peer: peerSummary,
         unreadCount: conv.unreadCounts[userId] ?? 0,
-        lastMessageText: lastMsg ? lastMsg.text : 'No messages yet',
-        lastMessageAt: lastMsg ? lastMsg.createdAt : conv.updatedAt,
+        lastMessageText: hasVisibleMessage
+          ? conv.lastMessageText
+          : 'No messages yet',
+        lastMessageAt: hasVisibleMessage ? conv.lastMessageAt : conv.updatedAt,
       });
     }
 
@@ -3401,14 +3392,49 @@ export class DataStore {
   getConversationMessages(
     userId: string,
     peerId: string,
+    after?: string,
   ): PrivateMessageItem[] {
     const convId = makeConversationId(userId, peerId);
     const conv = this.conversations.get(convId);
     const all = this.pmMessages.get(convId) ?? [];
     const clearedAt = conv?.clearedBefore[userId];
     return all
-      .filter((m) => !clearedAt || m.createdAt > clearedAt)
-      .slice(-MAX_PM_MESSAGES_PER_CONVERSATION);
+      .filter(
+        (m) =>
+          (!clearedAt || m.createdAt > clearedAt) &&
+          (!after || m.createdAt >= after),
+      )
+      .slice(after ? 0 : -MAX_PM_MESSAGES_PER_CONVERSATION);
+  }
+
+  async listConversationMessages(
+    userId: string,
+    peerId: string,
+    after?: string,
+  ): Promise<PrivateMessageItem[]> {
+    if (this.mode !== 'mongodb') {
+      return this.getConversationMessages(userId, peerId, after);
+    }
+
+    const convId = makeConversationId(userId, peerId);
+    const conv = this.conversations.get(convId);
+    const createdAt: { $gt?: string; $gte?: string } = {};
+    const clearedAt = conv?.clearedBefore[userId];
+    if (clearedAt) createdAt.$gt = clearedAt;
+    if (after) createdAt.$gte = after;
+    const docs = await PrivateMessageModel.find({
+      conversationId: convId,
+      ...(Object.keys(createdAt).length ? { createdAt } : {}),
+    })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(MAX_PM_MESSAGES_PER_CONVERSATION)
+      .lean();
+    return docs
+      .reverse()
+      .map(
+        (doc) =>
+          ({ ...doc, id: String(doc._id) }) as unknown as PrivateMessageItem,
+      );
   }
 
   async addPrivateMessage(
@@ -3446,16 +3472,15 @@ export class DataStore {
       createdAt: now,
     };
 
-    const list = this.pmMessages.get(convId) ?? [];
-    list.push(message);
-
-    let droppedIds: string[] = [];
-    if (list.length > MAX_PM_MESSAGES_PER_CONVERSATION) {
-      const overflow = list.length - MAX_PM_MESSAGES_PER_CONVERSATION;
-      const removed = list.splice(0, overflow);
-      droppedIds = removed.map((m) => m.id);
+    if (this.mode !== 'mongodb') {
+      const list = this.pmMessages.get(convId) ?? [];
+      list.push(message);
+      if (list.length > MAX_PM_MESSAGES_PER_CONVERSATION) {
+        const overflow = list.length - MAX_PM_MESSAGES_PER_CONVERSATION;
+        list.splice(0, overflow);
+      }
+      this.pmMessages.set(convId, list);
     }
-    this.pmMessages.set(convId, list);
 
     conv.unreadCounts[recipientId] = (conv.unreadCounts[recipientId] ?? 0) + 1;
     conv.lastMessageText = text || `[${attachments[0]?.kind ?? 'media'}]`;
@@ -3465,8 +3490,15 @@ export class DataStore {
 
     if (this.mode === 'mongodb') {
       await PrivateMessageModel.create({ ...message, _id: message.id });
-      if (droppedIds.length > 0) {
-        await PrivateMessageModel.deleteMany({ _id: { $in: droppedIds } });
+      const overflow = await PrivateMessageModel.find({ conversationId: convId })
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(MAX_PM_MESSAGES_PER_CONVERSATION)
+        .select('_id')
+        .lean();
+      if (overflow.length > 0) {
+        await PrivateMessageModel.deleteMany({
+          _id: { $in: overflow.map((item) => item._id) },
+        });
       }
       const { id, ...rest } = conv;
       await PrivateConversationModel.updateOne(
@@ -3497,10 +3529,12 @@ export class DataStore {
     if (!conv) return null;
     conv.unreadCounts[userId] = 0;
     const now = new Date().toISOString();
-    const list = this.pmMessages.get(convId) ?? [];
-    for (const msg of list) {
-      if (msg.recipientId === userId && !msg.readAt) {
-        msg.readAt = now;
+    if (this.mode !== 'mongodb') {
+      const list = this.pmMessages.get(convId) ?? [];
+      for (const msg of list) {
+        if (msg.recipientId === userId && !msg.readAt) {
+          msg.readAt = now;
+        }
       }
     }
     if (this.mode === 'mongodb') {

@@ -262,7 +262,7 @@ const PrivateMessageSchema = new Schema(
   },
   { versionKey: false },
 );
-PrivateMessageSchema.index({ conversationId: 1, createdAt: -1 });
+PrivateMessageSchema.index({ conversationId: 1, createdAt: -1, _id: -1 });
 PrivateMessageSchema.index({ conversationId: 1, recipientId: 1 });
 
 const PublicMessageSchema = new Schema(

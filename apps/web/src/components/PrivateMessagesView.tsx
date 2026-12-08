@@ -80,6 +80,17 @@ const EmojiPicker = lazy(() => import('emoji-picker-react'));
 const INITIAL_VISIBLE_PM_MESSAGES = 70;
 const PM_WINDOW_STEP = 70;
 const pmThreadCache = new Map<string, PrivateMessageItem[]>();
+const MAX_CACHED_PM_THREADS = 20;
+
+function cachePmThread(key: string, messages: PrivateMessageItem[]) {
+  pmThreadCache.delete(key);
+  pmThreadCache.set(key, messages);
+  while (pmThreadCache.size > MAX_CACHED_PM_THREADS) {
+    const oldestKey = pmThreadCache.keys().next().value;
+    if (!oldestKey) break;
+    pmThreadCache.delete(oldestKey);
+  }
+}
 
 interface PrivateMessageRowProps {
   message: PrivateMessageItem;
@@ -243,7 +254,6 @@ export function PrivateMessagesView({
 }: PrivateMessagesViewProps) {
   const canAccessPrivateMessages = session.permissions.includes('pm:access');
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [directory, setDirectory] = useState<PublicUserSummary[]>([]);
   const [selectedPeer, setSelectedPeer] = useState<PublicUserSummary | null>(
     null,
   );
@@ -295,6 +305,7 @@ export function PrivateMessagesView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const youtubeInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
+  const threadRequestRef = useRef(0);
 
   useEffect(
     () => () => {
@@ -470,16 +481,14 @@ export function PrivateMessagesView({
     try {
       const data = await apiRequest<{
         conversations: ConversationSummary[];
-        directory: PublicUserSummary[];
         totalUnread: number;
-      }>('/api/pm/conversations', { token: session.token });
+      }>('/api/pm/conversations?includeDirectory=0', { token: session.token });
       setConversations(data.conversations);
-      setDirectory(data.directory);
       onUnreadCountChange(data.totalUnread);
 
       if (initialPeerId) {
         const peer =
-          data.directory.find((user) => user.id === initialPeerId) ??
+          allUsers.find((user) => user.id === initialPeerId) ??
           data.conversations.find(
             (conversation) => conversation.peer.id === initialPeerId,
           )?.peer;
@@ -505,10 +514,13 @@ export function PrivateMessagesView({
 
   async function loadThread(peerId: string) {
     if (!canAccessPrivateMessages) return;
+    const requestId = ++threadRequestRef.current;
     const cacheKey = `${session.user.id}:${peerId}`;
     const cached = pmThreadCache.get(cacheKey);
     if (cached) {
+      cachePmThread(cacheKey, cached);
       setMessages(cached);
+      setLoadingThread(false);
     } else {
       setLoadingThread(true);
     }
@@ -517,21 +529,44 @@ export function PrivateMessagesView({
         peer: PublicUserSummary;
         messages: PrivateMessageItem[];
         totalUnread: number;
-      }>(`/api/pm/conversations/${peerId}/messages`, { token: session.token });
-      pmThreadCache.set(cacheKey, data.messages);
-      setMessages(data.messages);
-      onUnreadCountChange(data.totalUnread);
-      onMinimizedPmRead(peerId);
-      setConversations((prev) =>
-        prev.map((c) => (c.peer.id === peerId ? { ...c, unreadCount: 0 } : c)),
+      }>(
+        `/api/pm/conversations/${encodeURIComponent(peerId)}/messages${
+          cached?.length
+            ? `?after=${encodeURIComponent(cached[cached.length - 1]!.createdAt)}`
+            : ''
+        }`,
+        { token: session.token },
       );
+      const merged = cached?.length
+        ? Array.from(
+            new Map(
+              [...cached, ...data.messages].map((message) => [
+                message.id,
+                message,
+              ]),
+            ).values(),
+          ).slice(-100)
+        : data.messages;
+      cachePmThread(cacheKey, merged);
+      if (requestId === threadRequestRef.current) {
+        setMessages(merged);
+        onUnreadCountChange(data.totalUnread);
+        onMinimizedPmRead(peerId);
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.peer.id === peerId ? { ...c, unreadCount: 0 } : c,
+          ),
+        );
+      }
     } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Failed to load messages',
-        'error',
-      );
+      if (requestId === threadRequestRef.current) {
+        onNotify(
+          err instanceof Error ? err.message : 'Failed to load messages',
+          'error',
+        );
+      }
     } finally {
-      setLoadingThread(false);
+      if (requestId === threadRequestRef.current) setLoadingThread(false);
     }
   }
 
@@ -560,6 +595,11 @@ export function PrivateMessagesView({
       const msg = payload.message;
       const peerId =
         msg.senderId === session.user.id ? msg.recipientId : msg.senderId;
+      const cacheKey = `${session.user.id}:${peerId}`;
+      const cached = pmThreadCache.get(cacheKey) ?? [];
+      if (!cached.some((existing) => existing.id === msg.id)) {
+        cachePmThread(cacheKey, [...cached.slice(-99), msg]);
+      }
       if (selectedPeer?.id === peerId) {
         setMessages((prev) =>
           prev.some((existing) => existing.id === msg.id)
@@ -590,6 +630,7 @@ export function PrivateMessagesView({
       );
       onUnreadCountChange(payload.totalUnread);
       onConversationDeleted(payload.peerId);
+      pmThreadCache.delete(`${session.user.id}:${payload.peerId}`);
       if (selectedPeer?.id === payload.peerId) {
         setSelectedPeer(null);
         setMessages([]);
@@ -614,15 +655,18 @@ export function PrivateMessagesView({
 
     const handleRead = (payload: { readerId: string; readAt: string }) => {
       if (selectedPeer?.id !== payload.readerId) return;
-      setMessages((prev) =>
-        prev.map((message) =>
+      const cacheKey = `${session.user.id}:${payload.readerId}`;
+      const updateReadState = (items: PrivateMessageItem[]) =>
+        items.map((message) =>
           message.senderId === session.user.id &&
           message.recipientId === payload.readerId &&
           message.createdAt <= payload.readAt
             ? { ...message, readAt: message.readAt ?? payload.readAt }
             : message,
-        ),
-      );
+        );
+      setMessages(updateReadState);
+      const cached = pmThreadCache.get(cacheKey);
+      if (cached) cachePmThread(cacheKey, updateReadState(cached));
     };
 
     socket.on('pm:receive', handleReceive);
@@ -962,6 +1006,11 @@ export function PrivateMessagesView({
           ? prev
           : [...prev.slice(-99), result.message],
       );
+      const cacheKey = `${session.user.id}:${selectedPeer.id}`;
+      const cached = pmThreadCache.get(cacheKey) ?? [];
+      if (!cached.some((message) => message.id === result.message.id)) {
+        cachePmThread(cacheKey, [...cached.slice(-99), result.message]);
+      }
       setDraft('');
       setSelectedStickerTokens([]);
       composerSelectionRef.current = null;
@@ -1002,6 +1051,7 @@ export function PrivateMessagesView({
       setConversations((prev) =>
         prev.filter((conversation) => conversation.peer.id !== peerId),
       );
+      pmThreadCache.delete(`${session.user.id}:${peerId}`);
       setSelectedPeer(null);
       setMessages([]);
       setMobileThreadOpen(false);
@@ -1042,7 +1092,7 @@ export function PrivateMessagesView({
   const filteredPmUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     const users = q
-      ? directory.filter((user) => user.username.toLowerCase().includes(q))
+      ? allUsers.filter((user) => user.username.toLowerCase().includes(q))
       : conversations.map((conversation) => conversation.peer);
     return users
       .filter((user) => user.role !== 'GUEST')
@@ -1052,7 +1102,7 @@ export function PrivateMessagesView({
           (conversation) => conversation.peer.id === user.id,
         ),
       }));
-  }, [conversations, directory, search]);
+  }, [allUsers, conversations, search]);
   const stickersById = useMemo(
     () => new Map(stickers.map((sticker) => [sticker.id, sticker])),
     [stickers],
@@ -1107,9 +1157,7 @@ export function PrivateMessagesView({
   );
 
   function openDirectoryConversation(userId: string) {
-    const peer =
-      allUsers.find((user) => user.id === userId) ??
-      directory.find((user) => user.id === userId);
+    const peer = allUsers.find((user) => user.id === userId);
     if (!peer || peer.role === 'GUEST') return;
     setSelectedPeer(peer);
     setMobileThreadOpen(true);

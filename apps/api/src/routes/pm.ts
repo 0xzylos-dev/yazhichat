@@ -224,7 +224,16 @@ export function createPmRouter(io: Server): Router {
           readAt,
         });
       }
-      const messages = dataStore.getConversationMessages(auth.sub, peerId);
+      const after =
+        typeof req.query.after === 'string' &&
+        Number.isFinite(Date.parse(req.query.after))
+          ? req.query.after
+          : undefined;
+      const messages = await dataStore.listConversationMessages(
+        auth.sub,
+        peerId,
+        after,
+      );
 
       res.json({
         peer,

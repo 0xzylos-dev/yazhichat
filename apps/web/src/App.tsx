@@ -469,7 +469,6 @@ export function App() {
     useState<ProfileQuickAction | null>(null);
   const profileQuickActionIdRef = useRef(0);
   const [pmInitialPeerId, setPmInitialPeerId] = useState<string | null>(null);
-  const [pmViewKey, setPmViewKey] = useState(0);
   const [minimizedPmPeer, setMinimizedPmPeer] =
     useState<PublicUserSummary | null>(null);
   const [minimizedPmHasUnread, setMinimizedPmHasUnread] = useState(false);
@@ -678,7 +677,6 @@ export function App() {
       notification.profiles?.[0]
     ) {
       setPmInitialPeerId(notification.profiles[0].userId);
-      setPmViewKey((key) => key + 1);
     }
     if (notification.targetPage) {
       setNotificationsOpen(false);
@@ -2302,7 +2300,6 @@ export function App() {
 
   function openInbox() {
     setPmInitialPeerId(null);
-    setPmViewKey((key) => key + 1);
     setOnlineUsersOpen(false);
     setFriendRequestsOpen(false);
     setNotificationsOpen(false);
@@ -3226,7 +3223,6 @@ export function App() {
 
         {page === 'pm' && (
           <PrivateMessagesView
-            key={pmViewKey}
             session={session}
             onOpenFm={openFmRadio}
             socket={socket}
