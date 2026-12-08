@@ -115,6 +115,7 @@ const TemporaryAccessScreen = lazy(() =>
   ),
 );
 import {
+  ApiError,
   apiRequest,
   getSocketBaseUrl,
   getTemporaryAccessInfo,
@@ -162,6 +163,22 @@ const NOTIFICATION_STORAGE_PREFIX = 'yazhichat_notifications_v1:';
 const NOTIFICATION_RETENTION_MS = 24 * 60 * 60 * 1000;
 const WELCOME_RULES_SECONDS = 5;
 const ALLOW_EARLY_WELCOME_RULES_DISMISSAL = true;
+
+function readSavedSession(): SessionState | null {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (!saved) return null;
+    const parsed = JSON.parse(saved) as Partial<SessionState>;
+    if (typeof parsed.token !== 'string' || !parsed.token || !parsed.user?.id) {
+      localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    return parsed as SessionState;
+  } catch {
+    localStorage.removeItem(STORAGE_KEY);
+    return null;
+  }
+}
 const COMMUNITY_RULES = [
   {
     title: 'Be kind',
@@ -419,7 +436,7 @@ function HeaderSolidIcon({ name }: { name: HeaderSolidIconName }) {
 }
 
 export function App() {
-  const [session, setSession] = useState<SessionState | null>(null);
+  const [session, setSession] = useState<SessionState | null>(readSavedSession);
   const [fmRadioOpen, setFmRadioOpen] = useState(false);
   const [fmRadioMounted, setFmRadioMounted] = useState(false);
   const openFmRadio = useCallback(() => {
@@ -1361,14 +1378,19 @@ export function App() {
   useEffect(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (!saved) return;
+    let active = true;
     try {
       const parsed = JSON.parse(saved) as SessionState;
       if (!parsed.token) return;
-      apiRequest<Omit<SessionState, 'token'>>('/api/auth/me', {
+      apiRequest<SessionState>('/api/auth/me', {
         token: parsed.token,
       })
         .then((me) => {
-          const hydrated: SessionState = { ...me, token: parsed.token };
+          if (!active) return;
+          const hydrated: SessionState = {
+            ...me,
+            token: me.token || parsed.token,
+          };
           localStorage.setItem(STORAGE_KEY, JSON.stringify(hydrated));
           const history = readNotificationHistory(hydrated.user.id);
           notificationItemsRef.current = history;
@@ -1377,16 +1399,28 @@ export function App() {
           setProfileTargetId(hydrated.user.id);
         })
         .catch((error: unknown) => {
-          localStorage.removeItem(STORAGE_KEY);
+          if (!active) return;
           const access = getTemporaryAccessInfo(error);
           if (access) {
             persistTemporaryAccessInfo(access);
             setTemporaryAccess(access);
           }
+          if (
+            error instanceof ApiError &&
+            [401, 403, 404].includes(error.status)
+          ) {
+            localStorage.removeItem(STORAGE_KEY);
+            setSession((current) =>
+              current?.token === parsed.token ? null : current,
+            );
+          }
         });
     } catch {
       localStorage.removeItem(STORAGE_KEY);
     }
+    return () => {
+      active = false;
+    };
   }, []);
 
   const mutedUserId = session?.user.id;
@@ -1837,13 +1871,13 @@ export function App() {
         setOnlineUsers([]);
         setAllUsers([]);
         const token = session.token;
-        void apiRequest<Omit<SessionState, 'token'>>('/api/auth/me', {
+        void apiRequest<SessionState>('/api/auth/me', {
           token,
         })
           .then((me) => {
             setSession((current) => {
               if (current?.token !== token) return current;
-              const hydrated = { ...me, token };
+              const hydrated = { ...me, token: me.token || token };
               localStorage.setItem(STORAGE_KEY, JSON.stringify(hydrated));
               return hydrated;
             });
@@ -1913,13 +1947,16 @@ export function App() {
         category: 'role_change',
       });
       try {
-        const updatedSession = await apiRequest<Omit<SessionState, 'token'>>(
+        const updatedSession = await apiRequest<SessionState>(
           '/api/auth/me',
           { token: session.token },
         );
         setSession((current) => {
           if (!current || current.token !== session.token) return current;
-          const next = { ...updatedSession, token: current.token };
+          const next = {
+            ...updatedSession,
+            token: updatedSession.token || current.token,
+          };
           localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
           return next;
         });

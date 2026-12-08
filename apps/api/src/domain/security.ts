@@ -75,7 +75,7 @@ export async function verifyPasswordAsync(
 
 export function signSessionToken(
   payload: Omit<SessionTokenPayload, 'exp'>,
-  ttlSeconds = 60 * 60 * 24 * 7,
+  ttlSeconds = 60 * 60 * 24 * 30,
 ): string {
   const fullPayload: SessionTokenPayload = {
     ...payload,

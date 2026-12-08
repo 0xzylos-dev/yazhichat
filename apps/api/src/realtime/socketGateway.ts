@@ -13,6 +13,7 @@ import {
   verifySessionToken,
   type SessionTokenPayload,
 } from '../domain/security.js';
+import { consumePrivateMessageRateLimit } from '../domain/privateMessageRateLimit.js';
 import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
 import {
   resolveDeviceHash,
@@ -484,8 +485,17 @@ export function attachSocketGateway(io: Server): void {
     socket.on(
       'pm:send',
       async (
-        raw: { peerId?: string; text?: string },
-        ack?: (res: { ok: boolean; error?: string }) => void,
+        raw: {
+          peerId?: string;
+          text?: string;
+          clientMessageId?: string;
+        },
+        ack?: (res: {
+          ok: boolean;
+          error?: string;
+          message?: import('../domain/types.js').PrivateMessageItem;
+          clientMessageId?: string;
+        }) => void,
       ) => {
         if (dataStore.getSiteSettings().maintenanceMode) {
           ack?.({
@@ -508,12 +518,14 @@ export function attachSocketGateway(io: Server): void {
           });
           return;
         }
-        if (!raw?.peerId || !raw.text?.trim()) {
+        const peerId = typeof raw?.peerId === 'string' ? raw.peerId : '';
+        const text = typeof raw?.text === 'string' ? raw.text.trim() : '';
+        if (!peerId || !text || text.length > 1000) {
           ack?.({ ok: false, error: 'Recipient and message are required' });
           return;
         }
-        const peerAccount = dataStore.getUserById(raw.peerId);
-        const peer = dataStore.getPublicUserSummaryById(raw.peerId);
+        const peerAccount = dataStore.getUserById(peerId);
+        const peer = dataStore.getPublicUserSummaryById(peerId);
         if (!peer || peer.status === 'banned') {
           ack?.({ ok: false, error: 'Recipient unavailable' });
           return;
@@ -524,6 +536,23 @@ export function attachSocketGateway(io: Server): void {
           : dataStore.getGuestSummaryById(session.sub);
         if (!sender) {
           ack?.({ ok: false, error: 'Sender not found' });
+          return;
+        }
+        if (peer.id === sender.id) {
+          ack?.({ ok: false, error: 'Cannot message yourself' });
+          return;
+        }
+        if (
+          senderAccount &&
+          (senderAccount.status === 'banned' ||
+            isUserKicked(senderAccount) ||
+            (senderAccount.authVersion ?? 0) !== (session.authVersion ?? 0))
+        ) {
+          ack?.({ ok: false, error: 'Session expired; sign in again' });
+          return;
+        }
+        if (dataStore.areUsersIgnoring(sender.id, peer.id)) {
+          ack?.({ ok: false, error: 'Recipient unavailable' });
           return;
         }
         if (senderAccount && isUserMuted(senderAccount)) {
@@ -567,23 +596,39 @@ export function attachSocketGateway(io: Server): void {
           });
           return;
         }
+        if (!consumePrivateMessageRateLimit(sender.id)) {
+          ack?.({
+            ok: false,
+            error: 'Slow down — private message rate limit reached',
+          });
+          return;
+        }
         const siteSettings = dataStore.getSiteSettings();
-        const attachments = parseSafeAttachmentsFromText(raw.text, {
+        const attachments = parseSafeAttachmentsFromText(text, {
           allowExternalMediaUrls: siteSettings.allowExternalMediaUrls,
           allowYouTubeEmbeds: siteSettings.allowYouTubeEmbeds,
         });
         const { message } = await dataStore.addPrivateMessage(
           sender.id,
           peer.id,
-          raw.text.trim().slice(0, 1000),
+          text,
           attachments,
         );
-        io.to(`user:${peer.id}`).emit('pm:receive', {
+        const clientMessageId =
+          typeof raw?.clientMessageId === 'string' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+            raw.clientMessageId,
+          )
+            ? raw.clientMessageId
+            : undefined;
+        const payload = {
           message,
           sender,
-        });
-        io.to(`user:${sender.id}`).emit('pm:sent', { message });
-        ack?.({ ok: true });
+          ...(clientMessageId ? { clientMessageId } : {}),
+        };
+        io.to(`user:${peer.id}`).emit('pm:receive', payload);
+        io.to(`user:${sender.id}`).emit('pm:sent', payload);
+        ack?.({ ok: true, message, ...(clientMessageId ? { clientMessageId } : {}) });
       },
     );
 

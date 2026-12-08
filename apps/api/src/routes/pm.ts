@@ -6,8 +6,8 @@ import {
   isSafeGiphyMediaUrl,
   isSafeHttpUrl,
   parseSafeAttachmentsFromText,
-  SlidingWindowLimiter,
 } from '../domain/security.js';
+import { consumePrivateMessageRateLimit } from '../domain/privateMessageRateLimit.js';
 import type { MessageAttachment } from '../domain/types.js';
 import {
   requireAuth,
@@ -19,8 +19,6 @@ import {
   MAX_PM_MESSAGES_PER_CONVERSATION,
   toPublicUser,
 } from '../store/dataStore.js';
-
-const pmLimiter = new SlidingWindowLimiter();
 
 function isSafePmAttachmentUrl(value: string): boolean {
   const isSameOriginPath =
@@ -324,6 +322,7 @@ export function createPmRouter(io: Server): Router {
   router.post(
     '/conversations/:peerId/messages',
     async (req: AuthenticatedRequest, res) => {
+      const routeStartedAt = performance.now();
       const auth = req.auth!;
       const senderAccount = dataStore.getUserById(auth.sub);
       const sender =
@@ -353,7 +352,7 @@ export function createPmRouter(io: Server): Router {
         return;
       }
 
-      if (!pmLimiter.consume(`pm:${sender.id}`, 12, 15_000)) {
+      if (!consumePrivateMessageRateLimit(sender.id)) {
         res
           .status(429)
           .json({ error: 'Slow down — private message rate limit reached' });
@@ -432,11 +431,17 @@ export function createPmRouter(io: Server): Router {
         }
       }
 
+      const storeStartedAt = performance.now();
       const { message } = await dataStore.addPrivateMessage(
         sender.id,
         peer.id,
         parsed.data.text,
         attachments,
+      );
+      const storeDurationMs = performance.now() - storeStartedAt;
+      res.setHeader(
+        'Server-Timing',
+        `pm_store;dur=${storeDurationMs.toFixed(1)}, pm_route;dur=${(performance.now() - routeStartedAt).toFixed(1)}`,
       );
 
       const payload = {

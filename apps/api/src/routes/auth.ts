@@ -754,7 +754,16 @@ export function createAuthRouter(io: Server): Router {
         lastActiveAt: now,
       };
       dataStore.registerGuestSession(guestSummary);
-      res.json(buildSessionPayload(guestSummary, true, ''));
+      const renewedToken = signSessionToken({
+        sub: auth.sub,
+        username: auth.username,
+        role: 'GUEST',
+        isGuest: true,
+        ageRange: auth.ageRange,
+        gender: auth.gender,
+        deviceHash: auth.deviceHash,
+      }, 60 * 60 * 12);
+      res.json(buildSessionPayload(guestSummary, true, renewedToken));
       return;
     }
 
@@ -763,11 +772,22 @@ export function createAuthRouter(io: Server): Router {
       res.status(404).json({ error: 'Account not found' });
       return;
     }
+    const renewedToken = signSessionToken({
+      sub: user.id,
+      username: user.username,
+      role: user.role,
+      isGuest: false,
+      authVersion: user.authVersion ?? 0,
+      ...(auth.staffRoomAccessVersion !== undefined
+        ? { staffRoomAccessVersion: auth.staffRoomAccessVersion }
+        : {}),
+      ...(auth.deviceHash ? { deviceHash: auth.deviceHash } : {}),
+    });
     res.json({
       ...buildSessionPayload(
         { ...toPublicUser(user, user.id), email: user.email },
         false,
-        '',
+        renewedToken,
         auth.staffRoomAccessVersion ===
           dataStore.getStaffRoomSecretConfig()?.version,
       ),

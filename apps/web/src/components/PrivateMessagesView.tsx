@@ -315,6 +315,7 @@ export function PrivateMessagesView({
   const youtubeInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
   const threadRequestRef = useRef(0);
+  const confirmedClientMessageIdsRef = useRef(new Set<string>());
 
   useEffect(
     () => () => {
@@ -621,11 +622,16 @@ export function PrivateMessagesView({
     };
   }, [search, session.token]);
 
+  const latestThreadMessageId = messages[messages.length - 1]?.id;
+
   useEffect(() => {
-    if (threadRef.current) {
-      threadRef.current.scrollTop = threadRef.current.scrollHeight;
-    }
-  }, [messages.length]);
+    const el = threadRef.current;
+    if (!el) return;
+    const frame = window.requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [latestThreadMessageId, selectedPeer?.id]);
 
   useEffect(() => {
     if (!socket || !canAccessPrivateMessages) return;
@@ -641,6 +647,9 @@ export function PrivateMessagesView({
       const pendingId = payload.clientMessageId
         ? `pending_${payload.clientMessageId}`
         : undefined;
+      if (payload.clientMessageId) {
+        confirmedClientMessageIdsRef.current.add(payload.clientMessageId);
+      }
       const cached = pmThreadCache.get(cacheKey) ?? [];
       const withoutPending = pendingId
         ? cached.filter((existing) => existing.id !== pendingId)
@@ -1051,6 +1060,7 @@ export function PrivateMessagesView({
 
     setSending(true);
     let optimisticId: string | null = null;
+    let clientMessageId: string | null = null;
     try {
       let nextAttachment = attachment;
       if (!nextAttachment && uploadedMedia) {
@@ -1080,8 +1090,9 @@ export function PrivateMessagesView({
         };
       }
 
-      const clientMessageId = crypto.randomUUID();
-      const optimisticMessageId = `pending_${clientMessageId}`;
+      const nextClientMessageId = crypto.randomUUID();
+      clientMessageId = nextClientMessageId;
+      const optimisticMessageId = `pending_${nextClientMessageId}`;
       optimisticId = optimisticMessageId;
       const optimisticMessage: PrivateMessageItem = {
         id: optimisticMessageId,
@@ -1110,22 +1121,66 @@ export function PrivateMessagesView({
       setSending(false);
       socket?.emit('pm:typing', { peerId: peer.id, isTyping: false });
 
-      const result = await apiRequest<{
+      let result: {
         message: PrivateMessageItem;
         clientMessageId?: string;
-      }>(
-        `/api/pm/conversations/${encodeURIComponent(peer.id)}/messages`,
-        {
-          method: 'POST',
-          token: session.token,
-          body: {
-            text,
-            ...(nextAttachment ? { attachment: nextAttachment } : {}),
-            stickers: stickerAttachments,
-            clientMessageId,
+      };
+      if (
+        socket?.connected &&
+        !nextAttachment &&
+        stickerAttachments.length === 0
+      ) {
+        result = await new Promise<{
+          message: PrivateMessageItem;
+          clientMessageId?: string;
+        }>((resolve, reject) => {
+          const timeout = window.setTimeout(
+            () => reject(new Error('Private message confirmation timed out')),
+            10_000,
+          );
+          socket.emit(
+            'pm:send',
+            { peerId: peer.id, text, clientMessageId: nextClientMessageId },
+            (response: {
+              ok: boolean;
+              error?: string;
+              message?: PrivateMessageItem;
+              clientMessageId?: string;
+            }) => {
+              window.clearTimeout(timeout);
+              if (!response.ok || !response.message) {
+                reject(
+                  new Error(response.error ?? 'Failed to send private message'),
+                );
+                return;
+              }
+              resolve({
+                message: response.message,
+                ...(response.clientMessageId
+                  ? { clientMessageId: response.clientMessageId }
+                  : {}),
+              });
+            },
+          );
+        });
+      } else {
+        result = await apiRequest<{
+          message: PrivateMessageItem;
+          clientMessageId?: string;
+        }>(
+          `/api/pm/conversations/${encodeURIComponent(peer.id)}/messages`,
+          {
+            method: 'POST',
+            token: session.token,
+            body: {
+              text,
+              ...(nextAttachment ? { attachment: nextAttachment } : {}),
+              stickers: stickerAttachments,
+              clientMessageId: nextClientMessageId,
+            },
           },
-        },
-      );
+        );
+      }
       setMessages((prev) => {
         const next = prev.filter(
           (message) => message.id !== optimisticMessageId,
@@ -1149,7 +1204,14 @@ export function PrivateMessagesView({
         next.delete(optimisticMessageId);
         return next;
       });
+      confirmedClientMessageIdsRef.current.delete(clientMessageId);
     } catch (err) {
+      if (
+        clientMessageId &&
+        confirmedClientMessageIdsRef.current.delete(clientMessageId)
+      ) {
+        return;
+      }
       if (optimisticId) {
         const failedOptimisticId = optimisticId;
         setMessages((prev) =>

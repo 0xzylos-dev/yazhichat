@@ -86,8 +86,14 @@ export function createApp(io?: Server): Application {
       origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
       credentials: true,
+      exposedHeaders: ['Server-Timing'],
+      maxAge: 600,
     }),
   );
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Timing-Allow-Origin', config.CLIENT_ORIGIN);
+    next();
+  });
   app.use(
     compression({
       threshold: 1024,

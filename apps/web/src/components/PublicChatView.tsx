@@ -809,11 +809,18 @@ export function PublicChatView({
     };
   }, [openMessageActionsId]);
 
+  const latestPublicMessage = messages[messages.length - 1];
+
   useEffect(() => {
     const el = feedRef.current;
-    if (!el || !isAtBottom) return;
-    el.scrollTop = el.scrollHeight;
-  }, [feedItems.length, isAtBottom]);
+    if (!el || !latestPublicMessage) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+      setIsAtBottom(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [latestPublicMessage?.id]);
 
   function handleFeedScroll() {
     const el = feedRef.current;
