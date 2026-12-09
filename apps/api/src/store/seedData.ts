@@ -904,7 +904,7 @@ const STATIC_STICKER_PACKS = [
     slug: 'stickerpack0',
     label: 'Sticker Pack 0',
     accent: '#f472b6',
-    count: 49,
+    count: 70,
   },
   {
     slug: 'stickerpack1',
@@ -929,7 +929,9 @@ export const STICKER_CATALOG: StickerPackItem[] = [
         pack: pack.label,
         label: `${pack.label} ${number}`,
         code: `:${pack.slug}_${number}:`,
-        url: `/stickers/${pack.slug}/${number}.webp`,
+        url: `/stickers/${pack.slug}/${number}.${
+          pack.slug === 'stickerpack0' && number === '051' ? 'gif' : 'webp'
+        }`,
         accent: pack.accent,
       };
     }),
