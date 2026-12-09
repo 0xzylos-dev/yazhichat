@@ -1991,9 +1991,7 @@ export function PrivateMessagesView({
                     </div>
                   )}
 
-                  {(selectedStickerTokens.length > 0 ||
-                    pendingMedia ||
-                    uploadedMedia) && (
+                  {(pendingMedia || uploadedMedia) && (
                     <div
                       className="composer-media-drafts"
                       aria-label="Attachments to send"

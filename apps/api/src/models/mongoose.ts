@@ -255,7 +255,9 @@ const PrivateMessageSchema = new Schema(
     conversationId: { type: String, required: true },
     senderId: { type: String, required: true },
     recipientId: { type: String, required: true },
-    text: { type: String, required: true },
+    // Attachment-only private messages intentionally have an empty text body.
+    // The PM route enforces that each message contains text or an attachment.
+    text: { type: String, default: '' },
     attachments: { type: [Schema.Types.Mixed], default: [] },
     createdAt: { type: String, required: true },
     readAt: { type: String },
