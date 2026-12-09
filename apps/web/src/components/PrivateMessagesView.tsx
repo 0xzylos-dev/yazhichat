@@ -1064,7 +1064,9 @@ export function PrivateMessagesView({
     const stickerAttachments: MessageAttachment[] = composition.stickers.map(
       ({ sticker, position }) => ({
         kind: 'sticker',
-        url: sticker.source === 'catalog' ? (sticker.previewUrl ?? '') : '',
+        // Built-in sticker previews use data: URLs for local rendering. Send
+        // their catalog ID instead; the receiver resolves the safe catalog URL.
+        url: '',
         ...(sticker.source === 'giphy'
           ? {
               provider: 'giphy',
