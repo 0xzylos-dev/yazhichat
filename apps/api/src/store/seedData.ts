@@ -929,7 +929,10 @@ export const STICKER_CATALOG: StickerPackItem[] = [
         pack: pack.label,
         label: `${pack.label} ${number}`,
         code: `:${pack.slug}_${number}:`,
-        url: `/stickers/${pack.slug}/${number}.webp`,
+        url:
+          pack.slug === 'stickerpack0' && number === '049'
+            ? `/stickers/${pack.slug}/${number}.webp?v=2`
+            : `/stickers/${pack.slug}/${number}.webp`,
         accent: pack.accent,
       };
     }),
