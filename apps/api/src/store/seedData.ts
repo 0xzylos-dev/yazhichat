@@ -929,9 +929,7 @@ export const STICKER_CATALOG: StickerPackItem[] = [
         pack: pack.label,
         label: `${pack.label} ${number}`,
         code: `:${pack.slug}_${number}:`,
-        url: `/stickers/${pack.slug}/${number}.${
-          pack.slug === 'stickerpack0' && number === '051' ? 'gif' : 'webp'
-        }`,
+        url: `/stickers/${pack.slug}/${number}.webp`,
         accent: pack.accent,
       };
     }),
