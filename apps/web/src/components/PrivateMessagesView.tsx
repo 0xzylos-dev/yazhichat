@@ -327,6 +327,7 @@ export function PrivateMessagesView({
   const youtubeInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
   const threadRequestRef = useRef(0);
+  const unreadRevisionRef = useRef(0);
   const confirmedClientMessageIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
@@ -504,6 +505,7 @@ export function PrivateMessagesView({
 
   async function loadConversations() {
     if (!canAccessPrivateMessages) return;
+    const unreadRevision = unreadRevisionRef.current;
     // Open a requested thread immediately from the user directory or cache;
     // don't hold thread loading behind the inbox request.
     if (initialPeerId) {
@@ -524,7 +526,9 @@ export function PrivateMessagesView({
         totalUnread: number;
       }>('/api/pm/conversations?includeDirectory=0', { token: session.token });
       setConversations(data.conversations);
-      onUnreadCountChange(data.totalUnread);
+      if (unreadRevision === unreadRevisionRef.current) {
+        onUnreadCountChange(data.totalUnread);
+      }
 
       if (initialPeerId) {
         const peer =
@@ -554,6 +558,7 @@ export function PrivateMessagesView({
 
   async function loadThread(peerId: string) {
     if (!canAccessPrivateMessages) return;
+    const unreadRevision = unreadRevisionRef.current;
     const requestId = ++threadRequestRef.current;
     const cacheKey = `${session.user.id}:${peerId}`;
     const cached = pmThreadCache.get(cacheKey);
@@ -569,28 +574,18 @@ export function PrivateMessagesView({
         peer: PublicUserSummary;
         messages: PrivateMessageItem[];
         totalUnread: number;
-      }>(
-        `/api/pm/conversations/${encodeURIComponent(peerId)}/messages${
-          cached?.length
-            ? `?after=${encodeURIComponent(cached[cached.length - 1]!.createdAt)}`
-            : ''
-        }`,
-        { token: session.token },
-      );
-      const merged = cached?.length
-        ? Array.from(
-            new Map(
-              [...cached, ...data.messages].map((message) => [
-                message.id,
-                message,
-              ]),
-            ).values(),
-          ).slice(-100)
-        : data.messages;
-      cachePmThread(cacheKey, merged);
+      }>(`/api/pm/conversations/${encodeURIComponent(peerId)}/messages`, {
+        token: session.token,
+      });
+      // The cache is shown immediately above, but replace it with the latest
+      // server window. Timestamp-only deltas can miss messages when a device
+      // clock is ahead or a cached optimistic message has not been persisted.
       if (requestId === threadRequestRef.current) {
-        setMessages(merged);
-        onUnreadCountChange(data.totalUnread);
+        cachePmThread(cacheKey, data.messages);
+        setMessages(data.messages);
+        if (unreadRevision === unreadRevisionRef.current) {
+          onUnreadCountChange(data.totalUnread);
+        }
         onMinimizedPmRead(peerId);
         setConversations((prev) =>
           prev.map((c) =>
@@ -669,7 +664,10 @@ export function PrivateMessagesView({
     const handleReceive = (payload: {
       message: PrivateMessageItem;
       clientMessageId?: string;
+      totalUnread?: number;
+      sender?: PublicUserSummary;
     }) => {
+      unreadRevisionRef.current += 1;
       const msg = payload.message;
       const peerId =
         msg.senderId === session.user.id ? msg.recipientId : msg.senderId;
@@ -707,33 +705,56 @@ export function PrivateMessagesView({
             : [...next.slice(-99), msg];
         });
         if (msg.recipientId === session.user.id) {
+          setConversations((current) =>
+            current.map((conversation) =>
+              conversation.peer.id === peerId
+                ? { ...conversation, unreadCount: 0 }
+                : conversation,
+            ),
+          );
           onMinimizedPmRead(peerId);
+          const readRevision = unreadRevisionRef.current;
           void apiRequest<{ totalUnread: number }>(
             `/api/pm/conversations/${peerId}/read`,
             {
               method: 'POST',
               token: session.token,
             },
-          ).then((res) => onUnreadCountChange(res.totalUnread));
+          ).then((res) => {
+            if (readRevision === unreadRevisionRef.current) {
+              onUnreadCountChange(res.totalUnread);
+            }
+          });
         }
       }
       const unreadDelta =
         msg.recipientId === session.user.id && selectedPeer?.id !== peerId
           ? 1
           : 0;
-      if (unreadDelta) onUnreadCountChange(session.unreadPmCount + unreadDelta);
+      if (msg.recipientId === session.user.id) {
+        if (Number.isFinite(payload.totalUnread)) {
+          onUnreadCountChange(Math.max(0, payload.totalUnread ?? 0));
+        } else if (unreadDelta) {
+          onUnreadCountChange(session.unreadPmCount + unreadDelta);
+        }
+      }
       setConversations((current) => {
         const existing = current.find((item) => item.peer.id === peerId);
         const peer =
           existing?.peer ??
           (selectedPeer?.id === peerId
             ? selectedPeer
-            : allUsers.find((user) => user.id === peerId));
+            : allUsers.find((user) => user.id === peerId)) ??
+          (payload.sender?.id === peerId ? payload.sender : undefined);
         if (!peer) return current;
         const next: ConversationSummary = {
           conversationId: msg.conversationId,
           peer,
-          unreadCount: (existing?.unreadCount ?? 0) + unreadDelta,
+          unreadCount:
+            msg.recipientId === session.user.id &&
+            selectedPeer?.id === peerId
+              ? 0
+              : (existing?.unreadCount ?? 0) + unreadDelta,
           lastMessageText:
             msg.text || `[${msg.attachments[0]?.kind ?? 'media'}]`,
           lastMessageAt: msg.createdAt,
@@ -749,6 +770,7 @@ export function PrivateMessagesView({
       deletedBy: string;
       totalUnread: number;
     }) => {
+      unreadRevisionRef.current += 1;
       setConversations((prev) =>
         prev.filter((conversation) => conversation.peer.id !== payload.peerId),
       );

@@ -626,7 +626,10 @@ export function attachSocketGateway(io: Server): void {
           sender,
           ...(clientMessageId ? { clientMessageId } : {}),
         };
-        io.to(`user:${peer.id}`).emit('pm:receive', payload);
+        io.to(`user:${peer.id}`).emit('pm:receive', {
+          ...payload,
+          totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
+        });
         io.to(`user:${sender.id}`).emit('pm:sent', payload);
         ack?.({ ok: true, message, ...(clientMessageId ? { clientMessageId } : {}) });
       },

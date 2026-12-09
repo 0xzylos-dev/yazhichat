@@ -456,7 +456,10 @@ export function createPmRouter(io: Server): Router {
           : {}),
       };
 
-      io.to(`user:${peer.id}`).emit('pm:receive', payload);
+      io.to(`user:${peer.id}`).emit('pm:receive', {
+        ...payload,
+        totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
+      });
       io.to(`user:${sender.id}`).emit('pm:sent', payload);
 
       res.status(201).json({

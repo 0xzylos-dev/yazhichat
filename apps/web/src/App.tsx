@@ -1978,24 +1978,33 @@ export function App() {
       }
     });
 
-    nextSocket.on('pm:receive', (payload: { sender?: PublicUserSummary }) => {
-      if (soundPreferencesRef.current?.privateSounds !== false) playPmChime();
-      if (payload.sender?.id === minimizedPmPeerRef.current?.id) {
-        setMinimizedPmHasUnread(true);
-      }
-      setSession((prev) =>
-        prev ? { ...prev, unreadPmCount: prev.unreadPmCount + 1 } : prev,
-      );
-      const senderName = payload.sender?.username;
-      notify(
-        senderName
-          ? `${senderName} sent you a private message`
-          : 'New private message received',
-        'info',
-        profileFromPublicUser(payload.sender),
-        { category: 'private_message', targetPage: 'pm' },
-      );
-    });
+    nextSocket.on(
+      'pm:receive',
+      (payload: { sender?: PublicUserSummary; totalUnread?: number }) => {
+        if (soundPreferencesRef.current?.privateSounds !== false) {
+          playPmChime();
+        }
+        if (payload.sender?.id === minimizedPmPeerRef.current?.id) {
+          setMinimizedPmHasUnread(true);
+        }
+        setSession((prev) => {
+          if (!prev) return prev;
+          const unreadPmCount = Number.isFinite(payload.totalUnread)
+            ? Math.max(0, payload.totalUnread ?? 0)
+            : prev.unreadPmCount + 1;
+          return { ...prev, unreadPmCount };
+        });
+        const senderName = payload.sender?.username;
+        notify(
+          senderName
+            ? `${senderName} sent you a private message`
+            : 'New private message received',
+          'info',
+          profileFromPublicUser(payload.sender),
+          { category: 'private_message', targetPage: 'pm' },
+        );
+      },
+    );
     nextSocket.on(
       'pm:conversation_deleted',
       (payload: { peerId: string; totalUnread: number }) => {
