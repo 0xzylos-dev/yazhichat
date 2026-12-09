@@ -3610,6 +3610,10 @@ export class DataStore {
     const convId = makeConversationId(userId, peerId);
     const conv = this.conversations.get(convId);
     if (!conv) return null;
+    // Most thread opens are repeat visits with no unread items. Avoid two
+    // MongoDB writes on every such open; only persist a read transition when
+    // the in-memory conversation index says there is something to acknowledge.
+    if ((conv.unreadCounts[userId] ?? 0) <= 0) return null;
     conv.unreadCounts[userId] = 0;
     const now = new Date().toISOString();
     if (this.mode !== 'mongodb') {

@@ -101,8 +101,12 @@ const pmAttachmentSchema = z
       return;
     }
 
+    const catalogSticker =
+      attachment.kind === 'sticker' &&
+      Boolean(attachment.stickerId) &&
+      /^[A-Za-z0-9_-]{1,64}$/.test(attachment.stickerId ?? '');
     if (
-      !attachment.url ||
+      (!attachment.url && !catalogSticker) ||
       attachment.providerId ||
       attachment.attribution ||
       attachment.attributionUrl

@@ -80,6 +80,7 @@ const EmojiPicker = lazy(() => import('emoji-picker-react'));
 const INITIAL_VISIBLE_PM_MESSAGES = 70;
 const PM_WINDOW_STEP = 70;
 const pmThreadCache = new Map<string, PrivateMessageItem[]>();
+const pmConversationCache = new Map<string, ConversationSummary[]>();
 const MAX_CACHED_PM_THREADS = 20;
 
 function cachePmThread(key: string, messages: PrivateMessageItem[]) {
@@ -257,9 +258,20 @@ export function PrivateMessagesView({
   onNotify,
 }: PrivateMessagesViewProps) {
   const canAccessPrivateMessages = session.permissions.includes('pm:access');
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const conversationCacheKey = session.user.id;
+  const cachedConversations = pmConversationCache.get(conversationCacheKey) ?? [];
+  const earlyPeer = initialPeerId
+    ? allUsers.find((user) => user.id === initialPeerId) ??
+      cachedConversations.find(
+        (conversation) => conversation.peer.id === initialPeerId,
+      )?.peer ??
+      null
+    : null;
+  const [conversations, setConversations] = useState<ConversationSummary[]>(
+    cachedConversations,
+  );
   const [selectedPeer, setSelectedPeer] = useState<PublicUserSummary | null>(
-    null,
+    earlyPeer,
   );
   const [messages, setMessages] = useState<PrivateMessageItem[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -316,6 +328,10 @@ export function PrivateMessagesView({
   const typingTimeoutRef = useRef<number | null>(null);
   const threadRequestRef = useRef(0);
   const confirmedClientMessageIdsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    pmConversationCache.set(conversationCacheKey, conversations);
+  }, [conversationCacheKey, conversations]);
 
   useEffect(
     () => () => {
@@ -488,6 +504,20 @@ export function PrivateMessagesView({
 
   async function loadConversations() {
     if (!canAccessPrivateMessages) return;
+    // Open a requested thread immediately from the user directory or cache;
+    // don't hold thread loading behind the inbox request.
+    if (initialPeerId) {
+      const peer =
+        allUsers.find((user) => user.id === initialPeerId) ??
+        pmConversationCache
+          .get(conversationCacheKey)
+          ?.find((conversation) => conversation.peer.id === initialPeerId)
+          ?.peer;
+      if (peer) {
+        setSelectedPeer(peer);
+        setMobileThreadOpen(true);
+      }
+    }
     try {
       const data = await apiRequest<{
         conversations: ConversationSummary[];
@@ -1039,7 +1069,6 @@ export function PrivateMessagesView({
           ? {
               provider: 'giphy',
               providerId: sticker.id,
-              previewUrl: sticker.previewUrl,
               attribution: sticker.attribution,
               attributionUrl: sticker.attributionUrl,
             }
@@ -1951,7 +1980,6 @@ export function PrivateMessagesView({
                             url: '',
                             provider: 'giphy',
                             providerId: gif.id,
-                            previewUrl: gif.previewUrl,
                             title: gif.title,
                             attribution: gif.attribution,
                             attributionUrl: gif.attributionUrl,
