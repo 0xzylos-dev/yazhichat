@@ -2667,7 +2667,7 @@ export function App() {
           setProfileTargetId(userId);
           setPage('profile');
         }}
-        initialPeerId={pmInitialPeerId}
+        initialPeerId={inboxOnly ? null : pmInitialPeerId}
         onUnreadCountChange={(count) =>
           setSession((prev) =>
             prev ? { ...prev, unreadPmCount: count } : prev,
@@ -3172,17 +3172,28 @@ export function App() {
                 if (pmInboxOpen) {
                   setPmInboxOpen(false);
                 } else if (page === 'pm') {
-                  setPmInitialPeerId(null);
-                  setPage('chat');
+                  setPmInboxOpen(true);
+                  setOnlineUsersOpen(false);
+                  setFriendRequestsOpen(false);
+                  setNotificationsOpen(false);
+                  setReportsOpen(false);
                 } else {
                   openInbox();
                 }
               }}
-              title={page === 'pm' || pmInboxOpen ? 'Close Private Chats' : 'Private Chats'}
+              title={
+                pmInboxOpen
+                  ? 'Close Direct Inbox'
+                  : page === 'pm'
+                    ? 'Open Direct Inbox'
+                    : 'Private Chats'
+              }
               aria-label={
-                page === 'pm' || pmInboxOpen
-                  ? `Close Private Chats${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`
-                  : `Private Chats${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`
+                pmInboxOpen
+                  ? 'Close Direct Inbox'
+                  : page === 'pm'
+                    ? `Open Direct Inbox${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`
+                    : `Private Chats${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`
               }
               aria-current={page === 'pm' ? 'page' : undefined}
               aria-expanded={pmInboxOpen}
