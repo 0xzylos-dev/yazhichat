@@ -82,7 +82,35 @@ const INITIAL_VISIBLE_PM_MESSAGES = 70;
 const PM_WINDOW_STEP = 70;
 const pmThreadCache = new Map<string, PrivateMessageItem[]>();
 const pmConversationCache = new Map<string, ConversationSummary[]>();
+const pmConversationRequests = new Map<
+  string,
+  Promise<{ conversations: ConversationSummary[]; totalUnread: number }>
+>();
 const MAX_CACHED_PM_THREADS = 20;
+
+function fetchPmConversations(userId: string, token: string) {
+  const pending = pmConversationRequests.get(userId);
+  if (pending) return pending;
+  const request = apiRequest<{
+    conversations: ConversationSummary[];
+    totalUnread: number;
+  }>('/api/pm/conversations?includeDirectory=0', { token }).then((data) => {
+    pmConversationCache.set(userId, data.conversations);
+    return data;
+  })
+    .finally(() => pmConversationRequests.delete(userId));
+  pmConversationRequests.set(userId, request);
+  return request;
+}
+
+export async function prefetchPmConversations(userId: string, token: string) {
+  if (pmConversationCache.has(userId)) return;
+  try {
+    await fetchPmConversations(userId, token);
+  } catch {
+    // The visible inbox retries and reports errors when it opens.
+  }
+}
 
 function cachePmThread(key: string, messages: PrivateMessageItem[]) {
   pmThreadCache.delete(key);
@@ -230,7 +258,9 @@ interface PrivateMessagesViewProps {
   onConversationDeleted: (peerId: string) => void;
   onMobileThreadOpenChange: (open: boolean) => void;
   initialInboxOnly: boolean;
+  inboxBackdropExternal?: boolean;
   onCloseInbox: () => void;
+  onOpenInboxThread: (userId: string) => void;
   onNotify: (msg: string, kind?: 'info' | 'error') => void;
 }
 
@@ -255,7 +285,9 @@ export function PrivateMessagesView({
   onConversationDeleted,
   onMobileThreadOpenChange,
   initialInboxOnly,
+  inboxBackdropExternal = false,
   onCloseInbox,
+  onOpenInboxThread,
   onNotify,
 }: PrivateMessagesViewProps) {
   const canAccessPrivateMessages = session.permissions.includes('pm:access');
@@ -523,10 +555,10 @@ export function PrivateMessagesView({
       }
     }
     try {
-      const data = await apiRequest<{
-        conversations: ConversationSummary[];
-        totalUnread: number;
-      }>('/api/pm/conversations?includeDirectory=0', { token: session.token });
+      const data = await fetchPmConversations(
+        conversationCacheKey,
+        session.token,
+      );
       setConversations(data.conversations);
       if (unreadRevision === unreadRevisionRef.current) {
         onUnreadCountChange(data.totalUnread);
@@ -1432,6 +1464,11 @@ export function PrivateMessagesView({
       allUsers.find((user) => user.id === userId) ??
       searchedUsers.find((user) => user.id === userId);
     if (!peer || peer.role === 'GUEST') return;
+    if (inboxOnly) {
+      onOpenInboxThread(userId);
+      onCloseOnlineUsers();
+      return;
+    }
     setSelectedPeer(peer);
     setMobileThreadOpen(true);
     setInboxOnly(false);
@@ -1500,7 +1537,7 @@ export function PrivateMessagesView({
         mobileThreadOpen && selectedPeer ? 'mobile-thread-active' : ''
       } ${showOnlineUsers ? 'pm-online-open' : ''}`}
     >
-      {inboxOnly && (
+      {inboxOnly && !inboxBackdropExternal && (
         <div
           className="drawer-backdrop pm-inbox-backdrop"
           onClick={onCloseInbox}
@@ -1563,6 +1600,10 @@ export function PrivateMessagesView({
                 className="pm-conv-open"
                 aria-label={`Open conversation with ${user.username}`}
                 onClick={() => {
+                  if (inboxOnly) {
+                    onOpenInboxThread(user.id);
+                    return;
+                  }
                   setSelectedPeer(user);
                   setMobileThreadOpen(true);
                   setInboxOnly(false);

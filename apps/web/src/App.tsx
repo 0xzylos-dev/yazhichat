@@ -487,6 +487,7 @@ export function App() {
     useState<ProfileQuickAction | null>(null);
   const profileQuickActionIdRef = useRef(0);
   const [pmInitialPeerId, setPmInitialPeerId] = useState<string | null>(null);
+  const [pmInboxOpen, setPmInboxOpen] = useState(false);
   const [minimizedPmPeer, setMinimizedPmPeer] =
     useState<PublicUserSummary | null>(null);
   const [minimizedPmHasUnread, setMinimizedPmHasUnread] = useState(false);
@@ -1608,6 +1609,37 @@ export function App() {
     };
   }, [session?.user.id]);
 
+  useEffect(() => {
+    if (!session?.user.id || messages.length === 0) return;
+    try {
+      sessionStorage.setItem(
+        `${PUBLIC_CACHE_PREFIX}${session.user.id}`,
+        JSON.stringify(messages.slice(-60)),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [messages, session?.user.id]);
+
+  useEffect(() => {
+    if (
+      !session?.token ||
+      session.isGuest ||
+      !session.permissions.includes('pm:access')
+    ) {
+      return;
+    }
+    let active = true;
+    void import('./components/PrivateMessagesView')
+      .then(({ prefetchPmConversations }) => {
+        if (active) void prefetchPmConversations(session.user.id, session.token);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [session?.isGuest, session?.token, session?.user.id]);
+
   // Socket.IO realtime connection tied to current session token
   useEffect(() => {
     setPublicJoinNotices([]);
@@ -2356,6 +2388,7 @@ export function App() {
     stopBgmPlayback();
     localStorage.removeItem(STORAGE_KEY);
     setSession(null);
+    setPmInboxOpen(false);
     setDailyStreakPreviewOpen(false);
     setWelcomeRulesMode(null);
     setMinimizedPmPeer(null);
@@ -2402,14 +2435,18 @@ export function App() {
 
   function openInbox() {
     setPmInitialPeerId(null);
+    setPmInboxOpen(true);
     setOnlineUsersOpen(false);
     setFriendRequestsOpen(false);
     setNotificationsOpen(false);
     setReportsOpen(false);
-    setPage('pm');
   }
 
   function closePmInboxSheet() {
+    if (pmInboxOpen) {
+      setPmInboxOpen(false);
+      return;
+    }
     if (pageRef.current !== 'pm' || pmMobileThreadOpenRef.current) return;
     setPmInitialPeerId(null);
     setPage('chat');
@@ -2547,18 +2584,6 @@ export function App() {
     );
   }
 
-  useEffect(() => {
-    if (!session?.user.id || messages.length === 0) return;
-    try {
-      sessionStorage.setItem(
-        `${PUBLIC_CACHE_PREFIX}${session.user.id}`,
-        JSON.stringify(messages.slice(-60)),
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [messages, session?.user.id]);
-
   const isStaff = Boolean(session?.permissions.includes('moderation:reports'));
   const isQueryStaff =
     session?.user.role === 'OWNER' || session?.user.role === 'ADMIN';
@@ -2566,6 +2591,7 @@ export function App() {
   const queryUnreadDescription = isQueryStaff
     ? `${queryUnreadCount} unanswered quer${queryUnreadCount === 1 ? 'y' : 'ies'}`
     : `${queryUnreadCount} new repl${queryUnreadCount === 1 ? 'y' : 'ies'}`;
+
   if (siteSettings.maintenanceMode && !(isStaff && session?.staffRoomAccess)) {
     return (
       <Suspense
@@ -2623,6 +2649,74 @@ export function App() {
   const pendingFriendRequests =
     friendRequests.incomingRequests.length +
     friendRequests.outgoingRequests.length;
+
+  function renderPrivateMessagesView(inboxOnly: boolean) {
+    return (
+      <PrivateMessagesView
+        session={session!}
+        onOpenFm={openFmRadio}
+        socket={socket}
+        onlineUsers={onlineUsers}
+        allUsers={allUsers}
+        stickers={stickers}
+        showOnlineUsers={onlineUsersOpen}
+        onToggleOnlineUsers={toggleOnlineUsersSheet}
+        onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
+        onOpenProfile={(userId) => {
+          setPmInboxOpen(false);
+          setProfileTargetId(userId);
+          setPage('profile');
+        }}
+        initialPeerId={pmInitialPeerId}
+        onUnreadCountChange={(count) =>
+          setSession((prev) =>
+            prev ? { ...prev, unreadPmCount: count } : prev,
+          )
+        }
+        onMinimizedPmRead={(peerId) => {
+          if (minimizedPmPeerRef.current?.id === peerId) {
+            setMinimizedPmHasUnread(false);
+          }
+        }}
+        onSwitchAccount={handleLogout}
+        onMinimizeChat={(peer) => {
+          setMinimizedPmPeer(peer);
+          setMinimizedPmHasUnread(false);
+          setPmInitialPeerId(peer.id);
+          setPmInboxOpen(false);
+          setPage('chat');
+        }}
+        onCloseChat={(peerId) => {
+          if (minimizedPmPeerRef.current?.id === peerId) {
+            setMinimizedPmPeer(null);
+            setMinimizedPmHasUnread(false);
+          }
+          setPmInitialPeerId(null);
+          setPmInboxOpen(false);
+          setPage('chat');
+        }}
+        onReportUser={(user) => {
+          setPmInboxOpen(false);
+          setReportTargetUser(user);
+        }}
+        onConversationDeleted={(peerId) => {
+          setPmInitialPeerId((current) =>
+            current === peerId ? null : current,
+          );
+        }}
+        onMobileThreadOpenChange={updatePmMobileThreadState}
+        initialInboxOnly={inboxOnly}
+        inboxBackdropExternal={inboxOnly}
+        onCloseInbox={() => setPmInboxOpen(false)}
+        onOpenInboxThread={(userId) => {
+          setPmInboxOpen(false);
+          setPmInitialPeerId(userId);
+          setPage('pm');
+        }}
+        onNotify={notify}
+      />
+    );
+  }
 
   return (
     <div className="app-shell" inert={Boolean(welcomeRulesMode)}>
@@ -3073,22 +3167,26 @@ export function App() {
             )}
             <button
               type="button"
-              className={`icon-btn topbar-action-btn topbar-pm-btn ${page === 'pm' ? 'active' : ''}`}
+              className={`icon-btn topbar-action-btn topbar-pm-btn ${page === 'pm' || pmInboxOpen ? 'active' : ''}`}
               onClick={() => {
-                if (page === 'pm') {
+                if (pmInboxOpen) {
+                  setPmInboxOpen(false);
+                } else if (page === 'pm') {
                   setPmInitialPeerId(null);
                   setPage('chat');
                 } else {
                   openInbox();
                 }
               }}
-              title={page === 'pm' ? 'Close Private Chats' : 'Private Chats'}
+              title={page === 'pm' || pmInboxOpen ? 'Close Private Chats' : 'Private Chats'}
               aria-label={
-                page === 'pm'
+                page === 'pm' || pmInboxOpen
                   ? `Close Private Chats${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`
                   : `Private Chats${session.unreadPmCount > 0 ? `, ${session.unreadPmCount} unread` : ''}`
               }
               aria-current={page === 'pm' ? 'page' : undefined}
+              aria-expanded={pmInboxOpen}
+              aria-haspopup="dialog"
             >
               <HeaderSolidIcon name="messages" />
               {session.unreadPmCount > 0 && (
@@ -3323,59 +3421,7 @@ export function App() {
           />
         )}
 
-        {page === 'pm' && (
-          <PrivateMessagesView
-            session={session}
-            onOpenFm={openFmRadio}
-            socket={socket}
-            onlineUsers={onlineUsers}
-            allUsers={allUsers}
-            stickers={stickers}
-            showOnlineUsers={onlineUsersOpen}
-            onToggleOnlineUsers={toggleOnlineUsersSheet}
-            onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
-            onOpenProfile={(userId) => {
-              setProfileTargetId(userId);
-              setPage('profile');
-            }}
-            initialPeerId={pmInitialPeerId}
-            onUnreadCountChange={(count) =>
-              setSession((prev) =>
-                prev ? { ...prev, unreadPmCount: count } : prev,
-              )
-            }
-            onMinimizedPmRead={(peerId) => {
-              if (minimizedPmPeerRef.current?.id === peerId) {
-                setMinimizedPmHasUnread(false);
-              }
-            }}
-            onSwitchAccount={handleLogout}
-            onMinimizeChat={(peer) => {
-              setMinimizedPmPeer(peer);
-              setMinimizedPmHasUnread(false);
-              setPmInitialPeerId(peer.id);
-              setPage('chat');
-            }}
-            onCloseChat={(peerId) => {
-              if (minimizedPmPeerRef.current?.id === peerId) {
-                setMinimizedPmPeer(null);
-                setMinimizedPmHasUnread(false);
-              }
-              setPmInitialPeerId(null);
-              setPage('chat');
-            }}
-            onReportUser={(user) => setReportTargetUser(user)}
-            onConversationDeleted={(peerId) => {
-              setPmInitialPeerId((current) =>
-                current === peerId ? null : current,
-              );
-            }}
-            onMobileThreadOpenChange={updatePmMobileThreadState}
-            initialInboxOnly={pmInitialPeerId === null}
-            onCloseInbox={() => setPage('chat')}
-            onNotify={notify}
-          />
-        )}
+        {page === 'pm' && renderPrivateMessagesView(false)}
 
         {page === 'leaderboards' && (
           <LeaderboardsView
@@ -3446,6 +3492,35 @@ export function App() {
         )}
         </Suspense>
       </main>
+
+      {pmInboxOpen &&
+        createPortal(
+          <>
+            <div
+              className="drawer-backdrop topbar-sheet-backdrop pm-inbox-sheet-backdrop"
+              onClick={() => setPmInboxOpen(false)}
+            />
+            <Suspense
+              fallback={
+                <aside
+                  className="pm-inbox-loading-sheet"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Direct Inbox"
+                  aria-live="polite"
+                >
+                  <header>Direct Inbox</header>
+                  <div className="pm-inbox-loading-content">
+                    Loading your inbox…
+                  </div>
+                </aside>
+              }
+            >
+              {renderPrivateMessagesView(true)}
+            </Suspense>
+          </>,
+          document.body,
+        )}
 
       {welcomeRulesMode &&
         createPortal(
