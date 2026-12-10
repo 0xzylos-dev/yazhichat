@@ -104,6 +104,10 @@ export async function uploadChatMediaWithPresign(
   token: string,
   purpose: 'public-chat' | 'community-feed' = 'public-chat',
 ): Promise<{ attachment: UploadedChatMedia }> {
+  const fallbackPath =
+    purpose === 'community-feed'
+      ? '/api/chat/media?purpose=community-feed'
+      : '/api/chat/media';
   const presign = await apiRequest<PresignResponse>('/api/chat/media/presign', {
     method: 'POST',
     token,
@@ -114,7 +118,19 @@ export async function uploadChatMediaWithPresign(
     },
   });
   if (presign.mode === 'r2') {
-    await putFileToPresignedR2(presign.uploadUrl, file);
+    try {
+      await putFileToPresignedR2(presign.uploadUrl, file);
+    } catch {
+      // Mobile browsers can block the cross-origin R2 PUT when bucket CORS is
+      // missing or cached incorrectly. Retry through the API proxy so the
+      // attachment remains sendable without requiring a client-side R2 CORS
+      // preflight to succeed.
+      return apiUpload<{ attachment: UploadedChatMedia }>(
+        fallbackPath,
+        file,
+        token,
+      );
+    }
     return apiRequest<{ attachment: UploadedChatMedia }>(
       '/api/chat/media/commit',
       {
@@ -127,10 +143,6 @@ export async function uploadChatMediaWithPresign(
       },
     );
   }
-  const fallbackPath =
-    purpose === 'community-feed'
-      ? '/api/chat/media?purpose=community-feed'
-      : '/api/chat/media';
   return apiUpload<{ attachment: UploadedChatMedia }>(
     fallbackPath,
     file,
