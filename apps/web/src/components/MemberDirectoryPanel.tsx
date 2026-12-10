@@ -289,6 +289,9 @@ export function MemberDirectoryPanel({
   const [staffActionUserId, setStaffActionUserId] = useState<string | null>(
     null,
   );
+  const [staffActionMenuPlacement, setStaffActionMenuPlacement] = useState<
+    'above' | 'below'
+  >('below');
   const staffActionContainerRef = useRef<HTMLDivElement>(null);
   const staffActionTriggerRef = useRef<HTMLButtonElement>(null);
 
@@ -587,7 +590,7 @@ export function MemberDirectoryPanel({
 
     return (
       <div
-        className="member-directory-row member-directory-online-row"
+        className={`member-directory-row member-directory-online-row ${isMenuOpen ? 'is-actions-open' : ''}`}
         key={member.id}
       >
         <button
@@ -635,9 +638,20 @@ export function MemberDirectoryPanel({
               type="button"
               className="member-directory-action"
               ref={isMenuOpen ? staffActionTriggerRef : null}
-              onClick={() =>
-                setStaffActionUserId(isMenuOpen ? null : member.id)
-              }
+              onClick={(event) => {
+                if (isMenuOpen) {
+                  setStaffActionUserId(null);
+                  return;
+                }
+                const triggerBounds =
+                  event.currentTarget.getBoundingClientRect();
+                setStaffActionMenuPlacement(
+                  window.innerHeight - triggerBounds.bottom < 210
+                    ? 'above'
+                    : 'below',
+                );
+                setStaffActionUserId(member.id);
+              }}
               aria-label={`Staff actions for ${member.username}`}
               aria-haspopup="menu"
               aria-expanded={isMenuOpen}
@@ -648,6 +662,7 @@ export function MemberDirectoryPanel({
             {isMenuOpen && (
               <div
                 className="member-directory-staff-menu"
+                data-placement={staffActionMenuPlacement}
                 role="menu"
                 aria-label={`Staff actions for ${member.username}`}
               >

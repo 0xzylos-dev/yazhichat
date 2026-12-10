@@ -32,6 +32,7 @@ import type {
   PublicMessage,
   PrivateConversationRecord,
   PrivateMessageItem,
+  ReplyRef,
   PublicUserSummary,
   RankedDailyActivityRecord,
   RankedPeriodSettlementRecord,
@@ -537,6 +538,7 @@ export class DataStore {
   private conversations = new Map<string, PrivateConversationRecord>();
   private conversationIdsByUser = new Map<string, Set<string>>();
   private pmMessages = new Map<string, PrivateMessageItem[]>();
+  private pmClientMessageIds = new Map<string, PrivateMessageItem>();
   private reports: ReportItem[] = [];
   private auditEvents: AuditEventItem[] = [];
   private underageDeviceBlocks: UnderageDeviceBlock[] = [];
@@ -832,6 +834,7 @@ export class DataStore {
     this.conversations = new Map(conversations.map((c) => [c.id, c]));
     this.rebuildConversationIndex();
     this.pmMessages = new Map();
+    this.pmClientMessageIds = new Map();
     for (const msg of messages) {
       const list = this.pmMessages.get(msg.conversationId) ?? [];
       list.push(msg);
@@ -1171,6 +1174,7 @@ export class DataStore {
     // Mongo-backed PM history is queried per conversation. Loading every PM
     // into this process makes startup time and memory grow with account age.
     this.pmMessages = new Map();
+    this.pmClientMessageIds = new Map();
 
     this.communityFeedPosts = feedPostDocs.map(
       (doc) =>
@@ -2766,6 +2770,54 @@ export class DataStore {
     return structuredClone(sortedItems);
   }
 
+  async broadcastUserNotification(
+    notification: UserNotificationItem,
+    silentUserId?: string,
+  ): Promise<void> {
+    const recipients = this.listUsers().filter(
+      (user) => user.status !== 'banned',
+    );
+    for (const user of recipients) {
+      const userNotification =
+        user.id === silentUserId
+          ? { ...notification, read: true }
+          : notification;
+      const items = this.userNotifications.get(user.id) ?? new Map();
+      items.set(notification.id, structuredClone(userNotification));
+      const retained = [...items.values()]
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+        .slice(0, 500);
+      this.userNotifications.set(
+        user.id,
+        new Map(retained.map((item) => [item.id, item])),
+      );
+    }
+
+    if (this.mode === 'mongodb' && recipients.length > 0) {
+      await UserNotificationModel.bulkWrite(
+        recipients.map((user) => {
+          const userNotification =
+            user.id === silentUserId
+              ? { ...notification, read: true }
+              : notification;
+          return {
+            updateOne: {
+              filter: { _id: `${user.id}:${notification.id}` },
+              update: {
+                $set: {
+                  userId: user.id,
+                  notification: userNotification,
+                  createdAt: notification.createdAt,
+                },
+              },
+              upsert: true,
+            },
+          };
+        }),
+      );
+    }
+  }
+
   getOpenSupportQueryCount(): number {
     return [...this.supportQueries.values()].filter(
       (query) => query.status === 'open',
@@ -3480,6 +3532,33 @@ export class DataStore {
       .slice(after ? 0 : -MAX_PM_MESSAGES_PER_CONVERSATION);
   }
 
+  async getPrivateMessageById(
+    userId: string,
+    peerId: string,
+    messageId: string,
+  ): Promise<PrivateMessageItem | null> {
+    const conversationId = makeConversationId(userId, peerId);
+    if (this.mode !== 'mongodb') {
+      return (
+        this.getConversationMessages(userId, peerId).find(
+          (message) => message.id === messageId,
+        ) ?? null
+      );
+    }
+
+    const clearedAt = this.conversations.get(conversationId)?.clearedBefore[
+      userId
+    ];
+    const doc = await PrivateMessageModel.findOne({
+      _id: messageId,
+      conversationId,
+      ...(clearedAt ? { createdAt: { $gt: clearedAt } } : {}),
+    }).lean();
+    return doc
+      ? ({ ...doc, id: String(doc._id) } as unknown as PrivateMessageItem)
+      : null;
+  }
+
   async listConversationMessages(
     userId: string,
     peerId: string,
@@ -3515,11 +3594,26 @@ export class DataStore {
     recipientId: string,
     text: string,
     attachments: PrivateMessageItem['attachments'] = [],
+    replyTo?: ReplyRef,
+    clientMessageId?: string,
   ): Promise<{
     conversation: PrivateConversationRecord;
     message: PrivateMessageItem;
   }> {
     const convId = makeConversationId(senderId, recipientId);
+    const idempotencyKey = clientMessageId
+      ? `${senderId}:${clientMessageId}`
+      : '';
+    if (idempotencyKey) {
+      const existingMessage = this.pmClientMessageIds.get(idempotencyKey);
+      const existingConversation = this.conversations.get(convId);
+      if (existingMessage && existingConversation) {
+        return {
+          conversation: existingConversation,
+          message: existingMessage,
+        };
+      }
+    }
     const now = new Date().toISOString();
 
     let conv = this.conversations.get(convId);
@@ -3542,6 +3636,7 @@ export class DataStore {
       recipientId,
       text,
       attachments,
+      ...(replyTo ? { replyTo } : {}),
       createdAt: now,
     };
 
@@ -3598,6 +3693,15 @@ export class DataStore {
       }).catch((error) =>
         console.error('Unable to persist private-message activity:', error),
       );
+    }
+
+    if (idempotencyKey) {
+      this.pmClientMessageIds.set(idempotencyKey, message);
+      while (this.pmClientMessageIds.size > 2000) {
+        const oldestKey = this.pmClientMessageIds.keys().next().value;
+        if (!oldestKey) break;
+        this.pmClientMessageIds.delete(oldestKey);
+      }
     }
 
     return { conversation: conv, message };

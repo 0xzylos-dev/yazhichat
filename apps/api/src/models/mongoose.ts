@@ -259,6 +259,7 @@ const PrivateMessageSchema = new Schema(
     // The PM route enforces that each message contains text or an attachment.
     text: { type: String, default: '' },
     attachments: { type: [Schema.Types.Mixed], default: [] },
+    replyTo: { type: Schema.Types.Mixed },
     createdAt: { type: String, required: true },
     readAt: { type: String },
   },

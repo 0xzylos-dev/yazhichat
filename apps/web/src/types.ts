@@ -199,6 +199,7 @@ export interface ReplyRef {
   messageId: string;
   senderUsername: string;
   excerpt: string;
+  attachments?: MessageAttachment[];
 }
 
 export interface PublicMessage {
@@ -598,6 +599,7 @@ export interface PrivateMessageItem {
   recipientId: string;
   text: string;
   attachments: MessageAttachment[];
+  replyTo?: ReplyRef;
   createdAt: string;
   readAt?: string;
 }

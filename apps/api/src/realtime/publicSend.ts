@@ -455,6 +455,7 @@ export async function processPublicMessageSend(
         messageId: targetMsg.id,
         senderUsername: targetMsg.senderUsername,
         excerpt: targetMsg.text.slice(0, 80) || '[Media]',
+        attachments: targetMsg.attachments.map((attachment) => ({ ...attachment })),
       };
     }
   }

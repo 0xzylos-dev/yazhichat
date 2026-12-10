@@ -299,12 +299,27 @@ function pruneExpiredNotifications(
   items: NotificationItem[],
   now = Date.now(),
 ): NotificationItem[] {
-  return items.filter(
+  const retained = items.filter(
     (item) =>
       !item.opened ||
       !item.openedAt ||
       Date.parse(item.openedAt) + NOTIFICATION_RETENTION_MS > now,
   );
+  const seenOwnerMessages: Array<{ text: string; createdAt: number }> = [];
+  return retained.filter((item) => {
+    if (item.category !== 'owner_message') return true;
+    const createdAt = Date.parse(item.createdAt);
+    if (
+      seenOwnerMessages.some(
+        (seen) =>
+          seen.text === item.text && Math.abs(seen.createdAt - createdAt) <= 1500,
+      )
+    ) {
+      return false;
+    }
+    seenOwnerMessages.push({ text: item.text, createdAt });
+    return true;
+  });
 }
 
 function mergeNotificationHistory(
@@ -370,10 +385,12 @@ function persistNotificationHistory(
 }
 
 interface NotificationOptions {
+  id?: string;
   category?: NotificationCategory;
   gift?: GiftRecord;
   brandLogo?: boolean;
   targetPage?: NotificationTargetPage;
+  read?: boolean;
 }
 
 interface RewardNotificationCounts {
@@ -698,14 +715,21 @@ export function App() {
       profiles?: ReportProfile[],
       options: NotificationOptions = {},
     ) => {
-      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const id =
+        options.id ?? `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      if (
+        options.id &&
+        notificationItemsRef.current.some((item) => item.id === options.id)
+      ) {
+        return;
+      }
       const notification: NotificationItem = {
         id,
         text,
         kind,
         ...(profiles?.length ? { profiles } : {}),
         createdAt: new Date().toISOString(),
-        read: false,
+        read: Boolean(options.read),
         opened: false,
         category: options.category ?? 'general',
         ...(options.gift ? { gift: options.gift } : {}),
@@ -739,10 +763,20 @@ export function App() {
     setOwnerMessageSending(true);
     setOwnerMessageError('');
     try {
-      await apiRequest<{ sent: boolean }>('/api/community/owner-message', {
+      const response = await apiRequest<{
+        sent: boolean;
+        notificationId?: string;
+        sentAt?: string;
+      }>('/api/community/owner-message', {
         method: 'POST',
         token: session.token,
         body: { message },
+      });
+      notify(`Message from Owner: ${message}`, 'info', [], {
+        category: 'owner_message',
+        brandLogo: true,
+        read: true,
+        ...(response.notificationId ? { id: response.notificationId } : {}),
       });
       setOwnerMessageDraft('');
       setOwnerMessageComposerOpen(false);
@@ -2061,13 +2095,20 @@ export function App() {
     );
     nextSocket.on(
       'notification:owner_message',
-      (payload: { message: string }) => {
+      (payload: {
+        id?: string;
+        ownerId?: string;
+        sentAt?: string;
+        message: string;
+      }) => {
         if (typeof payload.message !== 'string' || !payload.message.trim()) {
           return;
         }
         notify(`Message from Owner: ${payload.message.trim()}`, 'info', [], {
           category: 'owner_message',
           brandLogo: true,
+          read: payload.ownerId === session.user.id,
+          ...(payload.id ? { id: payload.id } : {}),
         });
       },
     );

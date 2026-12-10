@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
 import type { Server } from 'socket.io';
@@ -221,7 +222,7 @@ export function createCommunityRouter(io?: Server): Router {
   router.post(
     '/owner-message',
     requireAuth,
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const owner = dataStore.getUserById(req.auth!.sub);
       if (!owner || owner.status !== 'active' || owner.role !== 'OWNER') {
         res.status(403).json({ error: 'Only the owner can message everyone' });
@@ -246,11 +247,26 @@ export function createCommunityRouter(io?: Server): Router {
         return;
       }
 
+      const sentAt = new Date().toISOString();
+      const notificationId = `owner_message_${randomUUID()}`;
+      const notification = {
+        id: notificationId,
+        text: `Message from Owner: ${parsed.data.message}`,
+        kind: 'info' as const,
+        createdAt: sentAt,
+        read: false,
+        opened: false,
+        category: 'owner_message' as const,
+        brandLogo: true,
+      };
+      await dataStore.broadcastUserNotification(notification, owner.id);
       io.emit('notification:owner_message', {
+        id: notificationId,
+        ownerId: owner.id,
         message: parsed.data.message,
-        sentAt: new Date().toISOString(),
+        sentAt,
       });
-      res.status(201).json({ sent: true });
+      res.status(201).json({ sent: true, notificationId, sentAt });
     },
   );
 

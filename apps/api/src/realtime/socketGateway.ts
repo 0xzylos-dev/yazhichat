@@ -489,6 +489,7 @@ export function attachSocketGateway(io: Server): void {
           peerId?: string;
           text?: string;
           clientMessageId?: string;
+          replyToId?: string;
         },
         ack?: (res: {
           ok: boolean;
@@ -497,6 +498,7 @@ export function attachSocketGateway(io: Server): void {
           clientMessageId?: string;
         }) => void,
       ) => {
+        try {
         if (dataStore.getSiteSettings().maintenanceMode) {
           ack?.({
             ok: false,
@@ -608,12 +610,30 @@ export function attachSocketGateway(io: Server): void {
           allowExternalMediaUrls: siteSettings.allowExternalMediaUrls,
           allowYouTubeEmbeds: siteSettings.allowYouTubeEmbeds,
         });
-        const { message } = await dataStore.addPrivateMessage(
-          sender.id,
-          peer.id,
-          text,
-          attachments,
-        );
+        let replyTo: import('../domain/types.js').ReplyRef | undefined;
+        const replyToId =
+          typeof raw?.replyToId === 'string' && raw.replyToId.length <= 80
+            ? raw.replyToId
+            : '';
+        if (replyToId) {
+          const targetMessage = await dataStore.getPrivateMessageById(
+            sender.id,
+            peer.id,
+            replyToId,
+          );
+          if (!targetMessage) {
+            ack?.({ ok: false, error: 'Reply target is unavailable' });
+            return;
+          }
+          replyTo = {
+            messageId: targetMessage.id,
+            senderUsername:
+              dataStore.getPublicUserSummaryById(targetMessage.senderId)
+                ?.username ?? 'Member',
+            excerpt: targetMessage.text.slice(0, 80) || '[Media]',
+            attachments: targetMessage.attachments.map((item) => ({ ...item })),
+          };
+        }
         const clientMessageId =
           typeof raw?.clientMessageId === 'string' &&
           /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -621,6 +641,14 @@ export function attachSocketGateway(io: Server): void {
           )
             ? raw.clientMessageId
             : undefined;
+        const { message } = await dataStore.addPrivateMessage(
+          sender.id,
+          peer.id,
+          text,
+          attachments,
+          replyTo,
+          clientMessageId,
+        );
         const payload = {
           message,
           sender,
@@ -632,6 +660,13 @@ export function attachSocketGateway(io: Server): void {
         });
         io.to(`user:${sender.id}`).emit('pm:sent', payload);
         ack?.({ ok: true, message, ...(clientMessageId ? { clientMessageId } : {}) });
+        } catch (error) {
+          console.error('Private message socket send failed:', error);
+          ack?.({
+            ok: false,
+            error: 'Private message could not be saved. Please retry.',
+          });
+        }
       },
     );
 

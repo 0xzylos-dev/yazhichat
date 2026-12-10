@@ -458,6 +458,8 @@ export function ProfileView({
   );
   const [ignoreSearch, setIgnoreSearch] = useState('');
   const [giftCatalog, setGiftCatalog] = useState<GiftCatalogItem[]>([]);
+  const [giftCatalogLoading, setGiftCatalogLoading] = useState(false);
+  const [giftCatalogLoaded, setGiftCatalogLoaded] = useState(false);
   const [receivedGifts, setReceivedGifts] = useState<GiftRecord[]>([]);
   const profileGiftsLoadedFor = useRef(new Set<string>());
   const [giftHistoryHidden, setGiftHistoryHidden] = useState(false);
@@ -826,6 +828,7 @@ export function ProfileView({
           if (!active) return;
           profileGiftsLoadedFor.current.add(targetUserId);
           setGiftCatalog(catalog.catalog);
+          setGiftCatalogLoaded(true);
           setReceivedGifts(history.gifts);
           setGiftHistoryHidden(history.hidden);
         })
@@ -944,6 +947,36 @@ export function ProfileView({
     session.isGuest,
     session.token,
     session.user.id,
+  ]);
+
+  useEffect(() => {
+    if (
+      !giftPickerOpen ||
+      giftCatalogLoaded ||
+      giftError
+    )
+      return;
+    setGiftCatalogLoading(true);
+    void apiRequest<{ catalog: GiftCatalogItem[] }>('/api/gifts/catalog', {
+      token: session.token,
+    })
+      .then((response) => {
+        setGiftCatalog(response.catalog);
+        setGiftCatalogLoaded(true);
+      })
+      .catch((error) => {
+        setGiftError(
+          error instanceof Error ? error.message : 'Could not load gifts',
+        );
+      })
+      .finally(() => {
+        setGiftCatalogLoading(false);
+      });
+  }, [
+    giftPickerOpen,
+    giftCatalogLoaded,
+    giftError,
+    session.token,
   ]);
 
   useEffect(() => {
@@ -3898,6 +3931,18 @@ export function ProfileView({
                     }
                   }}
                 >
+                  {giftCatalogLoading && (
+                    <p className="gift-picker-status" role="status">
+                      Loading gifts…
+                    </p>
+                  )}
+                  {!giftCatalogLoading &&
+                    giftCatalogLoaded &&
+                    selectedTierGifts.length === 0 && (
+                      <p className="gift-picker-status">
+                        No gifts are available in this level.
+                      </p>
+                    )}
                   <div className="profile-gift-catalog">
                     {selectedTierGifts.map((item) => (
                       <button

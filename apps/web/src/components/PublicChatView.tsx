@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type RefObject,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
   ArrowDown,
@@ -15,6 +16,7 @@ import {
   Flag,
   Heart,
   Image as ImageIcon,
+  Link2,
   LogIn,
   MessageSquarePlus,
   MoreHorizontal,
@@ -155,6 +157,82 @@ function renderRichMessageText(
   });
 }
 
+function ReplyMediaPreview({
+  attachment,
+  stickersById,
+}: {
+  attachment: MessageAttachment;
+  stickersById: ReadonlyMap<string, StickerPackItem>;
+}) {
+  const stickerUrl =
+    attachment.kind === 'sticker' && attachment.stickerId
+      ? stickersById.get(attachment.stickerId)?.url
+      : undefined;
+  const mediaUrl =
+    attachment.previewUrl ||
+    stickerUrl ||
+    attachment.url ||
+    (attachment.provider === 'giphy' && attachment.providerId
+      ? `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`
+      : '');
+
+  if (
+    (attachment.kind === 'sticker' || attachment.kind === 'gif') &&
+    mediaUrl
+  ) {
+    return (
+      <img
+        className="reply-quote-thumbnail"
+        src={mediaUrl}
+        alt={attachment.title ?? (attachment.kind === 'sticker' ? 'Sticker' : 'GIF')}
+        loading="lazy"
+        decoding="async"
+      />
+    );
+  }
+
+  if (attachment.kind === 'youtube' && attachment.youtubeId) {
+    return (
+      <span className="reply-quote-thumbnail reply-quote-video-thumb">
+        <img
+          src={
+            attachment.previewUrl?.startsWith('https://')
+              ? attachment.previewUrl
+              : `https://i.ytimg.com/vi/${attachment.youtubeId}/hqdefault.jpg`
+          }
+          alt=""
+          loading="lazy"
+          decoding="async"
+        />
+        <Play size={15} fill="currentColor" aria-hidden="true" />
+      </span>
+    );
+  }
+
+  const MediaIcon =
+    attachment.kind === 'audio'
+      ? Music2
+      : attachment.kind === 'video'
+        ? Video
+        : attachment.kind === 'image'
+          ? ImageIcon
+          : attachment.kind === 'sticker'
+            ? Sticker
+            : Link2;
+
+  return (
+    <span
+      className={`reply-quote-thumbnail reply-quote-media-mask is-${attachment.kind}`}
+      aria-hidden="true"
+    >
+      <MediaIcon size={19} />
+      {(attachment.kind === 'audio' || attachment.kind === 'video') && (
+        <Play size={9} fill="currentColor" />
+      )}
+    </span>
+  );
+}
+
 interface PublicMessageRowProps {
   msg: PublicMessage;
   sessionUserId: string;
@@ -165,6 +243,7 @@ interface PublicMessageRowProps {
   canDeleteAny: boolean;
   senderChatDisplay: ChatDisplayPreferences;
   stickersById: ReadonlyMap<string, StickerPackItem>;
+  replyTargetMessage?: PublicMessage;
   actionsOpen: boolean;
   actionsOpenAbove: boolean;
   messageActionsRef: RefObject<HTMLDivElement | null>;
@@ -176,6 +255,7 @@ interface PublicMessageRowProps {
   onCloseActions: () => void;
   onReportMessage: (msg: PublicMessage) => void;
   onReply: (msg: PublicMessage) => void;
+  onJumpToMessage: (messageId: string) => void;
   onDeleteMessage: (messageId: string) => void;
 }
 
@@ -189,6 +269,7 @@ const PublicMessageRow = memo(function PublicMessageRow({
   canDeleteAny,
   senderChatDisplay,
   stickersById,
+  replyTargetMessage,
   actionsOpen,
   actionsOpenAbove,
   messageActionsRef,
@@ -200,8 +281,15 @@ const PublicMessageRow = memo(function PublicMessageRow({
   onCloseActions,
   onReportMessage,
   onReply,
+  onJumpToMessage,
   onDeleteMessage,
 }: PublicMessageRowProps) {
+  const swipeStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    active: boolean;
+  } | null>(null);
   const isMentionedMe =
     msg.senderId !== sessionUserId &&
     msg.mentions.some((m) => m.userId === sessionUserId);
@@ -235,8 +323,79 @@ const PublicMessageRow = memo(function PublicMessageRow({
         )
       : [];
 
+  function handleSwipeStart(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest('button, a, input, textarea, select, [role="button"]')
+    ) {
+      return;
+    }
+    swipeStartRef.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      active: false,
+    };
+  }
+
+  function handleSwipeMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const swipe = swipeStartRef.current;
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    if (!swipe.active) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (dx >= 0 || Math.abs(dy) > Math.abs(dx)) {
+        swipeStartRef.current = null;
+        return;
+      }
+      swipe.active = true;
+      event.currentTarget.classList.add('is-swiping');
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    event.currentTarget.style.setProperty(
+      '--reply-swipe-offset',
+      `${Math.max(dx, -72)}px`,
+    );
+  }
+
+  function handleSwipeEnd(event: ReactPointerEvent<HTMLDivElement>) {
+    const swipe = swipeStartRef.current;
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    swipeStartRef.current = null;
+    if (swipe.active) {
+      const shouldReply = event.clientX - swipe.x <= -56;
+      event.currentTarget.classList.remove('is-swiping');
+      event.currentTarget.style.setProperty('--reply-swipe-offset', '0px');
+      if (shouldReply) onReply(msg);
+    }
+  }
+
+  function handleSwipeCancel(event: ReactPointerEvent<HTMLDivElement>) {
+    swipeStartRef.current = null;
+    event.currentTarget.classList.remove('is-swiping');
+    event.currentTarget.style.setProperty('--reply-swipe-offset', '0px');
+  }
+
+  const replyAttachments =
+    msg.replyTo?.attachments ?? replyTargetMessage?.attachments ?? [];
+  const replyExcerpt = msg.replyTo
+    ? removeEmbeddedYouTubeUrls(msg.replyTo.excerpt, replyAttachments)
+    : '';
+
   return (
-    <div className={`message-card ${isMentionedMe ? 'mention-me' : ''}`}>
+    <div
+      id={`public-message-${msg.id}`}
+      className={`message-card ${isMentionedMe ? 'mention-me' : ''} ${actionsOpen ? 'actions-open' : ''}`}
+      onPointerDown={handleSwipeStart}
+      onPointerMove={handleSwipeMove}
+      onPointerUp={handleSwipeEnd}
+      onPointerCancel={handleSwipeCancel}
+    >
+      <span className="message-reply-swipe-indicator" aria-hidden="true">
+        <Reply size={17} />
+      </span>
       <div className="message-avatar-rail">
         <button
           type="button"
@@ -305,17 +464,39 @@ const PublicMessageRow = memo(function PublicMessageRow({
         </div>
 
         {msg.replyTo && (
-          <div className="reply-quote">
+          <button
+            type="button"
+            className="reply-quote"
+            onClick={() => onJumpToMessage(msg.replyTo!.messageId)}
+            aria-label={`Jump to ${msg.replyTo.senderUsername}'s original message`}
+            title="Jump to original message"
+          >
             <span className="reply-quote-icon">
               <Reply size={12} aria-hidden="true" />
             </span>
             <div className="reply-quote-content">
               <strong>{msg.replyTo.senderUsername}</strong>
-              <span className="reply-quote-excerpt">
-                {msg.replyTo.excerpt}
-              </span>
+              {replyExcerpt && replyExcerpt !== '[Media]' && (
+                <span className="reply-quote-excerpt">{replyExcerpt}</span>
+              )}
+              {replyAttachments.length > 0 && (
+                <span className="reply-quote-media-list" aria-hidden="true">
+                  {replyAttachments.slice(0, 3).map((attachment, index) => (
+                    <ReplyMediaPreview
+                      key={`${msg.replyTo!.messageId}-reply-media-${index}`}
+                      attachment={attachment}
+                      stickersById={stickersById}
+                    />
+                  ))}
+                  {replyAttachments.length > 3 && (
+                    <span className="reply-quote-media-count">
+                      +{replyAttachments.length - 3}
+                    </span>
+                  )}
+                </span>
+              )}
             </div>
-          </div>
+          </button>
         )}
 
         {youtubeAttachments.length > 0 && (
@@ -411,6 +592,15 @@ const PublicMessageRow = memo(function PublicMessageRow({
         >
           <MoreHorizontal size={16} aria-hidden="true" />
         </button>
+        <button
+          type="button"
+          className="mini-action-btn message-reply-action"
+          title="Reply"
+          aria-label={`Reply to ${msg.senderUsername}'s message`}
+          onClick={() => onReply(msg)}
+        >
+          <Reply size={15} aria-hidden="true" />
+        </button>
         {actionsOpen && (
           <div
             className="msg-action-menu"
@@ -431,17 +621,6 @@ const PublicMessageRow = memo(function PublicMessageRow({
                 <span>Report</span>
               </button>
             )}
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onCloseActions();
-                onReply(msg);
-              }}
-            >
-              <Reply size={14} aria-hidden="true" />
-              <span>Reply</span>
-            </button>
             {canDelete && (
               <button
                 type="button"
@@ -618,6 +797,11 @@ export function PublicChatView({
     [joinNotices, messages],
   );
 
+  const messagesById = useMemo(
+    () => new Map(messages.map((message) => [message.id, message])),
+    [messages],
+  );
+
   const [visiblePublicCount, setVisiblePublicCount] = useState(
     INITIAL_VISIBLE_PUBLIC_ITEMS,
   );
@@ -644,6 +828,34 @@ export function PublicChatView({
       });
     }
   }
+
+  const jumpToMessage = useCallback(
+    (messageId: string) => {
+      const targetIndex = feedItems.findIndex(
+        (item) => item.kind === 'message' && item.message.id === messageId,
+      );
+      if (targetIndex < 0) return;
+
+      const requiredVisibleCount = feedItems.length - targetIndex;
+      if (requiredVisibleCount > visiblePublicCount) {
+        setVisiblePublicCount(requiredVisibleCount);
+      }
+
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const target = document.getElementById(`public-message-${messageId}`);
+          if (!target) return;
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target.classList.add('message-jump-highlight');
+          window.setTimeout(
+            () => target.classList.remove('message-jump-highlight'),
+            1500,
+          );
+        });
+      });
+    },
+    [feedItems, visiblePublicCount],
+  );
 
   const [text, setText] = useState('');
   const [composerFocused, setComposerFocused] = useState(false);
@@ -1517,6 +1729,11 @@ export function PublicChatView({
                 canDeleteAny={canDeleteAny}
                 senderChatDisplay={senderChatDisplay}
                 stickersById={stickersById}
+                replyTargetMessage={
+                  msg.replyTo
+                    ? messagesById.get(msg.replyTo.messageId)
+                    : undefined
+                }
                 actionsOpen={openMessageActionsId === msg.id}
                 actionsOpenAbove={messageActionsOpenAbove}
                 messageActionsRef={messageActionsRef}
@@ -1528,6 +1745,7 @@ export function PublicChatView({
                 onCloseActions={stableCloseActions}
                 onReportMessage={onReportMessage}
                 onReply={stableReply}
+                onJumpToMessage={jumpToMessage}
                 onDeleteMessage={stableDeleteMessage}
               />
             );

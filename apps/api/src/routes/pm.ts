@@ -8,7 +8,7 @@ import {
   parseSafeAttachmentsFromText,
 } from '../domain/security.js';
 import { consumePrivateMessageRateLimit } from '../domain/privateMessageRateLimit.js';
-import type { MessageAttachment } from '../domain/types.js';
+import type { MessageAttachment, ReplyRef } from '../domain/types.js';
 import {
   requireAuth,
   requirePermission,
@@ -148,6 +148,7 @@ const sendPmSchema = z
   .object({
     text: z.string().trim().max(1000).default(''),
     clientMessageId: z.uuid().optional(),
+    replyToId: z.string().max(80).optional(),
     attachment: pmAttachmentSchema.optional(),
     stickers: z.array(pmStickerSchema).max(10).optional(),
   })
@@ -435,12 +436,35 @@ export function createPmRouter(io: Server): Router {
         }
       }
 
+      let replyTo: ReplyRef | undefined;
+      if (parsed.data.replyToId) {
+        const targetMessage = await dataStore.getPrivateMessageById(
+          sender.id,
+          peer.id,
+          parsed.data.replyToId,
+        );
+        if (!targetMessage) {
+          res.status(400).json({ error: 'Reply target is unavailable' });
+          return;
+        }
+        replyTo = {
+          messageId: targetMessage.id,
+          senderUsername:
+            dataStore.getPublicUserSummaryById(targetMessage.senderId)
+              ?.username ?? 'Member',
+          excerpt: targetMessage.text.slice(0, 80) || '[Media]',
+          attachments: targetMessage.attachments.map((item) => ({ ...item })),
+        };
+      }
+
       const storeStartedAt = performance.now();
       const { message } = await dataStore.addPrivateMessage(
         sender.id,
         peer.id,
         parsed.data.text,
         attachments,
+        replyTo,
+        parsed.data.clientMessageId,
       );
       const storeDurationMs = performance.now() - storeStartedAt;
       res.setHeader(

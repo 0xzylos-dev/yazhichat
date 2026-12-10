@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
   Ban,
@@ -22,6 +23,7 @@ import {
   Play,
   Plus,
   Radio,
+  Reply,
   Search,
   Send,
   Smile,
@@ -37,6 +39,7 @@ import {
   getInputCaretOverlayPosition,
   scrollInputCaretIntoView,
 } from '../lib/scrollInputCaretIntoView';
+import { createClientMessageId } from '../lib/clientMessageId';
 import {
   getStickerCode,
   GIPHY_STICKER_PACK,
@@ -126,17 +129,29 @@ interface PrivateMessageRowProps {
   message: PrivateMessageItem;
   isMe: boolean;
   isSending: boolean;
+  senderUsername: string;
   stickersById: ReadonlyMap<string, StickerPackItem>;
   onReinsertSticker: (attachment: MessageAttachment) => void;
+  onReply: (message: PrivateMessageItem) => void;
+  onJumpToMessage: (messageId: string) => void;
 }
 
 const PrivateMessageRow = memo(function PrivateMessageRow({
   message: m,
   isMe,
   isSending,
+  senderUsername,
   stickersById,
   onReinsertSticker,
+  onReply,
+  onJumpToMessage,
 }: PrivateMessageRowProps) {
+  const swipeStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    active: boolean;
+  } | null>(null);
   const inlineStickers = m.attachments.filter(
     (attachment) =>
       attachment.kind === 'sticker' && Number.isInteger(attachment.position),
@@ -150,10 +165,141 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
   const remainingAttachments = otherAttachments.filter(
     (attachment) => attachment.kind !== 'youtube',
   );
+  const replyAttachments = m.replyTo?.attachments ?? [];
+  const replyExcerpt = m.replyTo
+    ? removeEmbeddedYouTubeUrls(m.replyTo.excerpt, replyAttachments)
+    : '';
+
+  function handleSwipeStart(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest('button, a, input, textarea, select, [role="button"]')
+    ) return;
+    swipeStartRef.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      active: false,
+    };
+  }
+
+  function handleSwipeMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const swipe = swipeStartRef.current;
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    if (!swipe.active) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (dx >= 0 || Math.abs(dy) > Math.abs(dx)) {
+        swipeStartRef.current = null;
+        return;
+      }
+      swipe.active = true;
+      event.currentTarget.classList.add('is-swiping');
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    event.currentTarget.style.setProperty(
+      '--reply-swipe-offset',
+      `${Math.max(dx, -64)}px`,
+    );
+  }
+
+  function handleSwipeEnd(event: ReactPointerEvent<HTMLDivElement>) {
+    const swipe = swipeStartRef.current;
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    swipeStartRef.current = null;
+    if (!swipe.active) return;
+    const shouldReply = event.clientX - swipe.x <= -36;
+    event.currentTarget.classList.remove('is-swiping');
+    event.currentTarget.style.setProperty('--reply-swipe-offset', '0px');
+    if (shouldReply) onReply(m);
+  }
+
+  function handleSwipeCancel(event: ReactPointerEvent<HTMLDivElement>) {
+    swipeStartRef.current = null;
+    event.currentTarget.classList.remove('is-swiping');
+    event.currentTarget.style.setProperty('--reply-swipe-offset', '0px');
+  }
 
   return (
-    <div className={`pm-bubble-row ${isMe ? 'me' : 'peer'}`}>
+    <div
+      id={`pm-message-${m.id}`}
+      className={`pm-bubble-row ${isMe ? 'me' : 'peer'}`}
+      onPointerDown={handleSwipeStart}
+      onPointerMove={handleSwipeMove}
+      onPointerUp={handleSwipeEnd}
+      onPointerCancel={handleSwipeCancel}
+    >
+      <span className="message-reply-swipe-indicator" aria-hidden="true">
+        <Reply size={17} />
+      </span>
       <div className="pm-bubble">
+        {m.replyTo && (
+          <button
+            type="button"
+            className="reply-quote pm-reply-quote"
+            onClick={() => onJumpToMessage(m.replyTo!.messageId)}
+            aria-label={`Jump to ${m.replyTo.senderUsername}'s original message`}
+            title="Jump to original message"
+          >
+            <span className="reply-quote-icon">
+              <Reply size={12} aria-hidden="true" />
+            </span>
+            <span className="reply-quote-content">
+              <strong>{m.replyTo.senderUsername || senderUsername}</strong>
+              {replyExcerpt && replyExcerpt !== '[Media]' && (
+                <span className="reply-quote-excerpt">{replyExcerpt}</span>
+              )}
+              {replyAttachments.length > 0 && (
+                <span className="reply-quote-media-list" aria-hidden="true">
+                  {replyAttachments.slice(0, 3).map((attachment, index) => {
+                    const mediaUrl =
+                      attachment.previewUrl ||
+                      (attachment.kind === 'youtube' && attachment.youtubeId
+                        ? `https://i.ytimg.com/vi/${attachment.youtubeId}/hqdefault.jpg`
+                        : '') ||
+                      (attachment.kind === 'sticker' && attachment.stickerId
+                        ? stickersById.get(attachment.stickerId)?.url
+                        : undefined) ||
+                      (['sticker', 'gif'].includes(attachment.kind)
+                        ? attachment.url ||
+                          (attachment.provider === 'giphy' && attachment.providerId
+                            ? `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`
+                            : '')
+                        : '');
+                    return mediaUrl ? (
+                      <img
+                        key={`${m.replyTo!.messageId}-${index}`}
+                        className="reply-quote-thumbnail"
+                        src={mediaUrl}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : (
+                      <span
+                        key={`${m.replyTo!.messageId}-${index}`}
+                        className={`reply-quote-thumbnail reply-quote-media-mask is-${attachment.kind}`}
+                      >
+                        {attachment.kind === 'audio' ? (
+                          <Music2 size={17} />
+                        ) : attachment.kind === 'video' ||
+                          attachment.kind === 'youtube' ? (
+                          <Video size={17} />
+                        ) : attachment.kind === 'image' ? (
+                          <ImageIcon size={17} />
+                        ) : (
+                          <Sticker size={17} />
+                        )}
+                      </span>
+                    );
+                  })}
+                </span>
+              )}
+            </span>
+          </button>
+        )}
         {youtubeAttachments.length > 0 && (
           <div className="msg-attachments youtube-message-attachments">
             {youtubeAttachments.map((attachment, index) => (
@@ -196,6 +342,15 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
           </div>
         )}
       </div>
+      <button
+        type="button"
+        className="mini-action-btn pm-reply-action"
+        onClick={() => onReply(m)}
+        aria-label={`Reply to ${senderUsername}'s message`}
+        title="Reply"
+      >
+        <Reply size={14} aria-hidden="true" />
+      </button>
       <div
         style={{
           display: 'flex',
@@ -315,6 +470,7 @@ export function PrivateMessagesView({
   const [searchedUsers, setSearchedUsers] = useState<PublicUserSummary[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [draft, setDraft] = useState('');
+  const [replyTarget, setReplyTarget] = useState<PrivateMessageItem | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
   const [visualCaretX, setVisualCaretX] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
@@ -362,7 +518,9 @@ export function PrivateMessagesView({
   const typingTimeoutRef = useRef<number | null>(null);
   const threadRequestRef = useRef(0);
   const unreadRevisionRef = useRef(0);
-  const confirmedClientMessageIdsRef = useRef(new Set<string>());
+  const confirmedClientMessageIdsRef = useRef(
+    new Map<string, PrivateMessageItem>(),
+  );
 
   useEffect(() => {
     pmConversationCache.set(conversationCacheKey, conversations);
@@ -710,7 +868,10 @@ export function PrivateMessagesView({
         ? `pending_${payload.clientMessageId}`
         : undefined;
       if (payload.clientMessageId) {
-        confirmedClientMessageIdsRef.current.add(payload.clientMessageId);
+        confirmedClientMessageIdsRef.current.set(
+          payload.clientMessageId,
+          msg,
+        );
       }
       const cached = pmThreadCache.get(cacheKey) ?? [];
       const withoutPending = pendingId
@@ -1091,6 +1252,7 @@ export function PrivateMessagesView({
   async function sendMessage(attachment?: MessageAttachment) {
     if (!selectedPeer || sending || isMuted) return;
     const peer = selectedPeer;
+    const replyTargetSnapshot = replyTarget;
     const originalDraft = draft;
     const originalStickerTokens = selectedStickerTokens;
     const originalPendingMedia = pendingMedia;
@@ -1177,7 +1339,7 @@ export function PrivateMessagesView({
         };
       }
 
-      const nextClientMessageId = crypto.randomUUID();
+      const nextClientMessageId = createClientMessageId();
       clientMessageId = nextClientMessageId;
       const optimisticMessageId = `pending_${nextClientMessageId}`;
       optimisticId = optimisticMessageId;
@@ -1190,6 +1352,21 @@ export function PrivateMessagesView({
         recipientId: peer.id,
         text,
         attachments: [...(nextAttachment ? [nextAttachment] : []), ...stickerAttachments],
+        ...(replyTargetSnapshot
+          ? {
+              replyTo: {
+                messageId: replyTargetSnapshot.id,
+                senderUsername:
+                  replyTargetSnapshot.senderId === session.user.id
+                    ? session.user.username
+                    : peer.username,
+                excerpt: replyTargetSnapshot.text.slice(0, 80) || '[Media]',
+                attachments: replyTargetSnapshot.attachments.map((item) => ({
+                  ...item,
+                })),
+              },
+            }
+          : {}),
         createdAt: new Date().toISOString(),
       };
       const cacheKey = `${session.user.id}:${peer.id}`;
@@ -1200,6 +1377,7 @@ export function PrivateMessagesView({
         new Set(current).add(optimisticMessageId),
       );
       setDraft('');
+      setReplyTarget(null);
       setSelectedStickerTokens([]);
       setPendingMedia(null);
       setUploadedMedia(null);
@@ -1208,6 +1386,25 @@ export function PrivateMessagesView({
       setSending(false);
       socket?.emit('pm:typing', { peerId: peer.id, isTyping: false });
 
+      const sendViaHttp = () => apiRequest<{
+        message: PrivateMessageItem;
+        clientMessageId?: string;
+      }>(
+        `/api/pm/conversations/${encodeURIComponent(peer.id)}/messages`,
+        {
+          method: 'POST',
+          token: session.token,
+          body: {
+            text,
+            ...(nextAttachment ? { attachment: nextAttachment } : {}),
+            stickers: stickerAttachments,
+            clientMessageId: nextClientMessageId,
+            ...(replyTargetSnapshot
+              ? { replyToId: replyTargetSnapshot.id }
+              : {}),
+          },
+        },
+      );
       let result: {
         message: PrivateMessageItem;
         clientMessageId?: string;
@@ -1217,56 +1414,65 @@ export function PrivateMessagesView({
         !nextAttachment &&
         stickerAttachments.length === 0
       ) {
-        result = await new Promise<{
-          message: PrivateMessageItem;
-          clientMessageId?: string;
-        }>((resolve, reject) => {
-          const timeout = window.setTimeout(
-            () => reject(new Error('Private message confirmation timed out')),
-            10_000,
-          );
-          socket.emit(
-            'pm:send',
-            { peerId: peer.id, text, clientMessageId: nextClientMessageId },
-            (response: {
-              ok: boolean;
-              error?: string;
-              message?: PrivateMessageItem;
-              clientMessageId?: string;
-            }) => {
-              window.clearTimeout(timeout);
-              if (!response.ok || !response.message) {
-                reject(
-                  new Error(response.error ?? 'Failed to send private message'),
-                );
-                return;
-              }
-              resolve({
-                message: response.message,
-                ...(response.clientMessageId
-                  ? { clientMessageId: response.clientMessageId }
+        try {
+          result = await new Promise<{
+            message: PrivateMessageItem;
+            clientMessageId?: string;
+          }>((resolve, reject) => {
+            const timeout = window.setTimeout(
+              () => reject(new Error('Private message confirmation timed out')),
+              10_000,
+            );
+            socket.emit(
+              'pm:send',
+              {
+                peerId: peer.id,
+                text,
+                clientMessageId: nextClientMessageId,
+                ...(replyTargetSnapshot
+                  ? { replyToId: replyTargetSnapshot.id }
                   : {}),
-              });
-            },
-          );
-        });
-      } else {
-        result = await apiRequest<{
-          message: PrivateMessageItem;
-          clientMessageId?: string;
-        }>(
-          `/api/pm/conversations/${encodeURIComponent(peer.id)}/messages`,
-          {
-            method: 'POST',
-            token: session.token,
-            body: {
-              text,
-              ...(nextAttachment ? { attachment: nextAttachment } : {}),
-              stickers: stickerAttachments,
+              },
+              (response: {
+                ok: boolean;
+                error?: string;
+                message?: PrivateMessageItem;
+                clientMessageId?: string;
+              }) => {
+                window.clearTimeout(timeout);
+                if (!response.ok || !response.message) {
+                  reject(
+                    new Error(response.error ?? 'Failed to send private message'),
+                  );
+                  return;
+                }
+                resolve({
+                  message: response.message,
+                  ...(response.clientMessageId
+                    ? { clientMessageId: response.clientMessageId }
+                    : {}),
+                });
+              },
+            );
+          });
+        } catch (socketError) {
+          const deliveredMessage =
+            confirmedClientMessageIdsRef.current.get(nextClientMessageId);
+          if (deliveredMessage) {
+            result = {
+              message: deliveredMessage,
               clientMessageId: nextClientMessageId,
-            },
-          },
-        );
+            };
+          } else {
+            console.warn(
+              'Private message socket send failed; retrying over HTTP:',
+              socketError,
+            );
+            result = await sendViaHttp();
+          }
+        }
+      } else {
+        result = await sendViaHttp();
       }
       setMessages((prev) => {
         const next = prev.filter(
@@ -1316,6 +1522,7 @@ export function PrivateMessagesView({
         });
       }
       setDraft((current) => current || originalDraft);
+      setReplyTarget((current) => current ?? replyTargetSnapshot);
       setSelectedStickerTokens((current) =>
         current.length ? current : originalStickerTokens,
       );
@@ -1417,6 +1624,7 @@ export function PrivateMessagesView({
   }, []);
 
   useEffect(() => {
+    setReplyTarget(null);
     setVisibleMessageCount(INITIAL_VISIBLE_PM_MESSAGES);
   }, [selectedPeer?.id]);
 
@@ -1443,6 +1651,30 @@ export function PrivateMessagesView({
       });
     }
   }
+
+  const jumpToMessage = useCallback(
+    (messageId: string) => {
+      const targetIndex = messages.findIndex((message) => message.id === messageId);
+      if (targetIndex < 0) return;
+      const requiredVisibleCount = messages.length - targetIndex;
+      if (requiredVisibleCount > visibleMessageCount) {
+        setVisibleMessageCount(requiredVisibleCount);
+      }
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const target = document.getElementById(`pm-message-${messageId}`);
+          if (!target) return;
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target.classList.add('message-jump-highlight');
+          window.setTimeout(
+            () => target.classList.remove('message-jump-highlight'),
+            1500,
+          );
+        });
+      });
+    },
+    [messages, visibleMessageCount],
+  );
   const stickerPacks = useMemo(
     () => Array.from(new Set(stickers.map((sticker) => sticker.pack))),
     [stickers],
@@ -1780,8 +2012,20 @@ export function PrivateMessagesView({
                   message={m}
                   isMe={m.senderId === session.user.id}
                   isSending={pendingMessageIds.has(m.id)}
+                  senderUsername={
+                    m.senderId === session.user.id
+                      ? session.user.username
+                      : (selectedPeer?.username ?? 'Member')
+                  }
                   stickersById={stickersById}
                   onReinsertSticker={stableReinsertSticker}
+                  onReply={(message) => {
+                    setReplyTarget(message);
+                    window.requestAnimationFrame(() =>
+                      messageInputRef.current?.focus(),
+                    );
+                  }}
+                  onJumpToMessage={jumpToMessage}
                 />
               ))}
             </div>
@@ -2004,13 +2248,7 @@ export function PrivateMessagesView({
                   </div>
                 )}
 
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void sendMessage();
-                  }}
-                  className="composer-box"
-                >
+                <div className="composer-box">
                   <input
                     ref={fileInputRef}
                     className="composer-file-input"
@@ -2061,6 +2299,35 @@ export function PrivateMessagesView({
                           })
                         }
                       />
+                    </div>
+                  )}
+
+                  {replyTarget && (
+                    <div className="pm-reply-composer-preview">
+                      <span className="reply-quote-icon">
+                        <Reply size={13} aria-hidden="true" />
+                      </span>
+                      <span>
+                        <strong>
+                          Replying to{' '}
+                          {replyTarget.senderId === session.user.id
+                            ? session.user.username
+                            : selectedPeer.username}
+                        </strong>
+                        <small>
+                          {replyTarget.text.slice(0, 100) ||
+                            (replyTarget.attachments[0]?.title ??
+                              `${replyTarget.attachments[0]?.kind ?? 'Media'} attachment`)}
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        className="mini-action-btn"
+                        onClick={() => setReplyTarget(null)}
+                        aria-label="Cancel reply"
+                      >
+                        <X size={14} />
+                      </button>
                     </div>
                   )}
 
@@ -2159,8 +2426,9 @@ export function PrivateMessagesView({
                       onError={(message) => onNotify(message, 'error')}
                     />
                     <button
-                      type="submit"
+                      type="button"
                       className="btn-primary composer-send-btn"
+                      onClick={() => void sendMessage()}
                       disabled={
                         (!draft.trim() &&
                           selectedStickerTokens.length === 0 &&
@@ -2279,7 +2547,7 @@ export function PrivateMessagesView({
                       </button>
                     </div>
                   </div>
-                </form>
+                </div>
               </div>
             )}
           </>
