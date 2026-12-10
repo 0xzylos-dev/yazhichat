@@ -36,6 +36,7 @@ import { io, type Socket } from 'socket.io-client';
 import { createPortal } from 'react-dom';
 import type { ProfileQuickAction } from './components/ProfileView';
 import { ProfileAvatarLink } from './components/ProfileAvatarLink';
+import { DailyStreakPreviewDialog } from './components/DailyStreakPreviewDialog';
 import { RoleBadge, UserAvatar } from './components/RoleBadge';
 import yazhiChatLogo from './assets/yazhichat-logo.svg';
 
@@ -535,6 +536,19 @@ export function App() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [giftNotification, setGiftNotification] =
     useState<NotificationItem | null>(null);
+  const [dailyStreakPreviewOpen, setDailyStreakPreviewOpen] = useState(false);
+  const [dailyStreakPopupReason, setDailyStreakPopupReason] = useState<
+    'login' | 'midnight' | null
+  >(null);
+  const [dailyStreakClaiming, setDailyStreakClaiming] = useState(false);
+  const [dailyStreakError, setDailyStreakError] = useState('');
+  const [dailyStreakData, setDailyStreakData] = useState<{
+    streakDays: number;
+    gold: number;
+    reward: number;
+    isInterrupted: boolean;
+    canRestore: boolean;
+  } | null>(null);
   const [welcomeRulesMode, setWelcomeRulesMode] = useState<
     'login' | 'info' | null
   >(null);
@@ -583,6 +597,89 @@ export function App() {
     session?.preferences,
   );
   soundPreferencesRef.current = session?.preferences;
+
+  useEffect(() => {
+    if (!session?.token || session.isGuest) {
+      setDailyStreakPreviewOpen(false);
+      setDailyStreakPopupReason(null);
+      return;
+    }
+
+    let disposed = false;
+    let midnightTimer = 0;
+    let lastCheckedLocalDate = '';
+    const timeZone =
+      Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+    const localDateKey = () => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    };
+    const checkStreak = async (reason: 'login' | 'midnight') => {
+      lastCheckedLocalDate = localDateKey();
+      try {
+        const overview = await apiRequest<{
+          checkedInToday: boolean;
+          isStreakInterrupted: boolean;
+          canRestoreStreak: boolean;
+          user: PublicUserSummary;
+          rewardConfig: { goldPerCheckin: number };
+        }>(
+          `/api/rewards/overview?timeZone=${encodeURIComponent(timeZone)}`,
+          { token: session.token },
+        );
+        if (disposed) return;
+        setDailyStreakData({
+          streakDays: overview.user.streakDays,
+          gold: overview.user.gold,
+          reward: overview.rewardConfig.goldPerCheckin,
+          isInterrupted: overview.isStreakInterrupted,
+          canRestore:
+            overview.canRestoreStreak && overview.user.gold >= 2500,
+        });
+        if (overview.checkedInToday) {
+          setDailyStreakPreviewOpen(false);
+          setDailyStreakPopupReason(null);
+        } else {
+          setDailyStreakPopupReason(reason);
+          setDailyStreakPreviewOpen(true);
+        }
+      } catch (error) {
+        console.error('Unable to load daily streak state.', error);
+      }
+    };
+    const scheduleMidnightCheck = () => {
+      const now = new Date();
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        0,
+        50,
+      );
+      midnightTimer = window.setTimeout(() => {
+        void checkStreak('midnight').finally(scheduleMidnightCheck);
+      }, Math.max(1000, nextMidnight.getTime() - now.getTime()));
+    };
+    const handleVisibility = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        localDateKey() !== lastCheckedLocalDate
+      ) {
+        void checkStreak('midnight');
+      }
+    };
+
+    void checkStreak('login');
+    scheduleMidnightCheck();
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      disposed = true;
+      window.clearTimeout(midnightTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [session?.isGuest, session?.token]);
 
   useEffect(() => {
     if (page !== 'chat') setPublicJoinNotices([]);
@@ -2170,8 +2267,10 @@ export function App() {
     notificationItemsRef.current = history;
     setNotifications(history);
     setSession(nextSession);
+    setDailyStreakPreviewOpen(false);
+    setDailyStreakPopupReason(null);
     setWelcomeSecondsLeft(WELCOME_RULES_SECONDS);
-    setWelcomeRulesMode('login');
+    setWelcomeRulesMode(nextSession.isGuest ? 'login' : null);
     setNotificationsOpen(false);
     setProfileTargetId(nextSession.user.id);
     setPage('chat');
@@ -2182,8 +2281,53 @@ export function App() {
     setTemporaryAccess(null);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession));
     setSession(nextSession);
+    setDailyStreakPreviewOpen(false);
+    setDailyStreakPopupReason(null);
     setProfileTargetId(nextSession.user.id);
     setPage('staff-room');
+  }
+
+  async function handleDailyStreakClaim(
+    action: 'claim' | 'restore' | 'reset',
+  ) {
+    if (!session?.token || dailyStreakClaiming) return;
+    setDailyStreakClaiming(true);
+    setDailyStreakError('');
+    const timeZone =
+      Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+    try {
+      const response = await apiRequest<{
+        awardedGold: number;
+        capped: boolean;
+        restored: boolean;
+        restoreCost: number;
+        streakDays: number;
+        user: PublicUserSummary;
+      }>('/api/rewards/daily-checkin', {
+        method: 'POST',
+        token: session.token,
+        body: { action, timeZone },
+      });
+      const updatedSession = { ...session, user: response.user };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedSession));
+      setSession(updatedSession);
+      setDailyStreakPreviewOpen(false);
+      const popupReason = dailyStreakPopupReason;
+      setDailyStreakPopupReason(null);
+      if (popupReason === 'login') {
+        setWelcomeSecondsLeft(WELCOME_RULES_SECONDS);
+        setWelcomeRulesMode('login');
+      }
+      notify(
+        `Claimed +${response.awardedGold} Gold! Streak is now ${response.streakDays} days.${response.restored ? ' Your streak was restored.' : ''}`,
+      );
+    } catch (error) {
+      setDailyStreakError(
+        error instanceof Error ? error.message : 'Daily check-in unavailable',
+      );
+    } finally {
+      setDailyStreakClaiming(false);
+    }
   }
 
   async function disableMaintenanceMode() {
@@ -2212,6 +2356,7 @@ export function App() {
     stopBgmPlayback();
     localStorage.removeItem(STORAGE_KEY);
     setSession(null);
+    setDailyStreakPreviewOpen(false);
     setWelcomeRulesMode(null);
     setMinimizedPmPeer(null);
     setMinimizedPmHasUnread(false);
@@ -3656,6 +3801,22 @@ export function App() {
             </section>
           </>,
           document.body,
+        )}
+
+      {dailyStreakPreviewOpen &&
+        session &&
+        !session.isGuest &&
+        !welcomeRulesMode && (
+          <DailyStreakPreviewDialog
+            currentStreakDays={dailyStreakData?.streakDays ?? session.user.streakDays}
+            goldBalance={dailyStreakData?.gold ?? session.user.gold}
+            dailyReward={dailyStreakData?.reward ?? 25}
+            isInterrupted={dailyStreakData?.isInterrupted ?? false}
+            canRestore={dailyStreakData?.canRestore ?? false}
+            claiming={dailyStreakClaiming}
+            error={dailyStreakError}
+            onClaim={handleDailyStreakClaim}
+          />
         )}
 
       {giftNotification?.gift &&

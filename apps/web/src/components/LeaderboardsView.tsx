@@ -332,6 +332,13 @@ export function LeaderboardsView({
                         {row.rank}
                       </span>
                     </span>
+                    <span className="leaderboard-podium-place">
+                      {row.rank === 1
+                        ? 'Champion'
+                        : row.rank === 2
+                          ? 'Runner-up'
+                          : 'Third place'}
+                    </span>
                     <span
                       className={`leaderboard-podium-name${isCurrentUser ? ' is-current-user' : ''}`}
                     >

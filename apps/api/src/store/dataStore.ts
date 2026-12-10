@@ -3104,12 +3104,12 @@ export class DataStore {
   async awardBoundedGold(
     userId: string,
     amount: number,
-    options?: { isMessageReward?: boolean },
+    options?: { isMessageReward?: boolean; dateKey?: string },
   ): Promise<{ awarded: number; capped: boolean }> {
     const user = this.users.get(userId);
     if (!user || amount <= 0) return { awarded: 0, capped: false };
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = options?.dateKey ?? new Date().toISOString().slice(0, 10);
     if (user.goldLastEarnedDate !== today) {
       user.goldEarnedToday = 0;
       user.goldMessageEarnedToday = 0;

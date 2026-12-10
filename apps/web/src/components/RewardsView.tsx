@@ -124,7 +124,7 @@ export function RewardsView({
   async function loadOverview() {
     try {
       const res = await apiRequest<RewardsOverviewResponse>(
-        '/api/rewards/overview',
+        `/api/rewards/overview?timeZone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata')}`,
         {
           token: session.token,
         },
@@ -162,6 +162,11 @@ export function RewardsView({
       }>('/api/rewards/daily-checkin', {
         method: 'POST',
         token: session.token,
+        body: {
+          action: 'claim',
+          timeZone:
+            Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
+        },
       });
       onUserUpdated(res.user, res.tierAllowance);
       onNotify(

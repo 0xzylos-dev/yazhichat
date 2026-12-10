@@ -20,6 +20,37 @@ const querySchema = z.object({
   period: z.enum(['weekly', 'monthly', 'all_time']).default('weekly'),
 });
 
+const DEFAULT_CHECKIN_TIME_ZONE = 'Asia/Kolkata';
+
+function getDateKeyInTimeZone(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function shiftDateKey(dateKey: string, days: number): string {
+  return new Date(Date.parse(`${dateKey}T00:00:00.000Z`) + days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function readCheckinTimeZone(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 64) {
+    return DEFAULT_CHECKIN_TIME_ZONE;
+  }
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 export function createLeaderboardsRouter(): Router {
   const router = Router();
 
@@ -77,7 +108,14 @@ export function createLeaderboardsRouter(): Router {
         return;
       }
 
-      const today = new Date().toISOString().slice(0, 10);
+      const timeZone = readCheckinTimeZone(req.query.timeZone);
+      if (!timeZone) {
+        res.status(400).json({ error: 'Invalid time zone' });
+        return;
+      }
+      const today = getDateKeyInTimeZone(new Date(), timeZone);
+      const yesterday = shiftDateKey(today, -1);
+      const restoreDate = shiftDateKey(today, -2);
       const goldEarnedToday =
         user.goldLastEarnedDate === today ? user.goldEarnedToday : 0;
       const gifsSharedToday =
@@ -91,6 +129,15 @@ export function createLeaderboardsRouter(): Router {
         goldEarnedToday,
         gifsSharedToday,
         checkedInToday,
+        isStreakInterrupted:
+          Boolean(user.dailyCheckinDate) &&
+          user.dailyCheckinDate !== today &&
+          user.dailyCheckinDate !== yesterday &&
+          user.streakDays > 0,
+        lastCheckinDate: user.dailyCheckinDate ?? null,
+        canRestoreStreak:
+          user.dailyCheckinDate === restoreDate && user.streakDays > 0,
+        missedCheckinDate: user.dailyCheckinDate === restoreDate ? yesterday : null,
         rewardConfig,
         achievements,
         claimedAchievementIds: user.claimedAchievementIds ?? [],
@@ -207,23 +254,62 @@ export function createLeaderboardsRouter(): Router {
         return;
       }
 
-      const today = new Date().toISOString().slice(0, 10);
-      const yesterday = new Date(
-        Date.parse(`${today}T00:00:00.000Z`) - 24 * 60 * 60 * 1000,
-      )
-        .toISOString()
-        .slice(0, 10);
+      const parsedBody = z
+        .object({
+          action: z.enum(['claim', 'restore', 'reset']).default('claim'),
+          timeZone: z.string().max(64).optional(),
+        })
+        .safeParse(req.body ?? {});
+      if (!parsedBody.success) {
+        res.status(400).json({ error: 'Invalid daily check-in request' });
+        return;
+      }
+      const timeZone = readCheckinTimeZone(parsedBody.data.timeZone);
+      if (!timeZone) {
+        res.status(400).json({ error: 'Invalid time zone' });
+        return;
+      }
+      const today = getDateKeyInTimeZone(new Date(), timeZone);
+      const yesterday = shiftDateKey(today, -1);
+      const restoreDate = shiftDateKey(today, -2);
+      const action = parsedBody.data.action;
       if (user.dailyCheckinDate === today) {
         res.status(409).json({ error: 'Daily check-in already claimed today' });
         return;
       }
 
+      const restoring = action === 'restore';
+      const resetting = action === 'reset';
+      if (restoring) {
+        if (user.dailyCheckinDate !== restoreDate || user.gold < 2500) {
+          res.status(409).json({ error: 'This streak cannot be restored' });
+          return;
+        }
+      } else if (
+        resetting &&
+        (!user.dailyCheckinDate ||
+          user.dailyCheckinDate === today ||
+          user.dailyCheckinDate === yesterday)
+      ) {
+        res.status(409).json({ error: 'There is no broken streak to reset' });
+        return;
+      }
+
       const rewardConfig = dataStore.getRewardConfig();
       await dataStore.updateUser(user.id, (u) => {
-        u.streakDays = u.dailyCheckinDate === yesterday ? u.streakDays + 1 : 1;
+        if (restoring) {
+          u.gold -= 2500;
+          u.streakDays += 2;
+        } else {
+          u.streakDays = u.dailyCheckinDate === yesterday ? u.streakDays + 1 : 1;
+        }
         u.dailyCheckinDate = today;
         u.dailyCheckinDates = [
-          ...new Set([...(u.dailyCheckinDates ?? []), today]),
+          ...new Set([
+            ...(u.dailyCheckinDates ?? []),
+            ...(restoring ? [yesterday] : []),
+            today,
+          ]),
         ].sort();
         u.lastActiveAt = new Date().toISOString();
       });
@@ -231,12 +317,15 @@ export function createLeaderboardsRouter(): Router {
       const { awarded, capped } = await dataStore.awardBoundedGold(
         user.id,
         rewardConfig.goldPerCheckin,
+        { dateKey: today },
       );
 
       const refreshed = dataStore.getUserById(user.id)!;
       res.json({
         awardedGold: awarded,
         capped,
+        restored: restoring,
+        restoreCost: restoring ? 2500 : 0,
         streakDays: refreshed.streakDays,
         user: toPublicUser(refreshed),
         tierAllowance: dataStore.getTierAllowance(refreshed.rewardTier),
