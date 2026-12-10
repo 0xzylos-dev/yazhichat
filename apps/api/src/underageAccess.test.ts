@@ -34,6 +34,7 @@ describe('Underage access controls', () => {
     expect(registration.body.user.ageRange).toBe('25-34');
     expect(registration.body.user.gender).toBe('NON_BINARY');
     expect(registration.body.user.username).toBe(`age${suffix}`);
+    expect(registration.body.user.streakDays).toBe(0);
     expect(registration.body.user).not.toHaveProperty('displayName');
     const tokenPayload = verifySessionToken(
       registration.body.token as string,

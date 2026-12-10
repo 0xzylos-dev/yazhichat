@@ -2768,6 +2768,35 @@ describe('YazhiChat API architecture & permissions', () => {
     }
   });
 
+  it('reports zero current streak before the first daily check-in', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'zylos', password: '1234567890' });
+    const token = login.body.token as string;
+    const user = dataStore.getUserById(login.body.user.id as string)!;
+    const original = structuredClone(user);
+
+    try {
+      await dataStore.updateUser(user.id, (account) => {
+        account.streakDays = 1;
+        delete account.dailyCheckinDate;
+        account.dailyCheckinDates = [];
+      });
+
+      const overview = await request(app)
+        .get('/api/rewards/overview?timeZone=Asia%2FKolkata')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(overview.status).toBe(200);
+      expect(overview.body.user.streakDays).toBe(0);
+      expect(overview.body.isStreakInterrupted).toBe(false);
+    } finally {
+      await dataStore.updateUser(user.id, (account) => {
+        Object.assign(account, original);
+      });
+    }
+  });
+
   it('tracks unseen reward notifications and claims achievement Gold once', async () => {
     const login = await request(app)
       .post('/api/auth/login')

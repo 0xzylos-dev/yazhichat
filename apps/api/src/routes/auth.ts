@@ -280,7 +280,7 @@ export function createAuthRouter(io: Server): Router {
       goldLastEarnedDate: today,
       gifsSharedToday: 0,
       gifsLastDate: today,
-      streakDays: 1,
+      streakDays: 0,
       likesReceived: 0,
       profileLikesReceived: 0,
       gifsShared: 0,

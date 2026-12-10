@@ -118,7 +118,7 @@ const UserSchema = new Schema(
     profileLikedByIds: { type: [String], default: [] },
     gifsSharedToday: { type: Number, default: 0 },
     gifsLastDate: { type: String, default: '' },
-    streakDays: { type: Number, default: 1 },
+    streakDays: { type: Number, default: 0 },
     likesReceived: { type: Number, default: 0 },
     profileLikesReceived: { type: Number, default: undefined },
     gifsShared: { type: Number, default: 0 },

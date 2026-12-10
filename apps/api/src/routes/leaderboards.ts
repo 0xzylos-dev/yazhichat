@@ -121,10 +121,11 @@ export function createLeaderboardsRouter(): Router {
       const gifsSharedToday =
         user.gifsLastDate === today ? user.gifsSharedToday : 0;
       const checkedInToday = user.dailyCheckinDate === today;
+      const currentStreakDays = user.dailyCheckinDate ? user.streakDays : 0;
 
       res.json({
         isGuest: false,
-        user: toPublicUser(user),
+        user: { ...toPublicUser(user), streakDays: currentStreakDays },
         tierAllowance: dataStore.getTierAllowance(user.rewardTier),
         goldEarnedToday,
         gifsSharedToday,
@@ -133,10 +134,10 @@ export function createLeaderboardsRouter(): Router {
           Boolean(user.dailyCheckinDate) &&
           user.dailyCheckinDate !== today &&
           user.dailyCheckinDate !== yesterday &&
-          user.streakDays > 0,
+          currentStreakDays > 0,
         lastCheckinDate: user.dailyCheckinDate ?? null,
         canRestoreStreak:
-          user.dailyCheckinDate === restoreDate && user.streakDays > 0,
+          user.dailyCheckinDate === restoreDate && currentStreakDays > 0,
         missedCheckinDate: user.dailyCheckinDate === restoreDate ? yesterday : null,
         rewardConfig,
         achievements,
