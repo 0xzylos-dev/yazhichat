@@ -649,6 +649,7 @@ export function PublicChatView({
   const [visualCaretX, setVisualCaretX] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   const [mediaFiles, setMediaFiles] = useState<File[]>([]);
+  const [mediaSelectionError, setMediaSelectionError] = useState('');
   const [uploadedMedia, setUploadedMedia] = useState<UploadedChatMedia[]>([]);
   const [youtubeQuery, setYoutubeQuery] = useState('');
   const [youtubeResults, setYoutubeResults] = useState<YouTubeSearchResult[]>(
@@ -969,11 +970,13 @@ export function PublicChatView({
     event.currentTarget.value = '';
     if (selected.length === 0) return;
 
+    setMediaSelectionError('');
     const allowed: File[] = [];
+    const errors: string[] = [];
     for (const file of selected) {
       const error = getChatMediaUploadError(file);
       if (error) {
-        onNotify(`${file.name}: ${error}`, 'error');
+        errors.push(`${file.name}: ${error}`);
       } else {
         allowed.push(file);
       }
@@ -982,11 +985,11 @@ export function PublicChatView({
     const availableSlots =
       MAX_MEDIA_ATTACHMENTS - mediaFiles.length - uploadedMedia.length;
     if (allowed.length > availableSlots) {
-      onNotify(
+      errors.push(
         `You can attach up to ${MAX_MEDIA_ATTACHMENTS} media files per message.`,
-        'error',
       );
     }
+    if (errors.length > 0) setMediaSelectionError(errors.join(' '));
     if (availableSlots <= 0) return;
     setMediaFiles((current) => [
       ...current,
@@ -996,16 +999,16 @@ export function PublicChatView({
   }
 
   function handleVoiceMessageRecorded(file: File) {
+    setMediaSelectionError('');
     const error = getChatMediaUploadError(file);
     if (error) {
-      onNotify(error, 'error');
+      setMediaSelectionError(error);
       return;
     }
 
     if (mediaFiles.length + uploadedMedia.length >= MAX_MEDIA_ATTACHMENTS) {
-      onNotify(
+      setMediaSelectionError(
         `You can attach up to ${MAX_MEDIA_ATTACHMENTS} media files per message.`,
-        'error',
       );
       return;
     }
@@ -1831,6 +1834,11 @@ export function PublicChatView({
                 disabled={sending || isMuted}
                 aria-label="Choose photos, audio, or video from device"
               />
+              {mediaSelectionError && (
+                <p className="composer-media-error" role="alert">
+                  {mediaSelectionError}
+                </p>
+              )}
               {activePopover === 'gif' && !isMuted && (
                 <div className="floating-popover giphy-popover">
                   <div className="composer-popover-heading">

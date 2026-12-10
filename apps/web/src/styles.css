@@ -5222,6 +5222,17 @@ a:hover {
   display: none;
 }
 
+.composer-media-error {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid rgb(190 45 45 / 24%);
+  border-radius: 10px;
+  background: rgb(190 45 45 / 8%);
+  color: #a32929;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .composer-media-drafts {
   display: flex;
   gap: 7px;

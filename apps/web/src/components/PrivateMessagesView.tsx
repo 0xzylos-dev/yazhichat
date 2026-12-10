@@ -289,6 +289,7 @@ export function PrivateMessagesView({
     () => new Set(),
   );
   const [pendingMedia, setPendingMedia] = useState<File | null>(null);
+  const [mediaSelectionError, setMediaSelectionError] = useState('');
   const [uploadedMedia, setUploadedMedia] = useState<UploadedChatMedia | null>(
     null,
   );
@@ -880,15 +881,15 @@ export function PrivateMessagesView({
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file) return;
+    setMediaSelectionError('');
     const error = getChatMediaUploadError(file);
     if (error) {
-      onNotify(error, 'error');
+      setMediaSelectionError(error);
       return;
     }
     if (uploadedMedia) {
-      onNotify(
+      setMediaSelectionError(
         'Remove the current attachment before choosing another.',
-        'error',
       );
       return;
     }
@@ -897,15 +898,15 @@ export function PrivateMessagesView({
   }
 
   function handleVoiceMessageRecorded(file: File) {
+    setMediaSelectionError('');
     const error = getChatMediaUploadError(file);
     if (error) {
-      onNotify(error, 'error');
+      setMediaSelectionError(error);
       return;
     }
     if (pendingMedia || uploadedMedia) {
-      onNotify(
+      setMediaSelectionError(
         'Remove the current attachment before choosing another.',
-        'error',
       );
       return;
     }
@@ -1977,6 +1978,11 @@ export function PrivateMessagesView({
                     disabled={sending || isMuted}
                     aria-label="Choose a photo, audio, or video from device"
                   />
+                  {mediaSelectionError && (
+                    <p className="composer-media-error" role="alert">
+                      {mediaSelectionError}
+                    </p>
+                  )}
                   {activePopover === 'gif' && !isMuted && (
                     <div className="floating-popover giphy-popover">
                       <div className="composer-popover-heading">
