@@ -5222,15 +5222,54 @@ a:hover {
   display: none;
 }
 
-.composer-media-error {
+.media-upload-error-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 6000;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background: rgb(16 20 30 / 55%);
+  backdrop-filter: blur(5px);
+}
+
+.media-upload-error-dialog {
+  width: min(420px, 100%);
+  padding: 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  background: var(--bg-elevated, #fff);
+  color: var(--text-primary, #202535);
+  box-shadow: 0 22px 70px rgb(0 0 0 / 30%);
+}
+
+.media-upload-error-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 17px;
+}
+
+.media-upload-error-dialog p {
   margin: 0;
-  padding: 7px 9px;
-  border: 1px solid rgb(190 45 45 / 24%);
-  border-radius: 10px;
-  background: rgb(190 45 45 / 8%);
-  color: #a32929;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.media-upload-error-dialog .media-upload-error-limit {
+  margin-top: 8px;
+  color: var(--text-secondary, #606879);
+}
+
+.media-upload-error-actions {
+  display: flex;
+  gap: 9px;
+  margin-top: 18px;
+}
+
+.media-upload-error-actions button {
+  min-height: 42px;
+  flex: 1;
 }
 
 .composer-media-drafts {

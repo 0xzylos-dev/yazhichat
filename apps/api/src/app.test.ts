@@ -3068,7 +3068,7 @@ describe('YazhiChat API architecture & permissions', () => {
     let messageId: string | undefined;
 
     try {
-      const maxSizeImage = Buffer.alloc(1.5 * 1024 * 1024);
+      const maxSizeImage = Buffer.alloc(5 * 1024 * 1024);
       png.copy(maxSizeImage);
       const withinLimit = await request(app)
         .post('/api/chat/media')
@@ -3079,7 +3079,7 @@ describe('YazhiChat API architecture & permissions', () => {
       expect(withinLimit.status).toBe(201);
       boundaryMediaId = withinLimit.body.attachment.id as string;
 
-      const oversizedImage = Buffer.alloc(1.5 * 1024 * 1024 + 1);
+      const oversizedImage = Buffer.alloc(5 * 1024 * 1024 + 1);
       png.copy(oversizedImage);
       const tooLargeImage = await request(app)
         .post('/api/chat/media')
@@ -3088,7 +3088,7 @@ describe('YazhiChat API architecture & permissions', () => {
         .set('X-File-Type', 'image/png')
         .send(oversizedImage);
       expect(tooLargeImage.status).toBe(413);
-      expect(tooLargeImage.body.error).toContain('1.5 MB');
+      expect(tooLargeImage.body.error).toContain('5 MB');
 
       const maxFeedImage = Buffer.alloc(2.5 * 1024 * 1024);
       png.copy(maxFeedImage);
@@ -3192,7 +3192,7 @@ describe('YazhiChat API architecture & permissions', () => {
     }
   });
 
-  it('uploads audio and video within their media-specific size limits', async () => {
+  it('enforces the same upload size limit for audio and video', async () => {
     const login = await request(app)
       .post('/api/auth/login')
       .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
@@ -3209,7 +3209,7 @@ describe('YazhiChat API architecture & permissions', () => {
     let messageId: string | undefined;
 
     try {
-      const oversizedAudio = Buffer.alloc(3.5 * 1024 * 1024 + 1);
+      const oversizedAudio = Buffer.alloc(5 * 1024 * 1024 + 1);
       audio.copy(oversizedAudio);
       const tooLargeAudio = await request(app)
         .post('/api/chat/media')
@@ -3218,7 +3218,7 @@ describe('YazhiChat API architecture & permissions', () => {
         .set('X-File-Type', 'audio/mpeg')
         .send(oversizedAudio);
       expect(tooLargeAudio.status).toBe(413);
-      expect(tooLargeAudio.body.error).toContain('3.5 MB');
+      expect(tooLargeAudio.body.error).toContain('5 MB');
 
       const oversizedVideo = Buffer.alloc(5 * 1024 * 1024 + 1);
       const tooLargeVideo = await request(app)

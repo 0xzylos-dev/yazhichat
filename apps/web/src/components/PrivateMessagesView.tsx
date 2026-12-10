@@ -55,6 +55,7 @@ import {
 } from '../lib/chatMediaUpload';
 import { removeEmbeddedYouTubeUrls } from '../lib/chatMessageText';
 import { GiphyPicker, type GiphySelection } from './GiphyPicker';
+import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import type {
   ConversationSummary,
   MessageAttachment,
@@ -1978,11 +1979,14 @@ export function PrivateMessagesView({
                     disabled={sending || isMuted}
                     aria-label="Choose a photo, audio, or video from device"
                   />
-                  {mediaSelectionError && (
-                    <p className="composer-media-error" role="alert">
-                      {mediaSelectionError}
-                    </p>
-                  )}
+                  <MediaUploadErrorDialog
+                    message={mediaSelectionError}
+                    onChooseAnother={() => {
+                      setMediaSelectionError('');
+                      fileInputRef.current?.click();
+                    }}
+                    onClose={() => setMediaSelectionError('')}
+                  />
                   {activePopover === 'gif' && !isMuted && (
                     <div className="floating-popover giphy-popover">
                       <div className="composer-popover-heading">
@@ -2138,7 +2142,7 @@ export function PrivateMessagesView({
                         className="tool-pill composer-icon-btn"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={sending || isMuted || Boolean(uploadedMedia)}
-                        title="Add media from device (photo 1.5 MB, audio 3.5 MB, video 5 MB max)"
+                        title="Add media from device (maximum 5 MB for every media type)"
                         aria-label="Add media from device"
                       >
                         <Plus size={16} />

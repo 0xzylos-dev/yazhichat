@@ -40,13 +40,11 @@ const VIDEO_TYPES = new Set([
   'video/x-m4v',
 ]);
 
-const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
-const MAX_AUDIO_BYTES = 3.5 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 5 * 1024 * 1024;
+export const MAX_CHAT_MEDIA_BYTES = 5 * 1024 * 1024;
 
 export function getChatMediaUploadError(
   file: File,
-  maxImageBytes = MAX_IMAGE_BYTES,
+  maxBytes = MAX_CHAT_MEDIA_BYTES,
 ): string | null {
   const { type, size } = file;
   const category = getChatMediaUploadCategory(type);
@@ -55,25 +53,8 @@ export function getChatMediaUploadError(
   }
   if (size <= 0) return 'The selected file is empty.';
 
-  const maxBytes = {
-    image: maxImageBytes,
-    audio: MAX_AUDIO_BYTES,
-    video: MAX_VIDEO_BYTES,
-  }[category];
   if (size > maxBytes) {
-    const label =
-      category === 'image'
-        ? 'Photos'
-        : category === 'audio'
-          ? 'Audio'
-          : 'Video';
-    const maxMegabytes =
-      category === 'image'
-        ? String(maxImageBytes / 1024 / 1024)
-        : category === 'audio'
-          ? '3.5'
-          : '5';
-    return `${label} must be ${maxMegabytes} MB or smaller.`;
+    return `Media files must be ${maxBytes / 1024 / 1024} MB or smaller.`;
   }
   return null;
 }

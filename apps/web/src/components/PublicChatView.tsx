@@ -58,6 +58,7 @@ import {
   type UploadedChatMedia,
 } from '../lib/chatMediaUpload';
 import { GiphyPicker, type GiphySelection } from './GiphyPicker';
+import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import {
   AUTHORITY_LEVEL,
   CHAT_TEXT_FONT_FAMILIES,
@@ -1834,11 +1835,14 @@ export function PublicChatView({
                 disabled={sending || isMuted}
                 aria-label="Choose photos, audio, or video from device"
               />
-              {mediaSelectionError && (
-                <p className="composer-media-error" role="alert">
-                  {mediaSelectionError}
-                </p>
-              )}
+              <MediaUploadErrorDialog
+                message={mediaSelectionError}
+                onChooseAnother={() => {
+                  setMediaSelectionError('');
+                  fileInputRef.current?.click();
+                }}
+                onClose={() => setMediaSelectionError('')}
+              />
               {activePopover === 'gif' && !isMuted && (
                 <div className="floating-popover giphy-popover">
                   <div className="composer-popover-heading">
@@ -2054,7 +2058,7 @@ export function PublicChatView({
                       mediaFiles.length + uploadedMedia.length >=
                         MAX_MEDIA_ATTACHMENTS
                     }
-                    title="Add media from device (photo 1.5 MB, audio 3.5 MB, video 5 MB max)"
+                    title="Add media from device (maximum 5 MB for every media type)"
                     aria-label="Add media from device"
                   >
                     <Plus size={16} />
