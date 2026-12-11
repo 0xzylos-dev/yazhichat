@@ -1110,25 +1110,38 @@ export function PublicChatView({
 
   function insertMention(username: string) {
     const current = text;
-    const cursor = messageInputRef.current
-      ? getEditableSelection(messageInputRef.current).start
-      : current.length;
-    const before = current.slice(0, cursor);
-    const after = current.slice(cursor);
+    const input = messageInputRef.current;
+    const selection =
+      input && document.activeElement === input
+        ? getEditableSelection(input)
+        : composerSelectionRef.current ?? {
+            start: current.length,
+            end: current.length,
+          };
+    const start = Math.min(selection.start, current.length);
+    const end = Math.min(Math.max(selection.end, start), current.length);
+    const before = current.slice(0, start);
+    const after = current.slice(end);
+    const query = /(^|\s)@([a-zA-Z0-9_ ]{0,20})$/.exec(before);
+    let nextText: string;
+    let nextCursor: number;
 
-    const replacedBefore = before.replace(
-      /(^|\s)@([a-zA-Z0-9_ ]{0,20})$/,
-      `$1@${username} `,
-    );
-    const nextText =
-      replacedBefore !== before
-        ? `${replacedBefore}${after}`
-        : `${current}${current.endsWith(' ') || current.length === 0 ? '' : ' '}@${username} `;
+    if (query && query.index !== undefined) {
+      const mentionStart = query.index + (query[1]?.length ?? 0);
+      const inserted = `@${username} `;
+      nextText = `${before.slice(0, mentionStart)}${inserted}${after}`;
+      nextCursor = mentionStart + inserted.length;
+    } else {
+      const leadingSpace = before && !/\s$/.test(before) ? ' ' : '';
+      const inserted = `${leadingSpace}@${username} `;
+      nextText = `${before}${inserted}${after}`;
+      nextCursor = before.length + inserted.length;
+    }
 
-    handleTextChange(nextText);
+    handleTextChange(nextText, nextCursor);
     setMentionQuery(null);
     setMemberSheetTarget(null);
-    window.setTimeout(() => messageInputRef.current?.focus(), 0);
+    showComposerCaretAt(nextCursor);
   }
 
   async function ignoreUser(userId: string) {

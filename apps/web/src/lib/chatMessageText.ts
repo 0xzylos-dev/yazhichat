@@ -29,6 +29,21 @@ function isYouTubeUrl(value: string): boolean {
   }
 }
 
+function isGifOrStickerUrl(value: string): boolean {
+  try {
+    const url = new URL(value.replace(TRAILING_URL_PUNCTUATION, ''));
+    const hostname = url.hostname.toLowerCase().replace(/^www\./, '');
+    const path = url.pathname.toLowerCase();
+    return (
+      /\.(gif|webp|apng)$/.test(path) ||
+      hostname === 'giphy.com' || hostname.endsWith('.giphy.com') ||
+      hostname === 'tenor.com' || hostname.endsWith('.tenor.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function getAttachmentUrls(attachments: MessageAttachment[]): Set<string> {
   const urls = new Set<string>();
   for (const attachment of attachments) {
@@ -52,15 +67,12 @@ export function removeEmbeddedMediaUrls(
     (attachment) => attachment.kind === 'youtube',
   );
   const attachmentUrls = getAttachmentUrls(attachments);
-  if (!hasYouTubeAttachment && attachmentUrls.size === 0) {
-    return text;
-  }
-
   return text
     .replace(URL_PATTERN, (rawUrl) => {
       const url = rawUrl.replace(TRAILING_URL_PUNCTUATION, '');
       const isEmbeddedYouTube = hasYouTubeAttachment && isYouTubeUrl(url);
-      const isEmbeddedStickerOrGif = attachmentUrls.has(normalizeUrl(url));
+      const isEmbeddedStickerOrGif =
+        attachmentUrls.has(normalizeUrl(url)) || isGifOrStickerUrl(url);
       return isEmbeddedYouTube || isEmbeddedStickerOrGif
         ? rawUrl.slice(url.length)
         : rawUrl;

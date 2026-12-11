@@ -5734,7 +5734,17 @@ img.reply-quote-thumbnail,
 .composer-message-input[contenteditable='true']:empty::before {
   content: attr(data-placeholder);
   color: var(--text-muted);
+  display: block;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow: hidden;
   pointer-events: none;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.composer-message-input[contenteditable='true']:empty {
+  overflow-x: hidden;
 }
 
 .composer-textarea::placeholder {
