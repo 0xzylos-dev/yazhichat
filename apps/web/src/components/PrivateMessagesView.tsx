@@ -659,17 +659,6 @@ export function PrivateMessagesView({
     });
   }
 
-  function showComposerCaretAt(cursor: number) {
-    composerSelectionRef.current = { start: cursor, end: cursor };
-    window.requestAnimationFrame(() => {
-      const input = messageInputRef.current;
-      if (!input || input.getAttribute('aria-disabled') === 'true') return;
-      const position = Math.min(cursor, getEditableText(input).length);
-      setEditableCursor(input, position);
-      setVisualCaretX(scrollInputCaretIntoView(input, position));
-    });
-  }
-
   function handleComposerFocus() {
     setComposerFocused(true);
     setVisualCaretX(null);
@@ -1070,7 +1059,7 @@ export function PrivateMessagesView({
 
     const nextCursor = start + emoji.length;
     handleDraftChange(nextDraft);
-    showComposerCaretAt(nextCursor);
+    composerSelectionRef.current = { start: nextCursor, end: nextCursor };
   }
 
   function handleMediaFilesSelected(files: File[]) {
@@ -1240,9 +1229,9 @@ export function PrivateMessagesView({
       { code, position: start + leadingSpace.length, sticker },
     ];
     handleDraftChange(nextDraft, nextTokens);
-    showComposerCaretAt(
-      start + leadingSpace.length + code.length + trailingSpace.length,
-    );
+    const nextCursor =
+      start + leadingSpace.length + code.length + trailingSpace.length;
+    composerSelectionRef.current = { start: nextCursor, end: nextCursor };
   }
 
   function reinsertSticker(attachment: MessageAttachment) {
@@ -1415,7 +1404,7 @@ export function PrivateMessagesView({
       setPendingMedia(null);
       setUploadedMedia(null);
       composerSelectionRef.current = null;
-      setActivePopover(null);
+      if (attachment?.kind !== 'gif') setActivePopover(null);
       setSending(false);
       socket?.emit('pm:typing', { peerId: peer.id, isTyping: false });
 

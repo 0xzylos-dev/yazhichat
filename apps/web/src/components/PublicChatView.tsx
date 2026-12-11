@@ -1186,7 +1186,7 @@ export function PublicChatView({
 
     const nextCursor = start + emoji.length;
     handleTextChange(nextText, nextCursor);
-    showComposerCaretAt(nextCursor);
+    composerSelectionRef.current = { start: nextCursor, end: nextCursor };
   }
 
   function handleMediaFilesSelected(selected: File[]) {
@@ -1415,9 +1415,9 @@ export function PublicChatView({
       start + leadingSpace.length + code.length + trailingSpace.length,
       nextTokens,
     );
-    showComposerCaretAt(
-      start + leadingSpace.length + code.length + trailingSpace.length,
-    );
+    const nextCursor =
+      start + leadingSpace.length + code.length + trailingSpace.length;
+    composerSelectionRef.current = { start: nextCursor, end: nextCursor };
   }
 
   function reinsertSticker(attachment: MessageAttachment) {
