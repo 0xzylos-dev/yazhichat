@@ -673,7 +673,6 @@ export function PrivateMessagesView({
   function handleComposerFocus() {
     setComposerFocused(true);
     setVisualCaretX(null);
-    setActivePopover(null);
   }
 
   function handleComposerBlur() {
