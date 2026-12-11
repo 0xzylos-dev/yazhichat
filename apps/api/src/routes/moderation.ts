@@ -960,7 +960,7 @@ export function createModerationRouter(io: Server): Router {
         >();
         const sockets =
           typeof io.of === 'function'
-            ? io.of('/').sockets.sockets.values()
+            ? io.of('/').sockets.values()
             : [];
         for (const socket of sockets) {
           const socketData = socket.data as {
