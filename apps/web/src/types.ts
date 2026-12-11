@@ -267,6 +267,7 @@ export interface PublicUserSummary {
     showLocation: boolean;
     showFriends: boolean;
     showGifts: boolean;
+    showLastSeen: boolean;
   };
   chatDisplay?: ChatDisplayPreferences;
   childSafety?: {

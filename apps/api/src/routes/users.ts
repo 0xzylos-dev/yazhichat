@@ -83,6 +83,7 @@ const updateProfileSchema = z.object({
       showLocation: z.boolean().optional(),
       showFriends: z.boolean().optional(),
       showGifts: z.boolean().optional(),
+      showLastSeen: z.boolean().optional(),
     })
     .optional(),
   childSafety: z
@@ -998,6 +999,7 @@ export function createUsersRouter(io: Server): Router {
             showLocation: true,
             showFriends: true,
             showGifts: u.preferences.showGiftsOnProfile,
+            showLastSeen: true,
             ...u.profilePrivacy,
             ...parsed.data.profilePrivacy,
           };
@@ -1019,6 +1021,7 @@ export function createUsersRouter(io: Server): Router {
               showLocation: true,
               showFriends: true,
               showGifts: u.preferences.showGiftsOnProfile,
+              showLastSeen: true,
               ...u.profilePrivacy,
             };
             profilePrivacy.showGifts =
@@ -1695,7 +1698,13 @@ export function createUsersRouter(io: Server): Router {
 
       const { mediaType, sizeBytes } = parsed.data;
       const requiredPerm = mediaType === 'bgm' ? 'bgm:manage' : 'profile:edit';
-      if (!hasPermission(auth.role, requiredPerm)) {
+      if (
+        !hasPermission(
+          auth.role,
+          requiredPerm,
+          dataStore.getPermissionMatrix(),
+        )
+      ) {
         res.status(403).json({ error: 'Permission denied' });
         return;
       }
@@ -1831,7 +1840,13 @@ export function createUsersRouter(io: Server): Router {
 
       const requiredPerm =
         payload.scope === 'bgm' ? 'bgm:manage' : 'profile:edit';
-      if (!hasPermission(auth.role, requiredPerm)) {
+      if (
+        !hasPermission(
+          auth.role,
+          requiredPerm,
+          dataStore.getPermissionMatrix(),
+        )
+      ) {
         res.status(403).json({ error: 'Permission denied' });
         return;
       }

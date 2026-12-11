@@ -351,6 +351,7 @@ const PROFILE_PRIVACY_DEFAULTS = {
   showLocation: true,
   showFriends: true,
   showGifts: true,
+  showLastSeen: true,
 };
 
 function isSheetBackdropClick(
@@ -2207,9 +2208,11 @@ export function ProfileView({
     ['Current room', profile.currentRoom || 'Offline'],
     [
       'Last seen',
-      Number.isNaN(lastActive.getTime())
-        ? 'Unknown'
-        : lastActive.toLocaleString(),
+      isOwn || profilePrivacy.showLastSeen
+        ? Number.isNaN(lastActive.getTime())
+          ? 'Unknown'
+          : lastActive.toLocaleString()
+        : 'Private',
     ],
   ];
 
@@ -4884,6 +4887,7 @@ export function ProfileView({
                   ['showLocation', 'Location'],
                   ['showFriends', 'Friend list'],
                   ['showGifts', 'Gift list'],
+                  ['showLastSeen', 'Last seen'],
                 ] as Array<[keyof typeof PROFILE_PRIVACY_DEFAULTS, string]>
               ).map(([key, title]) => (
                 <label className="profile-preference-row" key={key}>

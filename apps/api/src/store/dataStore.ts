@@ -231,6 +231,7 @@ const DEFAULT_PROFILE_PRIVACY: ProfilePrivacySettings = {
   showLocation: true,
   showFriends: true,
   showGifts: true,
+  showLastSeen: true,
 };
 
 function getProfilePrivacy(user: UserRecord): ProfilePrivacySettings {
@@ -433,7 +434,7 @@ export function toPublicUser(
     bgm: user.bgm,
     unlockedAchievements: user.unlockedAchievements,
     createdAt: user.createdAt,
-    lastActiveAt: user.lastActiveAt,
+    lastActiveAt: isOwner || privacy.showLastSeen ? user.lastActiveAt : '',
   };
 }
 

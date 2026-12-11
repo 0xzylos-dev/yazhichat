@@ -1348,8 +1348,7 @@ a:hover {
   min-height: 54px;
   padding: 0 10px;
   border-bottom: 1px solid var(--border-subtle);
-  background: url('/background/header_background.jpeg') center / cover
-    no-repeat;
+  background: url('/background/header_background.jpeg') center / cover no-repeat;
   backdrop-filter: none;
   flex-shrink: 0;
   min-width: 0;
@@ -4234,8 +4233,10 @@ a:hover {
   box-shadow: none;
   min-width: 0;
   touch-action: pan-y;
-  transition: transform 180ms cubic-bezier(0.2, 0.75, 0.25, 1),
-    background-color 220ms ease, box-shadow 220ms ease;
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.75, 0.25, 1),
+    background-color 220ms ease,
+    box-shadow 220ms ease;
 }
 
 .message-card.is-swiping {
@@ -5724,6 +5725,16 @@ img.reply-quote-thumbnail,
   outline: none;
   text-overflow: clip;
   white-space: nowrap;
+}
+
+.composer-message-input[contenteditable='true'] {
+  cursor: text;
+}
+
+.composer-message-input[contenteditable='true']:empty::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  pointer-events: none;
 }
 
 .composer-textarea::placeholder {
@@ -9696,7 +9707,12 @@ button.community-feed-profile-link {
   left: 18%;
   height: 4px;
   border-radius: 999px 999px 0 0;
-  background: linear-gradient(90deg, transparent, var(--podium-color), transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--podium-color),
+    transparent
+  );
   content: '';
   opacity: 0.82;
 }

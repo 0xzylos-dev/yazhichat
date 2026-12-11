@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { apiRequest } from '../lib/api';
-import { removeEmbeddedYouTubeUrls } from '../lib/chatMessageText';
+import { removeEmbeddedMediaUrls } from '../lib/chatMessageText';
 import {
   getInputCaretOverlayPosition,
   scrollInputCaretIntoView,
@@ -60,6 +60,12 @@ import {
   type UploadedChatMedia,
 } from '../lib/chatMediaUpload';
 import { GiphyPicker, type GiphySelection } from './GiphyPicker';
+import { ComposerMessageInput } from './ComposerMessageInput';
+import {
+  getEditableSelection,
+  getEditableText,
+  setEditableCursor,
+} from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import {
   AUTHORITY_LEVEL,
@@ -78,10 +84,7 @@ import {
   type StickerPackItem,
 } from '../types';
 import { AttachmentCard } from './AttachmentCard';
-import {
-  StickerPackSwipeArea,
-  StickerPackTabs,
-} from './StickerPackTabs';
+import { StickerPackSwipeArea, StickerPackTabs } from './StickerPackTabs';
 import { VoiceMessageRecorder } from './VoiceMessageRecorder';
 import {
   MemberDirectoryPanel,
@@ -112,7 +115,7 @@ function renderRichMessageText(
   myUsernameLower: string,
   onInsertMention: (username: string) => void,
 ) {
-  const visibleText = removeEmbeddedYouTubeUrls(sourceText, msg.attachments);
+  const visibleText = removeEmbeddedMediaUrls(sourceText, msg.attachments);
   const mentionedUsernames = new Set(
     msg.mentions.map((m) => m.username.toLowerCase()),
   );
@@ -123,10 +126,7 @@ function renderRichMessageText(
     .map((username) => username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const mentionPattern =
     mentionNames.length > 0
-      ? new RegExp(
-          `(@(?:${mentionNames.join('|')}))(?=$|[^a-zA-Z0-9_])`,
-          'gi',
-        )
+      ? new RegExp(`(@(?:${mentionNames.join('|')}))(?=$|[^a-zA-Z0-9_])`, 'gi')
       : null;
   const parts = mentionPattern
     ? visibleText.split(mentionPattern)
@@ -184,7 +184,10 @@ function ReplyMediaPreview({
       <img
         className="reply-quote-thumbnail"
         src={mediaUrl}
-        alt={attachment.title ?? (attachment.kind === 'sticker' ? 'Sticker' : 'GIF')}
+        alt={
+          attachment.title ??
+          (attachment.kind === 'sticker' ? 'Sticker' : 'GIF')
+        }
         loading="lazy"
         decoding="async"
       />
@@ -327,7 +330,9 @@ const PublicMessageRow = memo(function PublicMessageRow({
     if (event.pointerType === 'mouse' || !event.isPrimary) return;
     if (
       event.target instanceof Element &&
-      event.target.closest('button, a, input, textarea, select, [role="button"]')
+      event.target.closest(
+        'button, a, input, textarea, select, [role="button"]',
+      )
     ) {
       return;
     }
@@ -381,7 +386,7 @@ const PublicMessageRow = memo(function PublicMessageRow({
   const replyAttachments =
     msg.replyTo?.attachments ?? replyTargetMessage?.attachments ?? [];
   const replyExcerpt = msg.replyTo
-    ? removeEmbeddedYouTubeUrls(msg.replyTo.excerpt, replyAttachments)
+    ? removeEmbeddedMediaUrls(msg.replyTo.excerpt, replyAttachments)
     : '';
 
   return (
@@ -451,7 +456,9 @@ const PublicMessageRow = memo(function PublicMessageRow({
               size={18}
               className="message-rank-badge"
             />
-            <span style={getChatTextColorStyle(senderChatDisplay.usernameColor)}>
+            <span
+              style={getChatTextColorStyle(senderChatDisplay.usernameColor)}
+            >
               {msg.senderUsername}
             </span>
           </button>
@@ -777,22 +784,18 @@ export function PublicChatView({
   const feedItems = useMemo<PublicFeedItem[]>(
     () =>
       [
-        ...messages.map(
-          (message): PublicFeedItem => ({
-            kind: 'message',
-            id: message.id,
-            createdAt: message.createdAt,
-            message,
-          }),
-        ),
-        ...joinNotices.map(
-          (notice): PublicFeedItem => ({
-            kind: 'join',
-            id: notice.id,
-            createdAt: notice.joinedAt,
-            notice,
-          }),
-        ),
+        ...messages.map((message): PublicFeedItem => ({
+          kind: 'message',
+          id: message.id,
+          createdAt: message.createdAt,
+          message,
+        })),
+        ...joinNotices.map((notice): PublicFeedItem => ({
+          kind: 'join',
+          id: notice.id,
+          createdAt: notice.joinedAt,
+          notice,
+        })),
       ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [joinNotices, messages],
   );
@@ -890,7 +893,7 @@ export function PublicChatView({
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
-  const messageInputRef = useRef<HTMLInputElement | null>(null);
+  const messageInputRef = useRef<HTMLDivElement | null>(null);
   const composerSelectionRef = useRef<{ start: number; end: number } | null>(
     null,
   );
@@ -943,8 +946,7 @@ export function PublicChatView({
       const focusedElement = document.activeElement;
       rememberComposerSelection();
       if (
-        (focusedElement instanceof HTMLInputElement ||
-          focusedElement instanceof HTMLTextAreaElement) &&
+        focusedElement instanceof HTMLElement &&
         composerRef.current?.contains(focusedElement)
       ) {
         focusedElement.blur();
@@ -959,12 +961,7 @@ export function PublicChatView({
 
   function rememberComposerSelection() {
     const input = messageInputRef.current;
-    if (input) {
-      composerSelectionRef.current = {
-        start: input.selectionStart ?? input.value.length,
-        end: input.selectionEnd ?? input.value.length,
-      };
-    }
+    if (input) composerSelectionRef.current = getEditableSelection(input);
   }
 
   function closeComposerPopover() {
@@ -972,10 +969,9 @@ export function PublicChatView({
     setVisualCaretX(null);
     window.requestAnimationFrame(() => {
       const input = messageInputRef.current;
-      if (!input || input.disabled) return;
-      const end = input.value.length;
-      input.focus();
-      input.setSelectionRange(end, end);
+      if (!input || input.getAttribute('aria-disabled') === 'true') return;
+      const end = getEditableText(input).length;
+      setEditableCursor(input, end);
       scrollInputCaretIntoView(input, end);
     });
   }
@@ -984,9 +980,9 @@ export function PublicChatView({
     composerSelectionRef.current = { start: cursor, end: cursor };
     window.requestAnimationFrame(() => {
       const input = messageInputRef.current;
-      if (!input || input.disabled) return;
-      const position = Math.min(cursor, input.value.length);
-      input.setSelectionRange(position, position);
+      if (!input || input.getAttribute('aria-disabled') === 'true') return;
+      const position = Math.min(cursor, getEditableText(input).length);
+      setEditableCursor(input, position);
       setVisualCaretX(scrollInputCaretIntoView(input, position));
     });
   }
@@ -1098,7 +1094,10 @@ export function PublicChatView({
 
   function updateMentionState(nextValue: string, cursor?: number) {
     const selection =
-      cursor ?? messageInputRef.current?.selectionStart ?? nextValue.length;
+      cursor ??
+      (messageInputRef.current
+        ? getEditableSelection(messageInputRef.current).start
+        : nextValue.length);
     const slice = nextValue.slice(0, selection);
     const match = slice.match(/(^|\s)@([a-zA-Z0-9_ ]{0,20})$/);
     if (match) {
@@ -1111,7 +1110,9 @@ export function PublicChatView({
 
   function insertMention(username: string) {
     const current = text;
-    const cursor = messageInputRef.current?.selectionStart ?? current.length;
+    const cursor = messageInputRef.current
+      ? getEditableSelection(messageInputRef.current).start
+      : current.length;
     const before = current.slice(0, cursor);
     const after = current.slice(cursor);
 
@@ -1176,11 +1177,7 @@ export function PublicChatView({
     showComposerCaretAt(nextCursor);
   }
 
-  function handleMediaFilesSelected(
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    const selected = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = '';
+  function handleMediaFilesSelected(selected: File[]) {
     if (selected.length === 0) return;
 
     setMediaSelectionError('');
@@ -1209,6 +1206,30 @@ export function PublicChatView({
       ...allowed.slice(0, availableSlots),
     ]);
     setActivePopover(null);
+  }
+
+  function handleKeyboardMediaFiles(files: File[]) {
+    const availableSlots = Math.max(
+      0,
+      MAX_MEDIA_ATTACHMENTS - mediaFiles.length - uploadedMedia.length,
+    );
+    const accepted = files
+      .filter((file) => !getChatMediaUploadError(file))
+      .slice(0, availableSlots);
+    if (accepted.length === 0) {
+      setMediaSelectionError(
+        availableSlots <= 0
+          ? `You can attach up to ${MAX_MEDIA_ATTACHMENTS} media files per message.`
+          : 'The keyboard did not provide a supported media file.',
+      );
+      return;
+    }
+    setMediaSelectionError('');
+    if (sending) {
+      setMediaFiles((current) => [...current, ...accepted]);
+      return;
+    }
+    void sendMessage(undefined, accepted);
   }
 
   function handleVoiceMessageRecorded(file: File) {
@@ -1414,14 +1435,17 @@ export function PublicChatView({
     });
   }
 
-  async function sendMessage(extra?: {
-    gifUrl?: string;
-    gifPreviewUrl?: string;
-    gifTitle?: string;
-    giphyId?: string;
-    gifAttribution?: string;
-    gifAttributionUrl?: string;
-  }) {
+  async function sendMessage(
+    extra?: {
+      gifUrl?: string;
+      gifPreviewUrl?: string;
+      gifTitle?: string;
+      giphyId?: string;
+      gifAttribution?: string;
+      gifAttributionUrl?: string;
+    },
+    directMediaFiles: File[] = [],
+  ) {
     if (isMuted) return;
     const catalog = stickers.map((item) => ({
       source: 'catalog' as const,
@@ -1442,6 +1466,7 @@ export function PublicChatView({
       );
       return;
     }
+    const filesToUpload = extra ? [] : [...mediaFiles, ...directMediaFiles];
     const trimmed = composition.text.trim();
     const leadingTrim =
       composition.text.length - composition.text.trimStart().length;
@@ -1464,7 +1489,7 @@ export function PublicChatView({
       stickerPayloads.length === 0 &&
       !extra?.gifUrl &&
       !extra?.giphyId &&
-      mediaFiles.length === 0 &&
+      filesToUpload.length === 0 &&
       uploadedMedia.length === 0
     ) {
       return;
@@ -1475,7 +1500,7 @@ export function PublicChatView({
     const mediaToSend = extra ? [] : [...uploadedMedia];
     if (!extra) {
       try {
-        for (const file of mediaFiles) {
+        for (const file of filesToUpload) {
           const result = await uploadChatMediaWithPresign(
             file,
             session.token,
@@ -1562,7 +1587,7 @@ export function PublicChatView({
     }
   }
 
-  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+  function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (mentionQuery !== null && mentionCandidates.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -1677,25 +1702,29 @@ export function PublicChatView({
       <div className="chat-main">
         <div className="message-feed" ref={feedRef} onScroll={handleFeedScroll}>
           {hiddenPublicCount > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '6px 0 10px' }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'center',
+                padding: '6px 0 10px',
+              }}
+            >
               <button
                 type="button"
                 className="btn-secondary"
                 onClick={showOlderMessages}
                 style={{ fontSize: 12, minHeight: 32, borderRadius: 999 }}
               >
-                Show older messages ({Math.min(PUBLIC_WINDOW_STEP, hiddenPublicCount)} of {hiddenPublicCount})
+                Show older messages (
+                {Math.min(PUBLIC_WINDOW_STEP, hiddenPublicCount)} of{' '}
+                {hiddenPublicCount})
               </button>
             </div>
           )}
           {visibleFeedItems.map((item) => {
             if (item.kind === 'join') {
               return (
-                <div
-                  key={item.id}
-                  className="lounge-join-notice"
-                  role="status"
-                >
+                <div key={item.id} className="lounge-join-notice" role="status">
                   <LogIn size={15} aria-hidden="true" />
                   <span>
                     <button
@@ -2049,7 +2078,11 @@ export function PublicChatView({
                 type="file"
                 accept="image/*,audio/*,video/*"
                 multiple
-                onChange={handleMediaFilesSelected}
+                onChange={(event) => {
+                  const files = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = '';
+                  handleMediaFilesSelected(files);
+                }}
                 disabled={sending || isMuted}
                 aria-label="Choose photos, audio, or video from device"
               />
@@ -2182,21 +2215,21 @@ export function PublicChatView({
               )}
 
               <div className="composer-input-row">
-                <input
+                <ComposerMessageInput
                   ref={messageInputRef}
                   className="composer-message-input"
-                  type="text"
                   value={text}
                   disabled={sending || isMuted}
                   maxLength={siteSettings.maxMessageLength}
-                  onChange={(e) => handleTextChange(e.target.value)}
-                  onSelect={rememberComposerSelection}
+                  onChange={(value, cursor) => handleTextChange(value, cursor)}
+                  onSelectionChange={rememberComposerSelection}
+                  onReceiveFiles={handleKeyboardMediaFiles}
                   onBlur={handleComposerBlur}
                   onPointerDown={() => setActivePopover(null)}
                   onFocus={handleComposerFocus}
                   onKeyDown={handleKeyDown}
                   placeholder={`#${siteSettings.roomName} @username`}
-                  aria-label={`Message #${siteSettings.roomName}`}
+                  ariaLabel={`Message #${siteSettings.roomName}`}
                 />
                 {!composerFocused &&
                   visualCaretX !== null &&

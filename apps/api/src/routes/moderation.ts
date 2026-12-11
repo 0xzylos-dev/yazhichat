@@ -889,6 +889,7 @@ export function createModerationRouter(io: Server): Router {
     requireAuth,
     requirePermission('moderation:reports'),
     (req: AuthenticatedRequest, res) => {
+      res.set('Cache-Control', 'no-store');
       const auth = req.auth!;
       const matrix = dataStore.getPermissionMatrix();
       const users = dataStore.listUsers().map((user) => {
@@ -923,6 +924,132 @@ export function createModerationRouter(io: Server): Router {
             }
           : null,
       });
+    },
+  );
+
+  router.get(
+    '/owner/account-insights',
+    requireAuth,
+    requirePermission('site:security'),
+    (req: AuthenticatedRequest, res) => {
+      if (req.auth!.role !== 'OWNER') {
+        res
+          .status(403)
+          .json({ error: 'Only the owner can view account IP data' });
+        return;
+      }
+
+      try {
+        const users = dataStore
+          .listUsers()
+          .filter((user) => user.role !== 'GUEST');
+        const registrationIpCounts = new Map<string, number>();
+        for (const user of users) {
+          if (user.registrationIp) {
+            registrationIpCounts.set(
+              user.registrationIp,
+              (registrationIpCounts.get(user.registrationIp) ?? 0) + 1,
+            );
+          }
+        }
+
+        const onlineUsersByIp = new Map<string, Set<string>>();
+        const currentAccessByUser = new Map<
+          string,
+          { ip: string; location?: string; connectedAt: string }
+        >();
+        const sockets =
+          typeof io.of === 'function'
+            ? io.of('/').sockets.sockets.values()
+            : [];
+        for (const socket of sockets) {
+          const socketData = socket.data as {
+            session?: { sub: string; isGuest: boolean };
+            clientIp?: string;
+            clientLocation?: string;
+          };
+          const session = socketData.session;
+          const ip = socketData.clientIp;
+          if (!session || session.isGuest || !ip) continue;
+          const user = dataStore.getUserById(session.sub);
+          if (!user || user.role === 'GUEST' || user.status === 'banned')
+            continue;
+
+          const accounts = onlineUsersByIp.get(ip) ?? new Set<string>();
+          accounts.add(user.id);
+          onlineUsersByIp.set(ip, accounts);
+
+          const current = currentAccessByUser.get(user.id);
+          const issuedAt = socket.handshake.issued;
+          const connectedAt =
+            typeof issuedAt === 'number' && Number.isFinite(issuedAt)
+              ? new Date(issuedAt).toISOString()
+              : new Date().toISOString();
+          if (
+            !current ||
+            Date.parse(connectedAt) > Date.parse(current.connectedAt)
+          ) {
+            currentAccessByUser.set(user.id, {
+              ip,
+              location: socketData.clientLocation,
+              connectedAt,
+            });
+          }
+        }
+
+        const accounts = users.map((user) => {
+          const current = currentAccessByUser.get(user.id);
+          const currentIp = current?.ip ?? user.lastAccessIp;
+          return {
+            id: user.id,
+            username: user.username,
+            role: user.role,
+            createdAt: user.createdAt,
+            registrationIp: user.registrationIp,
+            registrationLocation: user.registrationLocation,
+            accountsCreatedFromRegistrationIp: user.registrationIp
+              ? (registrationIpCounts.get(user.registrationIp) ?? 0)
+              : 0,
+            currentAccessIp: currentIp,
+            currentAccessLocation: current?.location ?? user.lastAccessLocation,
+            lastAccessAt: current?.connectedAt ?? user.lastAccessAt,
+            online: Boolean(current),
+            accountsOnlineOnCurrentIp: currentIp
+              ? (onlineUsersByIp.get(currentIp)?.size ?? 0)
+              : 0,
+          };
+        });
+        const deletionRequests = users
+          .filter(
+            (user) =>
+              user.deletionRequestedAt !== undefined &&
+              user.deletionScheduledAt !== undefined,
+          )
+          .map((user) => ({
+            id: user.id,
+            username: user.username,
+            role: user.role,
+            requestedAt: user.deletionRequestedAt!,
+            scheduledAt: user.deletionScheduledAt!,
+          }))
+          .sort(
+            (left, right) =>
+              Date.parse(left.requestedAt) - Date.parse(right.requestedAt),
+          );
+
+        res.set('Cache-Control', 'no-store').json({
+          deletionRequests,
+          accounts,
+        });
+      } catch (error) {
+        console.error(
+          'Could not build the owner account IP activity report.',
+          error,
+        );
+        res.status(500).json({
+          error: `Could not build the account IP activity report: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        });
+      }
     },
   );
 
@@ -1890,6 +2017,7 @@ export function createModerationRouter(io: Server): Router {
       });
 
       const saved = await dataStore.updatePermissionMatrix(updated);
+      io.emit('permissions:updated');
       await dataStore.recordAudit({
         actorId: auth.sub,
         actorUsername: auth.username,

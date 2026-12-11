@@ -89,6 +89,7 @@ export interface ProfilePrivacySettings {
   showLocation: boolean;
   showFriends: boolean;
   showGifts: boolean;
+  showLastSeen: boolean;
 }
 
 export interface ChildSafetySettings {
@@ -285,6 +286,11 @@ export interface UserRecord {
   restrictionReason?: string;
   deletionRequestedAt?: string;
   deletionScheduledAt?: string;
+  registrationIp?: string;
+  registrationLocation?: string;
+  lastAccessIp?: string;
+  lastAccessLocation?: string;
+  lastAccessAt?: string;
   avatarUrl: string;
   avatarCrop?: AvatarCrop;
   avatarSizeBytes: number;

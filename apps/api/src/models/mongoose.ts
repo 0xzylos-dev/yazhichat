@@ -66,6 +66,11 @@ const UserSchema = new Schema(
     restrictionReason: { type: String },
     deletionRequestedAt: { type: String },
     deletionScheduledAt: { type: String },
+    registrationIp: { type: String },
+    registrationLocation: { type: String },
+    lastAccessIp: { type: String },
+    lastAccessLocation: { type: String },
+    lastAccessAt: { type: String },
     avatarUrl: { type: String, default: '' },
     avatarCrop: {
       x: { type: Number, min: -1, max: 1 },

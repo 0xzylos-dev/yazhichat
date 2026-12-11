@@ -1,13 +1,14 @@
-export function scrollInputCaretIntoView(
-  input: HTMLInputElement,
-  position: number,
-) {
+import { getEditableText } from './editableText';
+
+export function scrollInputCaretIntoView(input: HTMLElement, position: number) {
   const context = document.createElement('canvas').getContext('2d');
   if (!context) throw new Error('Canvas text measurement is unavailable');
 
   const style = window.getComputedStyle(input);
   context.font = style.font;
-  const caretX = context.measureText(input.value.slice(0, position)).width;
+  const text =
+    input instanceof HTMLInputElement ? input.value : getEditableText(input);
+  const caretX = context.measureText(text.slice(0, position)).width;
   const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
   const paddingRight = Number.parseFloat(style.paddingRight) || 0;
   const visibleWidth = input.clientWidth - paddingLeft - paddingRight;
@@ -21,7 +22,7 @@ export function scrollInputCaretIntoView(
 }
 
 export function getInputCaretOverlayPosition(
-  input: HTMLInputElement,
+  input: HTMLElement,
   caretX: number,
 ) {
   const style = window.getComputedStyle(input);

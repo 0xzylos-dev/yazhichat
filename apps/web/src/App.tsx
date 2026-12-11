@@ -511,6 +511,7 @@ export function App() {
   const minimizedPmPeerRef = useRef(minimizedPmPeer);
   minimizedPmPeerRef.current = minimizedPmPeer;
   const pmMobileThreadOpenRef = useRef(false);
+  const pmReturnToInboxSheetRef = useRef(false);
   const [navExpanded, setNavExpanded] = useState(false);
   const [navDrawerPage, setNavDrawerPage] =
     useState<NavigationDrawerPage | null>(null);
@@ -1238,6 +1239,13 @@ export function App() {
         pmMobileThreadOpenRef.current
       ) {
         pmMobileThreadOpenRef.current = false;
+        if (pmReturnToInboxSheetRef.current) {
+          pmReturnToInboxSheetRef.current = false;
+          pageRef.current = 'chat';
+          setPage('chat');
+          setPmInitialPeerId(null);
+          setPmInboxOpen(true);
+        }
         window.history.pushState(
           { ...window.history.state, yazhiChatBackGuard: true },
           '',
@@ -2079,6 +2087,28 @@ export function App() {
         return revoked;
       });
     });
+    nextSocket.on('permissions:updated', async () => {
+      try {
+        const updatedSession = await apiRequest<SessionState>(
+          '/api/auth/me',
+          { token: session.token },
+        );
+        setSession((current) => {
+          if (!current || current.token !== session.token) return current;
+          const next = {
+            ...updatedSession,
+            token: updatedSession.token || current.token,
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          return next;
+        });
+      } catch (error) {
+        console.error(
+          'Unable to refresh permissions after a matrix change.',
+          error,
+        );
+      }
+    });
 
     nextSocket.on(
       'notification:profile_like_received',
@@ -2475,6 +2505,7 @@ export function App() {
   }
 
   function openInbox() {
+    pmReturnToInboxSheetRef.current = false;
     setPmInitialPeerId(null);
     setPmInboxOpen(true);
     setOnlineUsersOpen(false);
@@ -2750,6 +2781,7 @@ export function App() {
         inboxBackdropExternal={inboxOnly}
         onCloseInbox={() => setPmInboxOpen(false)}
         onOpenInboxThread={(userId) => {
+          pmReturnToInboxSheetRef.current = true;
           setPmInboxOpen(false);
           setPmInitialPeerId(userId);
           setPage('pm');

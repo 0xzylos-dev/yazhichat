@@ -56,8 +56,14 @@ import {
   uploadChatMediaWithPresign,
   type UploadedChatMedia,
 } from '../lib/chatMediaUpload';
-import { removeEmbeddedYouTubeUrls } from '../lib/chatMessageText';
+import { removeEmbeddedMediaUrls } from '../lib/chatMessageText';
 import { GiphyPicker, type GiphySelection } from './GiphyPicker';
+import { ComposerMessageInput } from './ComposerMessageInput';
+import {
+  getEditableSelection,
+  getEditableText,
+  setEditableCursor,
+} from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import type {
   ConversationSummary,
@@ -97,10 +103,11 @@ function fetchPmConversations(userId: string, token: string) {
   const request = apiRequest<{
     conversations: ConversationSummary[];
     totalUnread: number;
-  }>('/api/pm/conversations?includeDirectory=0', { token }).then((data) => {
-    pmConversationCache.set(userId, data.conversations);
-    return data;
-  })
+  }>('/api/pm/conversations?includeDirectory=0', { token })
+    .then((data) => {
+      pmConversationCache.set(userId, data.conversations);
+      return data;
+    })
     .finally(() => pmConversationRequests.delete(userId));
   pmConversationRequests.set(userId, request);
   return request;
@@ -167,15 +174,18 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
   );
   const replyAttachments = m.replyTo?.attachments ?? [];
   const replyExcerpt = m.replyTo
-    ? removeEmbeddedYouTubeUrls(m.replyTo.excerpt, replyAttachments)
+    ? removeEmbeddedMediaUrls(m.replyTo.excerpt, replyAttachments)
     : '';
 
   function handleSwipeStart(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.pointerType === 'mouse' || !event.isPrimary) return;
     if (
       event.target instanceof Element &&
-      event.target.closest('button, a, input, textarea, select, [role="button"]')
-    ) return;
+      event.target.closest(
+        'button, a, input, textarea, select, [role="button"]',
+      )
+    )
+      return;
     swipeStartRef.current = {
       pointerId: event.pointerId,
       x: event.clientX,
@@ -264,7 +274,8 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
                         : undefined) ||
                       (['sticker', 'gif'].includes(attachment.kind)
                         ? attachment.url ||
-                          (attachment.provider === 'giphy' && attachment.providerId
+                          (attachment.provider === 'giphy' &&
+                          attachment.providerId
                             ? `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`
                             : '')
                         : '');
@@ -316,7 +327,7 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
               (part, index) =>
                 part.kind === 'text' ? (
                   <span className="inline-sticker-text" key={`text-${index}`}>
-                    {removeEmbeddedYouTubeUrls(part.text, m.attachments)}
+                    {removeEmbeddedMediaUrls(part.text, m.attachments)}
                   </span>
                 ) : (
                   <AttachmentCard
@@ -328,7 +339,7 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
                   />
                 ),
             )
-          : removeEmbeddedYouTubeUrls(m.text, m.attachments)}
+          : removeEmbeddedMediaUrls(m.text, m.attachments)}
         {remainingAttachments.length > 0 && (
           <div className="msg-attachments">
             {remainingAttachments.map((att, idx) => (
@@ -447,17 +458,17 @@ export function PrivateMessagesView({
 }: PrivateMessagesViewProps) {
   const canAccessPrivateMessages = session.permissions.includes('pm:access');
   const conversationCacheKey = session.user.id;
-  const cachedConversations = pmConversationCache.get(conversationCacheKey) ?? [];
+  const cachedConversations =
+    pmConversationCache.get(conversationCacheKey) ?? [];
   const earlyPeer = initialPeerId
-    ? allUsers.find((user) => user.id === initialPeerId) ??
+    ? (allUsers.find((user) => user.id === initialPeerId) ??
       cachedConversations.find(
         (conversation) => conversation.peer.id === initialPeerId,
       )?.peer ??
-      null
+      null)
     : null;
-  const [conversations, setConversations] = useState<ConversationSummary[]>(
-    cachedConversations,
-  );
+  const [conversations, setConversations] =
+    useState<ConversationSummary[]>(cachedConversations);
   const [selectedPeer, setSelectedPeer] = useState<PublicUserSummary | null>(
     earlyPeer,
   );
@@ -470,7 +481,9 @@ export function PrivateMessagesView({
   const [searchedUsers, setSearchedUsers] = useState<PublicUserSummary[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [draft, setDraft] = useState('');
-  const [replyTarget, setReplyTarget] = useState<PrivateMessageItem | null>(null);
+  const [replyTarget, setReplyTarget] = useState<PrivateMessageItem | null>(
+    null,
+  );
   const [composerFocused, setComposerFocused] = useState(false);
   const [visualCaretX, setVisualCaretX] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
@@ -509,7 +522,7 @@ export function PrivateMessagesView({
   const threadRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const profileActionsRef = useRef<HTMLDivElement | null>(null);
-  const messageInputRef = useRef<HTMLInputElement | null>(null);
+  const messageInputRef = useRef<HTMLDivElement | null>(null);
   const composerSelectionRef = useRef<{ start: number; end: number } | null>(
     null,
   );
@@ -616,8 +629,7 @@ export function PrivateMessagesView({
       const focusedElement = document.activeElement;
       rememberComposerSelection();
       if (
-        (focusedElement instanceof HTMLInputElement ||
-          focusedElement instanceof HTMLTextAreaElement) &&
+        focusedElement instanceof HTMLElement &&
         composerRef.current?.contains(focusedElement)
       ) {
         focusedElement.blur();
@@ -632,12 +644,7 @@ export function PrivateMessagesView({
 
   function rememberComposerSelection() {
     const input = messageInputRef.current;
-    if (input) {
-      composerSelectionRef.current = {
-        start: input.selectionStart ?? input.value.length,
-        end: input.selectionEnd ?? input.value.length,
-      };
-    }
+    if (input) composerSelectionRef.current = getEditableSelection(input);
   }
 
   function closeComposerPopover() {
@@ -645,10 +652,9 @@ export function PrivateMessagesView({
     setVisualCaretX(null);
     window.requestAnimationFrame(() => {
       const input = messageInputRef.current;
-      if (!input || input.disabled) return;
-      const end = input.value.length;
-      input.focus();
-      input.setSelectionRange(end, end);
+      if (!input || input.getAttribute('aria-disabled') === 'true') return;
+      const end = getEditableText(input).length;
+      setEditableCursor(input, end);
       scrollInputCaretIntoView(input, end);
     });
   }
@@ -657,9 +663,9 @@ export function PrivateMessagesView({
     composerSelectionRef.current = { start: cursor, end: cursor };
     window.requestAnimationFrame(() => {
       const input = messageInputRef.current;
-      if (!input || input.disabled) return;
-      const position = Math.min(cursor, input.value.length);
-      input.setSelectionRange(position, position);
+      if (!input || input.getAttribute('aria-disabled') === 'true') return;
+      const position = Math.min(cursor, getEditableText(input).length);
+      setEditableCursor(input, position);
       setVisualCaretX(scrollInputCaretIntoView(input, position));
     });
   }
@@ -868,10 +874,7 @@ export function PrivateMessagesView({
         ? `pending_${payload.clientMessageId}`
         : undefined;
       if (payload.clientMessageId) {
-        confirmedClientMessageIdsRef.current.set(
-          payload.clientMessageId,
-          msg,
-        );
+        confirmedClientMessageIdsRef.current.set(payload.clientMessageId, msg);
       }
       const cached = pmThreadCache.get(cacheKey) ?? [];
       const withoutPending = pendingId
@@ -946,16 +949,18 @@ export function PrivateMessagesView({
           conversationId: msg.conversationId,
           peer,
           unreadCount:
-            msg.recipientId === session.user.id &&
-            selectedPeer?.id === peerId
+            msg.recipientId === session.user.id && selectedPeer?.id === peerId
               ? 0
               : (existing?.unreadCount ?? 0) + unreadDelta,
           lastMessageText:
             msg.text || `[${msg.attachments[0]?.kind ?? 'media'}]`,
           lastMessageAt: msg.createdAt,
         };
-        return [next, ...current.filter((item) => item.peer.id !== peerId)].sort(
-          (left, right) => right.lastMessageAt.localeCompare(left.lastMessageAt),
+        return [
+          next,
+          ...current.filter((item) => item.peer.id !== peerId),
+        ].sort((left, right) =>
+          right.lastMessageAt.localeCompare(left.lastMessageAt),
         );
       });
     };
@@ -1069,11 +1074,8 @@ export function PrivateMessagesView({
     showComposerCaretAt(nextCursor);
   }
 
-  function handleMediaFilesSelected(
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = '';
+  function handleMediaFilesSelected(files: File[]) {
+    const file = files[0];
     if (!file) return;
     setMediaSelectionError('');
     const error = getChatMediaUploadError(file);
@@ -1089,6 +1091,28 @@ export function PrivateMessagesView({
     }
     setPendingMedia(file);
     setActivePopover(null);
+  }
+
+  function handleKeyboardMediaFiles(files: File[]) {
+    const file = files[0];
+    if (!file) return;
+    const error = getChatMediaUploadError(file);
+    if (error) {
+      setMediaSelectionError(error);
+      return;
+    }
+    if (pendingMedia || uploadedMedia) {
+      setMediaSelectionError(
+        'Remove the current attachment before sending keyboard media.',
+      );
+      return;
+    }
+    setMediaSelectionError('');
+    if (sending) {
+      setPendingMedia(file);
+      return;
+    }
+    void sendMessage(undefined, file);
   }
 
   function handleVoiceMessageRecorded(file: File) {
@@ -1249,7 +1273,10 @@ export function PrivateMessagesView({
     });
   }
 
-  async function sendMessage(attachment?: MessageAttachment) {
+  async function sendMessage(
+    attachment?: MessageAttachment,
+    directMediaFile?: File,
+  ) {
     if (!selectedPeer || sending || isMuted) return;
     const peer = selectedPeer;
     const replyTargetSnapshot = replyTarget;
@@ -1257,6 +1284,7 @@ export function PrivateMessagesView({
     const originalStickerTokens = selectedStickerTokens;
     const originalPendingMedia = pendingMedia;
     const originalUploadedMedia = uploadedMedia;
+    let directMediaUploaded = false;
     const catalog = stickers.map((item) => ({
       source: 'catalog' as const,
       id: item.id,
@@ -1302,6 +1330,7 @@ export function PrivateMessagesView({
       !attachment &&
       stickerAttachments.length === 0 &&
       !pendingMedia &&
+      !directMediaFile &&
       !uploadedMedia
     ) {
       return;
@@ -1321,12 +1350,14 @@ export function PrivateMessagesView({
           title: uploadedMedia.title,
           mimeType: uploadedMedia.mimeType,
         };
-      } else if (!nextAttachment && pendingMedia) {
+      } else if (!nextAttachment && (directMediaFile || pendingMedia)) {
+        const fileToUpload = directMediaFile ?? pendingMedia!;
         const result = await uploadChatMediaWithPresign(
-          pendingMedia,
+          fileToUpload,
           session.token,
           'public-chat',
         );
+        directMediaUploaded = Boolean(directMediaFile);
         setUploadedMedia(result.attachment);
         setPendingMedia(null);
         const category = getChatMediaUploadCategory(result.attachment.mimeType);
@@ -1351,7 +1382,10 @@ export function PrivateMessagesView({
         senderId: session.user.id,
         recipientId: peer.id,
         text,
-        attachments: [...(nextAttachment ? [nextAttachment] : []), ...stickerAttachments],
+        attachments: [
+          ...(nextAttachment ? [nextAttachment] : []),
+          ...stickerAttachments,
+        ],
         ...(replyTargetSnapshot
           ? {
               replyTo: {
@@ -1386,12 +1420,11 @@ export function PrivateMessagesView({
       setSending(false);
       socket?.emit('pm:typing', { peerId: peer.id, isTyping: false });
 
-      const sendViaHttp = () => apiRequest<{
-        message: PrivateMessageItem;
-        clientMessageId?: string;
-      }>(
-        `/api/pm/conversations/${encodeURIComponent(peer.id)}/messages`,
-        {
+      const sendViaHttp = () =>
+        apiRequest<{
+          message: PrivateMessageItem;
+          clientMessageId?: string;
+        }>(`/api/pm/conversations/${encodeURIComponent(peer.id)}/messages`, {
           method: 'POST',
           token: session.token,
           body: {
@@ -1403,8 +1436,7 @@ export function PrivateMessagesView({
               ? { replyToId: replyTargetSnapshot.id }
               : {}),
           },
-        },
-      );
+        });
       let result: {
         message: PrivateMessageItem;
         clientMessageId?: string;
@@ -1442,7 +1474,9 @@ export function PrivateMessagesView({
                 window.clearTimeout(timeout);
                 if (!response.ok || !response.message) {
                   reject(
-                    new Error(response.error ?? 'Failed to send private message'),
+                    new Error(
+                      response.error ?? 'Failed to send private message',
+                    ),
                   );
                   return;
                 }
@@ -1486,8 +1520,13 @@ export function PrivateMessagesView({
       const withoutOptimistic = latest.filter(
         (message) => message.id !== optimisticMessageId,
       );
-      if (!withoutOptimistic.some((message) => message.id === result.message.id)) {
-        cachePmThread(cacheKey, [...withoutOptimistic.slice(-99), result.message]);
+      if (
+        !withoutOptimistic.some((message) => message.id === result.message.id)
+      ) {
+        cachePmThread(cacheKey, [
+          ...withoutOptimistic.slice(-99),
+          result.message,
+        ]);
       } else {
         cachePmThread(cacheKey, withoutOptimistic);
       }
@@ -1526,7 +1565,12 @@ export function PrivateMessagesView({
       setSelectedStickerTokens((current) =>
         current.length ? current : originalStickerTokens,
       );
-      setPendingMedia((current) => current ?? originalPendingMedia);
+      setPendingMedia(
+        (current) =>
+          current ??
+          originalPendingMedia ??
+          (directMediaUploaded ? null : directMediaFile),
+      );
       setUploadedMedia((current) => current ?? originalUploadedMedia);
       onNotify(
         err instanceof Error ? err.message : 'Failed to send private message',
@@ -1537,7 +1581,7 @@ export function PrivateMessagesView({
     }
   }
 
-  function handleComposerKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+  function handleComposerKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Enter') {
       e.preventDefault();
       void sendMessage();
@@ -1654,7 +1698,9 @@ export function PrivateMessagesView({
 
   const jumpToMessage = useCallback(
     (messageId: string) => {
-      const targetIndex = messages.findIndex((message) => message.id === messageId);
+      const targetIndex = messages.findIndex(
+        (message) => message.id === messageId,
+      );
       if (targetIndex < 0) return;
       const requiredVisibleCount = messages.length - targetIndex;
       if (requiredVisibleCount > visibleMessageCount) {
@@ -1804,9 +1850,7 @@ export function PrivateMessagesView({
         )}
 
         <div className="sidebar-scroll">
-          {searchLoading && (
-            <p className="pm-empty">Searching members…</p>
-          )}
+          {searchLoading && <p className="pm-empty">Searching members…</p>}
           {filteredPmUsers.map(({ user, conversation }) => (
             <div
               key={user.id}
@@ -1994,14 +2038,22 @@ export function PrivateMessagesView({
               )}
 
               {hiddenMessageCount > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 8px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'center',
+                    padding: '4px 0 8px',
+                  }}
+                >
                   <button
                     type="button"
                     className="btn-secondary"
                     onClick={showOlderMessages}
                     style={{ fontSize: 12, minHeight: 30, borderRadius: 999 }}
                   >
-                    Show older messages ({Math.min(PM_WINDOW_STEP, hiddenMessageCount)} of {hiddenMessageCount})
+                    Show older messages (
+                    {Math.min(PM_WINDOW_STEP, hiddenMessageCount)} of{' '}
+                    {hiddenMessageCount})
                   </button>
                 </div>
               )}
@@ -2254,7 +2306,11 @@ export function PrivateMessagesView({
                     className="composer-file-input"
                     type="file"
                     accept="image/*,audio/*,video/*"
-                    onChange={handleMediaFilesSelected}
+                    onChange={(event) => {
+                      const files = Array.from(event.currentTarget.files ?? []);
+                      event.currentTarget.value = '';
+                      handleMediaFilesSelected(files);
+                    }}
                     disabled={sending || isMuted}
                     aria-label="Choose a photo, audio, or video from device"
                   />
@@ -2384,22 +2440,21 @@ export function PrivateMessagesView({
                   )}
 
                   <div className="composer-input-row">
-                    <input
+                    <ComposerMessageInput
                       ref={messageInputRef}
                       className="composer-message-input"
-                      type="text"
                       value={draft}
                       disabled={sending || isMuted}
                       maxLength={1000}
-                      onChange={(event) =>
-                        handleDraftChange(event.target.value)
-                      }
-                      onSelect={rememberComposerSelection}
+                      onChange={(value) => handleDraftChange(value)}
+                      onSelectionChange={rememberComposerSelection}
+                      onReceiveFiles={handleKeyboardMediaFiles}
                       onBlur={handleComposerBlur}
                       onPointerDown={() => setActivePopover(null)}
                       onFocus={handleComposerFocus}
                       onKeyDown={handleComposerKeyDown}
                       placeholder={`Message ${selectedPeer.username}...`}
+                      ariaLabel={`Message ${selectedPeer.username}`}
                     />
                     {!composerFocused &&
                       visualCaretX !== null &&

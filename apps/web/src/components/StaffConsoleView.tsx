@@ -16,12 +16,14 @@ import {
   Crown,
   Database,
   Flag,
+  Globe2,
   Info,
   Lock,
   MessageSquareWarning,
   Palette,
   Pencil,
   Search,
+  RefreshCw,
   Settings,
   ShieldAlert,
   Trash2,
@@ -71,6 +73,8 @@ type StaffTab =
   | 'restrictions'
   | 'users'
   | 'underage'
+  | 'deletion-requests'
+  | 'ip-activity'
   | 'rewards'
   | 'media'
   | 'settings'
@@ -407,6 +411,30 @@ interface ModerationOverview {
   } | null;
 }
 
+interface OwnerAccountInsights {
+  deletionRequests: Array<{
+    id: string;
+    username: string;
+    role: Role;
+    requestedAt: string;
+    scheduledAt: string;
+  }>;
+  accounts: Array<{
+    id: string;
+    username: string;
+    role: Role;
+    createdAt: string;
+    registrationIp?: string;
+    registrationLocation?: string;
+    accountsCreatedFromRegistrationIp: number;
+    currentAccessIp?: string;
+    currentAccessLocation?: string;
+    lastAccessAt?: string;
+    online: boolean;
+    accountsOnlineOnCurrentIp: number;
+  }>;
+}
+
 export function StaffConsoleView({
   session,
   socket,
@@ -470,6 +498,12 @@ export function StaffConsoleView({
   const [underageBlocks, setUnderageBlocks] = useState<
     UnderageDeviceBlockSummary[]
   >([]);
+  const [accountInsights, setAccountInsights] =
+    useState<OwnerAccountInsights | null>(null);
+  const [accountInsightsLoading, setAccountInsightsLoading] = useState(false);
+  const [accountInsightsError, setAccountInsightsError] = useState<string | null>(
+    null,
+  );
 
   function syncUserTableScroll(scrollLeft: number) {
     if (
@@ -653,6 +687,29 @@ export function StaffConsoleView({
     }
   }, [onNotify, session.token]);
 
+  const loadAccountInsights = useCallback(async () => {
+    if (session.user.role !== 'OWNER') return;
+    setAccountInsightsLoading(true);
+    setAccountInsightsError(null);
+    try {
+      const response = await apiRequest<OwnerAccountInsights>(
+        '/api/moderation/owner/account-insights',
+        { token: session.token },
+      );
+      setAccountInsights(response);
+    } catch (err) {
+      setAccountInsightsError(
+        err instanceof Error ? err.message : 'Failed to load account insights',
+      );
+      onNotify(
+        err instanceof Error ? err.message : 'Failed to load account insights',
+        'error',
+      );
+    } finally {
+      setAccountInsightsLoading(false);
+    }
+  }, [onNotify, session.token, session.user.role]);
+
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
@@ -669,6 +726,12 @@ export function StaffConsoleView({
   useEffect(() => {
     if (tab === 'underage' && isOwner) void loadUnderageBlocks();
   }, [isOwner, loadUnderageBlocks, tab]);
+
+  useEffect(() => {
+    if (isOwner && ['deletion-requests', 'ip-activity'].includes(tab)) {
+      void loadAccountInsights();
+    }
+  }, [isOwner, loadAccountInsights, tab]);
 
   async function restoreUnderageBlock(id: string) {
     try {
@@ -1056,6 +1119,18 @@ export function StaffConsoleView({
       id: 'underage',
       label: `Underage Blocks (${underageBlocks.length})`,
       icon: <ShieldAlert size={14} />,
+      show: isOwner,
+    },
+    {
+      id: 'deletion-requests',
+      label: `Delete Requests (${accountInsights?.deletionRequests.length ?? '…'})`,
+      icon: <Trash2 size={14} />,
+      show: isOwner,
+    },
+    {
+      id: 'ip-activity',
+      label: 'IP Activity',
+      icon: <Globe2 size={14} />,
       show: isOwner,
     },
     {
@@ -2274,6 +2349,175 @@ export function StaffConsoleView({
               </div>
             )}
           </div>
+        )}
+
+        {tab === 'deletion-requests' && isOwner && (
+          <section className="card" style={{ display: 'grid', gap: 12 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>
+                  Account deletion requests
+                </h3>
+                <p style={{ margin: '5px 0 0', color: 'var(--text-muted)' }}>
+                  Accounts scheduled for deletion during their seven-day
+                  cancellation period.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={accountInsightsLoading}
+                onClick={() => void loadAccountInsights()}
+              >
+                <RefreshCw size={14} /> Refresh
+              </button>
+            </div>
+            {accountInsightsError ? (
+              <p role="alert" style={{ margin: 0, color: 'var(--danger)' }}>
+                Could not load deletion requests: {accountInsightsError}
+              </p>
+            ) : accountInsightsLoading && !accountInsights ? (
+              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+                Loading deletion requests…
+              </p>
+            ) : !accountInsights?.deletionRequests.length ? (
+              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+                No pending account deletion requests.
+              </p>
+            ) : (
+              <div className="table-scroll">
+                <table className="data-table" style={{ minWidth: 680 }}>
+                  <thead>
+                    <tr>
+                      <th>User</th>
+                      <th>Role</th>
+                      <th>Requested</th>
+                      <th>Scheduled deletion</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {accountInsights.deletionRequests.map((request) => (
+                      <tr key={request.id}>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => onOpenProfile(request.id)}
+                          >
+                            {request.username}
+                          </button>
+                        </td>
+                        <td>{roleDisplayName(request.role)}</td>
+                        <td>{new Date(request.requestedAt).toLocaleString()}</td>
+                        <td>{new Date(request.scheduledAt).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'ip-activity' && isOwner && (
+          <section className="card" style={{ display: 'grid', gap: 12 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>
+                  Account IP activity
+                </h3>
+                <p style={{ margin: '5px 0 0', color: 'var(--text-muted)' }}>
+                  Registration and latest access IPs. Locations come from
+                  trusted hosting proxy metadata when available. Shared IPs can
+                  represent households, workplaces, or VPNs.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={accountInsightsLoading}
+                onClick={() => void loadAccountInsights()}
+              >
+                <RefreshCw size={14} /> Refresh
+              </button>
+            </div>
+            {accountInsightsError ? (
+              <p role="alert" style={{ margin: 0, color: 'var(--danger)' }}>
+                Could not load account IP activity: {accountInsightsError}
+              </p>
+            ) : accountInsightsLoading && !accountInsights ? (
+              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+                Loading account IP activity…
+              </p>
+            ) : !accountInsights?.accounts.length ? (
+              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+                No registered accounts found.
+              </p>
+            ) : (
+              <div className="table-scroll">
+                <table className="data-table" style={{ minWidth: 1180 }}>
+                  <thead>
+                    <tr>
+                      <th>User</th>
+                      <th>Registered</th>
+                      <th>Registration IP / location</th>
+                      <th>Accounts created on IP</th>
+                      <th>Current / last access</th>
+                      <th>Accounts online on IP</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {accountInsights.accounts.map((account) => (
+                      <tr key={account.id}>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => onOpenProfile(account.id)}
+                          >
+                            {account.username}
+                          </button>
+                        </td>
+                        <td>{new Date(account.createdAt).toLocaleDateString()}</td>
+                        <td>
+                          <div>{account.registrationIp ?? 'Not recorded'}</div>
+                          <small>{account.registrationLocation ?? 'Location unavailable'}</small>
+                        </td>
+                        <td>{account.accountsCreatedFromRegistrationIp || '—'}</td>
+                        <td>
+                          <div>
+                            {account.currentAccessIp ?? 'Not recorded'}{' '}
+                            {account.online ? '(online)' : '(offline)'}
+                          </div>
+                          <small>
+                            {account.currentAccessLocation ?? 'Location unavailable'}
+                            {account.lastAccessAt
+                              ? ` · ${new Date(account.lastAccessAt).toLocaleString()}`
+                              : ''}
+                          </small>
+                        </td>
+                        <td>{account.accountsOnlineOnCurrentIp || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         )}
 
         {tab === 'rewards' && rewardDraft && (

@@ -3,6 +3,7 @@ import { Router, type Response } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
+import { config } from '../config.js';
 import {
   getPermissionsForRole,
   hasPermission,
@@ -10,6 +11,7 @@ import {
   isUserMuted,
   isUserRestricted,
 } from '../domain/permissions.js';
+import { getProxyLocation, normalizeClientIp } from '../domain/clientNetwork.js';
 import {
   hashPassword,
   hashPasswordAsync,
@@ -310,12 +312,24 @@ export function createAuthRouter(io: Server): Router {
         showLocation: true,
         showFriends: true,
         showGifts: true,
+        showLastSeen: true,
       },
       childSafety: { privateMessagesFromFriendsOnly: false },
       ignoredUserIds: [],
       authVersion: 0,
       createdAt: now,
       lastActiveAt: now,
+      registrationIp: normalizeClientIp(req.ip),
+      registrationLocation: getProxyLocation(
+        req.headers,
+        config.TRUST_PROXY_HOPS > 0,
+      ),
+      lastAccessIp: normalizeClientIp(req.ip),
+      lastAccessLocation: getProxyLocation(
+        req.headers,
+        config.TRUST_PROXY_HOPS > 0,
+      ),
+      lastAccessAt: now,
     };
 
     await dataStore.createUser(user);
@@ -406,6 +420,13 @@ export function createAuthRouter(io: Server): Router {
 
     await dataStore.updateUser(user.id, (u) => {
       u.lastActiveAt = new Date().toISOString();
+      u.lastAccessIp = normalizeClientIp(req.ip);
+      const location = getProxyLocation(
+        req.headers,
+        config.TRUST_PROXY_HOPS > 0,
+      );
+      if (location) u.lastAccessLocation = location;
+      u.lastAccessAt = u.lastActiveAt;
     });
 
     const token = signSessionToken({

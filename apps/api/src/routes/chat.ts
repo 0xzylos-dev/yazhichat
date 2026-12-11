@@ -145,6 +145,7 @@ export function createChatRouter(io: Server): Router {
   });
 
   router.get('/bootstrap', (req, res) => {
+    res.set('Cache-Control', 'no-store');
     const maintenanceMode = dataStore.getSiteSettings().maintenanceMode;
     const includeMessages = req.query.includeMessages !== '0';
     const includePresence = req.query.includePresence !== '0';

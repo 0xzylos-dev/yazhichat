@@ -13,6 +13,7 @@ import {
   verifySessionToken,
   type SessionTokenPayload,
 } from '../domain/security.js';
+import { getProxyLocation, normalizeClientIp } from '../domain/clientNetwork.js';
 import { consumePrivateMessageRateLimit } from '../domain/privateMessageRateLimit.js';
 import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
 import {
@@ -50,6 +51,8 @@ interface AuthedSocket extends Socket {
   data: {
     session?: SessionTokenPayload;
     deviceHash?: string;
+    clientIp?: string;
+    clientLocation?: string;
   };
 }
 
@@ -84,6 +87,24 @@ export function attachSocketGateway(io: Server): void {
       return;
     }
     socket.data.deviceHash = deviceHash;
+    const forwardedFor = socket.handshake.headers['x-forwarded-for'];
+    const forwardedAddresses =
+      typeof forwardedFor === 'string'
+        ? forwardedFor.split(',').map((address) => address.trim())
+        : [];
+    const forwardedIndex = Math.max(
+      0,
+      forwardedAddresses.length - config.TRUST_PROXY_HOPS,
+    );
+    socket.data.clientIp = normalizeClientIp(
+      config.TRUST_PROXY_HOPS > 0 && forwardedAddresses.length > 0
+        ? forwardedAddresses[forwardedIndex]
+        : socket.handshake.address,
+    );
+    socket.data.clientLocation = getProxyLocation(
+      socket.handshake.headers,
+      config.TRUST_PROXY_HOPS > 0,
+    );
 
     if (payload) {
       if (!payload.isGuest) {
@@ -116,6 +137,17 @@ export function attachSocketGateway(io: Server): void {
 
     if (session) {
       void socket.join(`auth-user:${session.sub}`);
+      if (!session.isGuest && socket.data.clientIp) {
+        void dataStore.updateUser(session.sub, (user) => {
+          user.lastAccessIp = socket.data.clientIp;
+          if (socket.data.clientLocation) {
+            user.lastAccessLocation = socket.data.clientLocation;
+          }
+          user.lastAccessAt = new Date().toISOString();
+        }).catch((error: unknown) => {
+          console.error('Could not record the account access IP.', error);
+        });
+      }
       const staffRoomAllowed = canAccessStaffRoom(session);
       if (!maintenanceMode || staffRoomAllowed) {
         void socket.join(`user:${session.sub}`);
