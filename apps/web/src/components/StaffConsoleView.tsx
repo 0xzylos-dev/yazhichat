@@ -8,28 +8,20 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Activity,
   Ban,
   Check,
   ChevronDown,
-  Coins,
-  Crown,
-  Database,
   Flag,
-  Globe2,
   Info,
   Lock,
-  MessageSquareWarning,
   Palette,
   Pencil,
   Search,
   RefreshCw,
-  Settings,
   ShieldAlert,
   Trash2,
   UserCheck,
   Users,
-  VolumeX,
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { apiRequest } from '../lib/api';
@@ -62,24 +54,10 @@ import {
   type UnderageDeviceBlockSummary,
   getChatTextColorStyle,
 } from '../types';
+import type { StaffTab } from './StaffConsoleActionMenu';
 import { roleDisplayName, RoleBadge, TierBadge, UserAvatar } from './RoleBadge';
 import { ChatDisplayPreferencesSheet } from './ChatDisplayPreferencesSheet';
 import { UserRankBadge } from './UserRankBadge';
-
-type StaffTab =
-  | 'reports'
-  | 'rename'
-  | 'chat'
-  | 'restrictions'
-  | 'users'
-  | 'underage'
-  | 'deletion-requests'
-  | 'ip-activity'
-  | 'rewards'
-  | 'media'
-  | 'settings'
-  | 'security'
-  | 'audit';
 
 type StaffKickUnit = 'minutes' | 'hours' | 'days';
 
@@ -438,17 +416,21 @@ interface OwnerAccountInsights {
 export function StaffConsoleView({
   session,
   socket,
+  selectedTab,
+  hideOverview,
   onNotify,
   onOpenProfile,
   onOpenReports,
 }: {
   session: SessionState;
   socket: Socket | null;
+  selectedTab: StaffTab;
+  hideOverview: boolean;
   onNotify: (msg: string, kind?: 'info' | 'error') => void;
   onOpenProfile: (userId: string) => void;
   onOpenReports: () => void;
 }) {
-  const [tab, setTab] = useState<StaffTab>('reports');
+  const tab = selectedTab;
   const [renameQuery, setRenameQuery] = useState('');
   const [editingIdentityUserId, setEditingIdentityUserId] = useState<
     string | null
@@ -466,6 +448,7 @@ export function StaffConsoleView({
     string | null
   >(null);
   const userTableHeadingsRef = useRef<HTMLDivElement>(null);
+  const staffPageScrollRef = useRef<HTMLDivElement>(null);
   const userTableScrollRef = useRef<HTMLDivElement>(null);
   const userTableTopScrollRef = useRef<HTMLDivElement>(null);
   const securityMatrixHeaderRolesRef = useRef<HTMLDivElement>(null);
@@ -501,9 +484,9 @@ export function StaffConsoleView({
   const [accountInsights, setAccountInsights] =
     useState<OwnerAccountInsights | null>(null);
   const [accountInsightsLoading, setAccountInsightsLoading] = useState(false);
-  const [accountInsightsError, setAccountInsightsError] = useState<string | null>(
-    null,
-  );
+  const [accountInsightsError, setAccountInsightsError] = useState<
+    string | null
+  >(null);
 
   function syncUserTableScroll(scrollLeft: number) {
     if (
@@ -539,18 +522,12 @@ export function StaffConsoleView({
   }
 
   const isOwner = session.user.role === 'OWNER';
-  const canEditIdentity = isOwner || session.user.role === 'ADMIN';
   const canEditIdentityTarget = (user: PublicUserSummary) =>
     isOwner ||
     (session.user.role === 'ADMIN' &&
       user.role !== 'OWNER' &&
       (user.role !== 'ADMIN' || user.id === session.user.id));
   const canBan = session.permissions.includes('moderation:ban');
-  const canManageMods = session.permissions.includes('staff:manage_moderators');
-  const canConfigRewards = session.permissions.includes('rewards:configure');
-  const canSiteSettings = session.permissions.includes('site:settings');
-  const canSecurity = session.permissions.includes('site:security');
-  const canMediaPool = session.permissions.includes('media:manage_pool');
   const activeUserFilterCount = [
     appliedUserFilters.query,
     appliedUserFilters.ageRange,
@@ -732,6 +709,10 @@ export function StaffConsoleView({
       void loadAccountInsights();
     }
   }, [isOwner, loadAccountInsights, tab]);
+
+  useEffect(() => {
+    staffPageScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [tab]);
 
   async function restoreUnderageBlock(id: string) {
     try {
@@ -1079,92 +1060,6 @@ export function StaffConsoleView({
     );
   }
 
-  const tabs: Array<{
-    id: StaffTab;
-    label: string;
-    icon: React.ReactNode;
-    show: boolean;
-  }> = [
-    {
-      id: 'reports',
-      label: `Reports (${data.reports.filter((r) => r.status === 'open').length})`,
-      icon: <Flag size={14} />,
-      show: true,
-    },
-    {
-      id: 'chat',
-      label: 'Chat Moderation',
-      icon: <MessageSquareWarning size={14} />,
-      show: true,
-    },
-    {
-      id: 'restrictions',
-      label: 'Mutes & Restrictions',
-      icon: <VolumeX size={14} />,
-      show: true,
-    },
-    {
-      id: 'users',
-      label: canManageMods ? 'Users & Staff' : 'Active Users',
-      icon: <Users size={14} />,
-      show: true,
-    },
-    {
-      id: 'rename',
-      label: 'Rename',
-      icon: <Pencil size={14} />,
-      show: canEditIdentity,
-    },
-    {
-      id: 'underage',
-      label: `Underage Blocks (${underageBlocks.length})`,
-      icon: <ShieldAlert size={14} />,
-      show: isOwner,
-    },
-    {
-      id: 'deletion-requests',
-      label: `Delete Requests (${accountInsights?.deletionRequests.length ?? '…'})`,
-      icon: <Trash2 size={14} />,
-      show: isOwner,
-    },
-    {
-      id: 'ip-activity',
-      label: 'IP Activity',
-      icon: <Globe2 size={14} />,
-      show: isOwner,
-    },
-    {
-      id: 'rewards',
-      label: 'Rewards Config',
-      icon: <Coins size={14} />,
-      show: canConfigRewards,
-    },
-    {
-      id: 'media',
-      label: 'Media / BGM Pool',
-      icon: <Database size={14} />,
-      show: canMediaPool,
-    },
-    {
-      id: 'settings',
-      label: 'Site Settings',
-      icon: <Settings size={14} />,
-      show: canSiteSettings,
-    },
-    {
-      id: 'security',
-      label: 'Security & Matrix',
-      icon: <Crown size={14} />,
-      show: canSecurity,
-    },
-    {
-      id: 'audit',
-      label: 'Audit Log',
-      icon: <Activity size={14} />,
-      show: true,
-    },
-  ];
-
   const restrictedUsers = data.users.filter(
     (u) =>
       u.status !== 'active' ||
@@ -1398,70 +1293,53 @@ export function StaffConsoleView({
   };
 
   return (
-    <div className="page-scroll">
+    <div className="page-scroll" ref={staffPageScrollRef}>
       <div className="page-container">
-        <div className="card-elevated staff-console-hero">
-          <div className="staff-console-hero-copy">
-            <div className="staff-console-hero-meta">
-              <RoleBadge role={session.user.role} />
-              <span className="staff-console-eyebrow">STAFF OVERVIEW</span>
+        {!hideOverview && (
+          <div className="card-elevated staff-console-hero">
+            <div className="staff-console-hero-copy">
+              <div className="staff-console-hero-meta">
+                <RoleBadge role={session.user.role} />
+                <span className="staff-console-eyebrow">STAFF OVERVIEW</span>
+              </div>
+              <h2 className="staff-console-title">
+                {isOwner
+                  ? 'Owner Command Center'
+                  : session.user.role === 'ADMIN'
+                    ? 'Admin Command Center'
+                    : session.user.role === 'PATROL'
+                      ? 'Patrol Command Center'
+                      : session.user.role === 'RJ'
+                        ? 'RJ Command Center'
+                        : session.user.role === 'DJ'
+                          ? 'DJ Command Center'
+                          : 'Moderator Command Center'}
+              </h2>
+              <p className="staff-console-subtitle">
+                Community care, moderation, and live activity
+              </p>
             </div>
-            <h2 className="staff-console-title">
-              {isOwner
-                ? 'Owner Command Center'
-                : session.user.role === 'ADMIN'
-                  ? 'Admin Command Center'
-                  : session.user.role === 'PATROL'
-                    ? 'Patrol Command Center'
-                    : session.user.role === 'RJ'
-                      ? 'RJ Command Center'
-                      : session.user.role === 'DJ'
-                        ? 'DJ Command Center'
-                        : 'Moderator Command Center'}
-            </h2>
-            <p className="staff-console-subtitle">
-              Community care, moderation, and live activity
-            </p>
-          </div>
 
-          <div className="staff-console-metrics">
-            <div className="staff-console-stat">
-              <span className="staff-console-stat-label">
-                <Flag size={12} aria-hidden="true" />
-                Open reports
-              </span>
-              <strong>
-                {data.reports.filter((r) => r.status === 'open').length}
-              </strong>
-            </div>
-            <div className="staff-console-stat">
-              <span className="staff-console-stat-label">
-                <Users size={12} aria-hidden="true" />
-                Online now
-              </span>
-              <strong>{data.onlineUsers.length}</strong>
-            </div>
-          </div>
-        </div>
-
-        <nav className="staff-console-tabs" aria-label="Staff console sections">
-          {tabs
-            .filter((t) => t.show)
-            .map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`staff-console-tab ${tab === t.id ? 'active' : ''}`}
-                aria-current={tab === t.id ? 'page' : undefined}
-                onClick={() => setTab(t.id)}
-              >
-                <span className="staff-console-tab-icon">{t.icon}</span>
-                <span className="staff-console-tab-copy">
-                  <span className="staff-console-tab-label">{t.label}</span>
+            <div className="staff-console-metrics">
+              <div className="staff-console-stat">
+                <span className="staff-console-stat-label">
+                  <Flag size={12} aria-hidden="true" />
+                  Open reports
                 </span>
-              </button>
-            ))}
-        </nav>
+                <strong>
+                  {data.reports.filter((r) => r.status === 'open').length}
+                </strong>
+              </div>
+              <div className="staff-console-stat">
+                <span className="staff-console-stat-label">
+                  <Users size={12} aria-hidden="true" />
+                  Online now
+                </span>
+                <strong>{data.onlineUsers.length}</strong>
+              </div>
+            </div>
+          </div>
+        )}
 
         {tab === 'rename' && (
           <div className="card staff-identity-panel">
@@ -2415,8 +2293,12 @@ export function StaffConsoleView({
                           </button>
                         </td>
                         <td>{roleDisplayName(request.role)}</td>
-                        <td>{new Date(request.requestedAt).toLocaleString()}</td>
-                        <td>{new Date(request.scheduledAt).toLocaleString()}</td>
+                        <td>
+                          {new Date(request.requestedAt).toLocaleString()}
+                        </td>
+                        <td>
+                          {new Date(request.scheduledAt).toLocaleString()}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -2492,19 +2374,27 @@ export function StaffConsoleView({
                             {account.username}
                           </button>
                         </td>
-                        <td>{new Date(account.createdAt).toLocaleDateString()}</td>
+                        <td>
+                          {new Date(account.createdAt).toLocaleDateString()}
+                        </td>
                         <td>
                           <div>{account.registrationIp ?? 'Not recorded'}</div>
-                          <small>{account.registrationLocation ?? 'Location unavailable'}</small>
+                          <small>
+                            {account.registrationLocation ??
+                              'Location unavailable'}
+                          </small>
                         </td>
-                        <td>{account.accountsCreatedFromRegistrationIp || '—'}</td>
+                        <td>
+                          {account.accountsCreatedFromRegistrationIp || '—'}
+                        </td>
                         <td>
                           <div>
                             {account.currentAccessIp ?? 'Not recorded'}{' '}
                             {account.online ? '(online)' : '(offline)'}
                           </div>
                           <small>
-                            {account.currentAccessLocation ?? 'Location unavailable'}
+                            {account.currentAccessLocation ??
+                              'Location unavailable'}
                             {account.lastAccessAt
                               ? ` · ${new Date(account.lastAccessAt).toLocaleString()}`
                               : ''}

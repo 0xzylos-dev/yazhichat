@@ -37,6 +37,10 @@ import { createPortal } from 'react-dom';
 import type { ProfileQuickAction } from './components/ProfileView';
 import { ProfileAvatarLink } from './components/ProfileAvatarLink';
 import { DailyStreakPreviewDialog } from './components/DailyStreakPreviewDialog';
+import {
+  StaffConsoleActionMenu,
+  type StaffTab,
+} from './components/StaffConsoleActionMenu';
 import { RoleBadge, UserAvatar } from './components/RoleBadge';
 import yazhiChatLogo from './assets/yazhichat-logo.svg';
 
@@ -467,6 +471,8 @@ export function App() {
   const [apiOnline, setApiOnline] = useState(false);
   const [socketOnline, setSocketOnline] = useState(false);
   const [page, setPage] = useState<AppPage>('chat');
+  const [staffConsoleTab, setStaffConsoleTab] = useState<StaffTab>('reports');
+  const [staffActionSelected, setStaffActionSelected] = useState(false);
   const pageRef = useRef(page);
   pageRef.current = page;
 
@@ -2500,7 +2506,21 @@ export function App() {
   }
 
   function navigateFromExpandedNav(nextPage: AppPage) {
+    if (nextPage === 'staff') setStaffActionSelected(false);
     setPage(nextPage);
+    collapseNavShortcuts();
+  }
+
+  function openStaffConsoleAction(tab: StaffTab) {
+    setStaffConsoleTab(tab);
+    setStaffActionSelected(true);
+    setPage('staff');
+    setPmInboxOpen(false);
+    setReportsOpen(false);
+    setOnlineUsersOpen(false);
+    setFriendRequestsOpen(false);
+    setNotificationsOpen(false);
+    setAccountMenuOpen(false);
     collapseNavShortcuts();
   }
 
@@ -3445,6 +3465,13 @@ export function App() {
               )}
             </div>
           </div>
+          {isStaff && session && (
+            <StaffConsoleActionMenu
+              session={session}
+              selectedTab={staffConsoleTab}
+              onSelect={openStaffConsoleAction}
+            />
+          )}
         </header>
 
         <Suspense
@@ -3566,6 +3593,8 @@ export function App() {
           <StaffConsoleView
             session={session}
             socket={socket}
+            selectedTab={staffConsoleTab}
+            hideOverview={staffActionSelected}
             onNotify={notify}
             onOpenReports={openReportsSheet}
             onOpenProfile={(userId) => {
