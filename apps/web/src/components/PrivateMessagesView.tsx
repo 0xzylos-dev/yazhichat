@@ -1569,7 +1569,7 @@ export function PrivateMessagesView({
         (current) =>
           current ??
           originalPendingMedia ??
-          (directMediaUploaded ? null : directMediaFile),
+          (directMediaUploaded ? null : (directMediaFile ?? null)),
       );
       setUploadedMedia((current) => current ?? originalUploadedMedia);
       onNotify(
