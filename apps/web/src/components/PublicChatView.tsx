@@ -63,8 +63,6 @@ import { GiphyPicker, type GiphySelection } from './GiphyPicker';
 import { ComposerMessageInput } from './ComposerMessageInput';
 import {
   getEditableSelection,
-  getEditableText,
-  setEditableCursor,
 } from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import {
@@ -893,7 +891,7 @@ export function PublicChatView({
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
-  const messageInputRef = useRef<HTMLDivElement | null>(null);
+  const messageInputRef = useRef<HTMLInputElement | null>(null);
   const composerSelectionRef = useRef<{ start: number; end: number } | null>(
     null,
   );
@@ -969,9 +967,9 @@ export function PublicChatView({
     setVisualCaretX(null);
     window.requestAnimationFrame(() => {
       const input = messageInputRef.current;
-      if (!input || input.getAttribute('aria-disabled') === 'true') return;
-      const end = getEditableText(input).length;
-      setEditableCursor(input, end);
+      if (!input || input.disabled) return;
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
       scrollInputCaretIntoView(input, end);
     });
   }
@@ -980,9 +978,9 @@ export function PublicChatView({
     composerSelectionRef.current = { start: cursor, end: cursor };
     window.requestAnimationFrame(() => {
       const input = messageInputRef.current;
-      if (!input || input.getAttribute('aria-disabled') === 'true') return;
-      const position = Math.min(cursor, getEditableText(input).length);
-      setEditableCursor(input, position);
+      if (!input || input.disabled) return;
+      const position = Math.min(cursor, input.value.length);
+      input.setSelectionRange(position, position);
       setVisualCaretX(scrollInputCaretIntoView(input, position));
     });
   }
@@ -990,6 +988,7 @@ export function PublicChatView({
   function handleComposerFocus() {
     setComposerFocused(true);
     setVisualCaretX(null);
+    setActivePopover(null);
   }
 
   function handleComposerBlur() {
@@ -1186,7 +1185,7 @@ export function PublicChatView({
 
     const nextCursor = start + emoji.length;
     handleTextChange(nextText, nextCursor);
-    composerSelectionRef.current = { start: nextCursor, end: nextCursor };
+    showComposerCaretAt(nextCursor);
   }
 
   function handleMediaFilesSelected(selected: File[]) {
@@ -1415,9 +1414,9 @@ export function PublicChatView({
       start + leadingSpace.length + code.length + trailingSpace.length,
       nextTokens,
     );
-    const nextCursor =
-      start + leadingSpace.length + code.length + trailingSpace.length;
-    composerSelectionRef.current = { start: nextCursor, end: nextCursor };
+    showComposerCaretAt(
+      start + leadingSpace.length + code.length + trailingSpace.length,
+    );
   }
 
   function reinsertSticker(attachment: MessageAttachment) {
@@ -2144,7 +2143,10 @@ export function PublicChatView({
                 <div className="composer-reply-bar">
                   <span>
                     Replying to <strong>{replyTo.senderUsername}</strong>:{' '}
-                    {replyTo.text.slice(0, 50) || '[Media]'}
+                    {removeEmbeddedMediaUrls(
+                      replyTo.text,
+                      replyTo.attachments,
+                    ).slice(0, 50) || '[Media]'}
                   </span>
                   <button
                     type="button"

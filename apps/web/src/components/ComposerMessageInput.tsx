@@ -1,17 +1,12 @@
 import {
   forwardRef,
-  useLayoutEffect,
   type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
   type FocusEvent,
   type MouseEvent,
 } from 'react';
-import {
-  getEditableSelection,
-  getEditableText,
-  setEditableCursor,
-} from '../lib/editableText';
+import { getEditableSelection } from '../lib/editableText';
 
 interface ComposerMessageInputProps {
   value: string;
@@ -23,10 +18,10 @@ interface ComposerMessageInputProps {
   onChange: (value: string, cursor: number) => void;
   onReceiveFiles: (files: File[]) => void;
   onSelectionChange: () => void;
-  onBlur?: (event: FocusEvent<HTMLDivElement>) => void;
-  onFocus?: (event: FocusEvent<HTMLDivElement>) => void;
-  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
-  onPointerDown?: (event: MouseEvent<HTMLDivElement>) => void;
+  onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
+  onFocus?: (event: FocusEvent<HTMLInputElement>) => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  onPointerDown?: (event: MouseEvent<HTMLInputElement>) => void;
 }
 
 function getTransferredFiles(
@@ -42,7 +37,7 @@ function getTransferredFiles(
 }
 
 export const ComposerMessageInput = forwardRef<
-  HTMLDivElement,
+  HTMLInputElement,
   ComposerMessageInputProps
 >(function ComposerMessageInput(
   {
@@ -62,20 +57,8 @@ export const ComposerMessageInput = forwardRef<
   },
   ref,
 ) {
-  useLayoutEffect(() => {
-    if (!ref || typeof ref === 'function') return;
-    const element = ref.current;
-    if (!element) return;
-    if (
-      getEditableText(element) !== value ||
-      (!value && element.childNodes.length > 0)
-    ) {
-      element.textContent = value;
-    }
-  }, [ref, value]);
-
   function receiveFiles(
-    event: FormEvent<HTMLDivElement> | ClipboardEvent<HTMLDivElement>,
+    event: FormEvent<HTMLInputElement> | ClipboardEvent<HTMLInputElement>,
   ) {
     const inputEvent = event.nativeEvent as InputEvent & {
       dataTransfer?: DataTransfer | null;
@@ -89,40 +72,33 @@ export const ComposerMessageInput = forwardRef<
     onSelectionChange();
   }
 
-  function handleInput(event: FormEvent<HTMLDivElement>) {
+  function handleInput(event: FormEvent<HTMLInputElement>) {
     const element = event.currentTarget;
-    const text = getEditableText(element).slice(0, maxLength);
+    const text = element.value.slice(0, maxLength);
     const cursor = Math.min(getEditableSelection(element).start, text.length);
-    if (
-      element.textContent !== text ||
-      (!text && element.childNodes.length > 0)
-    ) {
-      element.textContent = text;
-      setEditableCursor(element, cursor);
-    }
+    if (element.value !== text) element.value = text;
     onChange(text, cursor);
     onSelectionChange();
   }
 
   return (
-    <div
+    <input
       ref={ref}
       className={className}
-      contentEditable={!disabled}
-      suppressContentEditableWarning
-      role="textbox"
+      value={value}
+      placeholder={placeholder}
       aria-label={ariaLabel ?? placeholder}
       aria-placeholder={placeholder}
-      aria-multiline="false"
-      aria-disabled={disabled}
-      data-placeholder={placeholder}
+      type="text"
+      maxLength={maxLength}
+      disabled={disabled}
       spellCheck
       onBeforeInput={receiveFiles}
       onPaste={receiveFiles}
-      onInput={handleInput}
+      onChange={handleInput}
       onSelect={onSelectionChange}
       onKeyUp={onSelectionChange}
-      onMouseUp={(_event: MouseEvent<HTMLDivElement>) => onSelectionChange()}
+      onMouseUp={(_event: MouseEvent<HTMLInputElement>) => onSelectionChange()}
       onBlur={onBlur}
       onFocus={onFocus}
       onKeyDown={onKeyDown}

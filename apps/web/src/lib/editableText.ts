@@ -1,4 +1,7 @@
 export function getEditableText(element: HTMLElement): string {
+  if (typeof HTMLInputElement !== 'undefined' && element instanceof HTMLInputElement) {
+    return element.value;
+  }
   return (element.innerText || element.textContent || '').replace(
     /[\r\n]+/g,
     ' ',
@@ -9,6 +12,11 @@ export function getEditableSelection(element: HTMLElement): {
   start: number;
   end: number;
 } {
+  if (typeof HTMLInputElement !== 'undefined' && element instanceof HTMLInputElement) {
+    const start = element.selectionStart ?? element.value.length;
+    const end = element.selectionEnd ?? start;
+    return { start, end };
+  }
   const selection = window.getSelection();
   if (!selection || selection.rangeCount === 0) {
     const end = getEditableText(element).length;
@@ -28,6 +36,12 @@ export function getEditableSelection(element: HTMLElement): {
 }
 
 export function setEditableCursor(element: HTMLElement, offset: number): void {
+  if (typeof HTMLInputElement !== 'undefined' && element instanceof HTMLInputElement) {
+    element.focus();
+    const position = Math.max(0, Math.min(offset, element.value.length));
+    element.setSelectionRange(position, position);
+    return;
+  }
   element.focus();
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   let remaining = Math.max(0, offset);

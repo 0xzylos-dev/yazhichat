@@ -61,8 +61,6 @@ import { GiphyPicker, type GiphySelection } from './GiphyPicker';
 import { ComposerMessageInput } from './ComposerMessageInput';
 import {
   getEditableSelection,
-  getEditableText,
-  setEditableCursor,
 } from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import type {
@@ -522,7 +520,7 @@ export function PrivateMessagesView({
   const threadRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const profileActionsRef = useRef<HTMLDivElement | null>(null);
-  const messageInputRef = useRef<HTMLDivElement | null>(null);
+  const messageInputRef = useRef<HTMLInputElement | null>(null);
   const composerSelectionRef = useRef<{ start: number; end: number } | null>(
     null,
   );
@@ -652,9 +650,9 @@ export function PrivateMessagesView({
     setVisualCaretX(null);
     window.requestAnimationFrame(() => {
       const input = messageInputRef.current;
-      if (!input || input.getAttribute('aria-disabled') === 'true') return;
-      const end = getEditableText(input).length;
-      setEditableCursor(input, end);
+      if (!input || input.disabled) return;
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
       scrollInputCaretIntoView(input, end);
     });
   }
@@ -662,11 +660,23 @@ export function PrivateMessagesView({
   function handleComposerFocus() {
     setComposerFocused(true);
     setVisualCaretX(null);
+    setActivePopover(null);
   }
 
   function handleComposerBlur() {
     setComposerFocused(false);
     rememberComposerSelection();
+  }
+
+  function showComposerCaretAt(cursor: number) {
+    composerSelectionRef.current = { start: cursor, end: cursor };
+    window.requestAnimationFrame(() => {
+      const input = messageInputRef.current;
+      if (!input || input.disabled) return;
+      const position = Math.min(cursor, input.value.length);
+      input.setSelectionRange(position, position);
+      setVisualCaretX(scrollInputCaretIntoView(input, position));
+    });
   }
 
   useEffect(() => {
@@ -1059,7 +1069,7 @@ export function PrivateMessagesView({
 
     const nextCursor = start + emoji.length;
     handleDraftChange(nextDraft);
-    composerSelectionRef.current = { start: nextCursor, end: nextCursor };
+    showComposerCaretAt(nextCursor);
   }
 
   function handleMediaFilesSelected(files: File[]) {
@@ -1229,9 +1239,9 @@ export function PrivateMessagesView({
       { code, position: start + leadingSpace.length, sticker },
     ];
     handleDraftChange(nextDraft, nextTokens);
-    const nextCursor =
-      start + leadingSpace.length + code.length + trailingSpace.length;
-    composerSelectionRef.current = { start: nextCursor, end: nextCursor };
+    showComposerCaretAt(
+      start + leadingSpace.length + code.length + trailingSpace.length,
+    );
   }
 
   function reinsertSticker(attachment: MessageAttachment) {
@@ -1404,7 +1414,7 @@ export function PrivateMessagesView({
       setPendingMedia(null);
       setUploadedMedia(null);
       composerSelectionRef.current = null;
-      if (attachment?.kind !== 'gif') setActivePopover(null);
+      setActivePopover(null);
       setSending(false);
       socket?.emit('pm:typing', { peerId: peer.id, isTyping: false });
 
@@ -2359,7 +2369,10 @@ export function PrivateMessagesView({
                             : selectedPeer.username}
                         </strong>
                         <small>
-                          {replyTarget.text.slice(0, 100) ||
+                          {removeEmbeddedMediaUrls(
+                            replyTarget.text,
+                            replyTarget.attachments,
+                          ).slice(0, 100) ||
                             (replyTarget.attachments[0]?.title ??
                               `${replyTarget.attachments[0]?.kind ?? 'Media'} attachment`)}
                         </small>

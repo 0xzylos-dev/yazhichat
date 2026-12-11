@@ -47,7 +47,6 @@ function isGifOrStickerUrl(value: string): boolean {
 function getAttachmentUrls(attachments: MessageAttachment[]): Set<string> {
   const urls = new Set<string>();
   for (const attachment of attachments) {
-    if (!['gif', 'sticker'].includes(attachment.kind)) continue;
     for (const value of [attachment.url, attachment.previewUrl]) {
       if (value) urls.add(normalizeUrl(value));
     }
