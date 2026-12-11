@@ -928,7 +928,7 @@ export const STICKER_CATALOG: StickerPackItem[] = [
         id: `stk_${pack.slug}_${number}`,
         pack: pack.label,
         label: `${pack.label} ${number}`,
-        code: `:${pack.slug}_${number}:`,
+        code: `:${pack.slug.replace(/^stickerpack/, 'sp')}${number}:`,
         url:
           pack.slug === 'stickerpack0' && number === '049'
             ? `/stickers/${pack.slug}/${number}.webp?v=2`
