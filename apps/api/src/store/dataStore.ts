@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { getLevelProgress } from '../domain/levels.js';
 import {
   DEFAULT_PERMISSION_MATRIX,
+  hasPermission,
   isUserKicked,
   isUserMuted,
   isUserRestricted,
@@ -40,6 +41,7 @@ import type {
   ReportItem,
   RewardConfigData,
   RewardTier,
+  Role,
   SiteSettingsData,
   SupportQueryItem,
   SupportQueryReply,
@@ -375,6 +377,8 @@ function normalizeUser(user: UserRecord): UserRecord {
 export function toPublicUser(
   user: UserRecord,
   viewerId?: string,
+  viewerRole?: Role,
+  permissionMatrix: PermissionMatrixEntry[] = DEFAULT_PERMISSION_MATRIX,
 ): PublicUserSummary {
   const isOwner = viewerId === user.id;
   const isMuted = isUserMuted(user);
@@ -434,7 +438,12 @@ export function toPublicUser(
     bgm: user.bgm,
     unlockedAchievements: user.unlockedAchievements,
     createdAt: user.createdAt,
-    lastActiveAt: isOwner || privacy.showLastSeen ? user.lastActiveAt : '',
+    lastActiveAt:
+      viewerRole &&
+      hasPermission(viewerRole, 'privacy:last_seen', permissionMatrix) &&
+      privacy.showLastSeen
+        ? user.lastActiveAt
+        : '',
   };
 }
 
@@ -1866,7 +1875,8 @@ export class DataStore {
     activity.likesReceivedTotal = user.likesReceived;
     activity.goldBalance = user.gold;
     activity.validMessagesTotal = user.validMessages;
-    activity.experiencePointsTotal = user.experiencePoints ?? user.validMessages;
+    activity.experiencePointsTotal =
+      user.experiencePoints ?? user.validMessages;
 
     if (this.mode !== 'mongodb') return;
 

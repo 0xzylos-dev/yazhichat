@@ -90,6 +90,13 @@ export const DEFAULT_PERMISSION_MATRIX: PermissionMatrixEntry[] = [
     ],
   },
   {
+    key: 'privacy:last_seen',
+    label: 'Last seen privacy',
+    description:
+      'Use last-seen visibility settings (Owner and staff only by default).',
+    allowedRoles: ['OWNER', 'ADMIN', 'MODERATOR', 'PATROL', 'RJ', 'DJ'],
+  },
+  {
     key: 'bgm:manage',
     label: 'Profile BGM track',
     description:

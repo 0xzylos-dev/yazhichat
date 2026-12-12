@@ -841,6 +841,8 @@ export function createUsersRouter(io: Server): Router {
     const summary = toPublicUser(
       user,
       req.auth?.sub === user.id ? user.id : undefined,
+      req.auth?.role,
+      dataStore.getPermissionMatrix(),
     );
     summary.currentRoom = isOnline ? 'Main room' : undefined;
     res.json({
@@ -948,6 +950,15 @@ export function createUsersRouter(io: Server): Router {
           error: parsed.error.issues[0]?.message ?? 'Invalid profile data',
         });
         return;
+      }
+      if (parsed.data.profilePrivacy?.showLastSeen !== undefined) {
+        const matrix = dataStore.getPermissionMatrix();
+        if (!hasPermission(auth.role, 'privacy:last_seen', matrix)) {
+          res.status(403).json({
+            error: 'Last seen privacy is only available to the owner and staff',
+          });
+          return;
+        }
       }
 
       let roleDowngradedFrom: Role | undefined;

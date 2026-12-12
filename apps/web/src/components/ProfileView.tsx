@@ -2160,6 +2160,8 @@ export function ProfileView({
     ...PROFILE_PRIVACY_DEFAULTS,
     ...profile.profilePrivacy,
   };
+  const canUseLastSeenPrivacy =
+    session.permissions.includes('privacy:last_seen');
   const relationshipLabels: Record<string, string> = {
     SINGLE: 'Single',
     IN_A_RELATIONSHIP: 'In a relationship',
@@ -2208,7 +2210,7 @@ export function ProfileView({
     ['Current room', profile.currentRoom || 'Offline'],
     [
       'Last seen',
-      isOwn || profilePrivacy.showLastSeen
+      canUseLastSeenPrivacy && (isOwn || profilePrivacy.showLastSeen)
         ? Number.isNaN(lastActive.getTime())
           ? 'Unknown'
           : lastActive.toLocaleString()
@@ -4887,7 +4889,6 @@ export function ProfileView({
                   ['showLocation', 'Location'],
                   ['showFriends', 'Friend list'],
                   ['showGifts', 'Gift list'],
-                  ['showLastSeen', 'Last seen'],
                 ] as Array<[keyof typeof PROFILE_PRIVACY_DEFAULTS, string]>
               ).map(([key, title]) => (
                 <label className="profile-preference-row" key={key}>

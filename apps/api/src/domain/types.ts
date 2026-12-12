@@ -104,6 +104,7 @@ export type PermissionKey =
   | 'public_chat:delete_any'
   | 'pm:access'
   | 'profile:edit'
+  | 'privacy:last_seen'
   | 'bgm:manage'
   | 'fm:control'
   | 'moderation:reports'

@@ -344,7 +344,18 @@ export function createAuthRouter(io: Server): Router {
 
     res
       .status(201)
-      .json(buildSessionPayload(toPublicUser(user, user.id), false, token));
+      .json(
+        buildSessionPayload(
+          toPublicUser(
+            user,
+            user.id,
+            user.role,
+            dataStore.getPermissionMatrix(),
+          ),
+          false,
+          token,
+        ),
+      );
   });
 
   router.all('/login', loginIpLimiter, loginAccountIpLimiter);
@@ -438,7 +449,13 @@ export function createAuthRouter(io: Server): Router {
       deviceHash: requireDeviceHash(res),
     });
 
-    res.json(buildSessionPayload(toPublicUser(user, user.id), false, token));
+    res.json(
+      buildSessionPayload(
+        toPublicUser(user, user.id, user.role, dataStore.getPermissionMatrix()),
+        false,
+        token,
+      ),
+    );
   });
 
   router.post('/staff-room-login', async (req, res) => {
@@ -544,7 +561,12 @@ export function createAuthRouter(io: Server): Router {
       deviceHash: requireDeviceHash(res),
     });
     res.json(
-      buildSessionPayload(toPublicUser(user, user.id), false, token, true),
+      buildSessionPayload(
+        toPublicUser(user, user.id, user.role, dataStore.getPermissionMatrix()),
+        false,
+        token,
+        true,
+      ),
     );
   });
 
@@ -806,7 +828,15 @@ export function createAuthRouter(io: Server): Router {
     });
     res.json({
       ...buildSessionPayload(
-        { ...toPublicUser(user, user.id), email: user.email },
+        {
+          ...toPublicUser(
+            user,
+            user.id,
+            user.role,
+            dataStore.getPermissionMatrix(),
+          ),
+          email: user.email,
+        },
         false,
         renewedToken,
         auth.staffRoomAccessVersion ===

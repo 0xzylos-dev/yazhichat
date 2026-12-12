@@ -1183,6 +1183,14 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(ownerLogin.body.preferences.chatSounds).toBe(true);
     expect(ownerLogin.body.preferences.usernameSounds).toBe(true);
     expect(ownerLogin.body.preferences.mainLoungeReplySounds).toBe(true);
+    expect(ownerLogin.body.permissions).toContain('privacy:last_seen');
+    expect(memberLogin.body.permissions).not.toContain('privacy:last_seen');
+
+    const memberLastSeenChange = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ profilePrivacy: { showLastSeen: false } });
+    expect(memberLastSeenChange.status).toBe(403);
 
     const emailOnly = await request(app)
       .patch('/api/users/me/profile')
@@ -1341,6 +1349,7 @@ describe('YazhiChat API architecture & permissions', () => {
           showLocation: false,
           showFriends: false,
           showGifts: false,
+          showLastSeen: false,
         },
       });
     expect(privateProfile.status).toBe(200);
