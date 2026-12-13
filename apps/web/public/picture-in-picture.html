@@ -4,7 +4,53 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>YazhiChat Picture-in-Picture</title>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #000;
+      }
+      iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+    </style>
   </head>
   <body>
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const videoId = params.get('v');
+      if (/^[a-zA-Z0-9_-]{11}$/.test(videoId || '')) {
+        const start = Math.max(
+          0,
+          Math.floor(Number(params.get('start') || '0') || 0),
+        );
+        const autoplay = params.get('autoplay') === '1' ? '1' : '0';
+        const origin = params.get('origin') || window.location.origin;
+        const iframe = document.createElement('iframe');
+        iframe.title = 'YouTube picture-in-picture';
+        iframe.allow =
+          'autoplay; encrypted-media; picture-in-picture';
+        iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+        iframe.allowFullscreen = true;
+        iframe.src =
+          'https://www.youtube-nocookie.com/embed/' +
+          videoId +
+          '?autoplay=' +
+          autoplay +
+          '&controls=1&enablejsapi=1&origin=' +
+          encodeURIComponent(origin) +
+          '&playsinline=1&start=' +
+          start +
+          '&widget_referrer=' +
+          encodeURIComponent(origin + '/');
+        document.body.append(iframe);
+      }
+    </script>
   </body>
 </html>
