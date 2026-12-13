@@ -230,6 +230,19 @@ const UserSchema = new Schema(
       privateMessagesFromFriendsOnly: { type: Boolean, default: false },
     },
     ignoredUserIds: { type: [String], default: [] },
+    youtubePlaylist: {
+      type: [
+        new Schema(
+          {
+            videoId: { type: String, required: true },
+            displayName: { type: String, required: true, maxlength: 200 },
+            addedAt: { type: String, required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
     authVersion: { type: Number, default: 0 },
     feedReadAt: { type: Schema.Types.Mixed, default: {} },
     lastActiveAt: { type: String, required: true },
@@ -498,6 +511,39 @@ const ConfigSingletonSchema = new Schema(
   { versionKey: false },
 );
 
+const YouTubeVideoSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    title: { type: String, required: true },
+    channelTitle: { type: String, required: true },
+    thumbnailUrl: { type: String, required: true },
+    updatedAt: { type: String, required: true },
+  },
+  { versionKey: false },
+);
+
+const YouTubeSearchCacheSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    items: {
+      type: [
+        new Schema(
+          {
+            videoId: { type: String, required: true },
+            title: { type: String, required: true },
+            channelTitle: { type: String, required: true },
+            thumbnailUrl: { type: String },
+          },
+          { _id: false },
+        ),
+      ],
+      required: true,
+    },
+    updatedAt: { type: String, required: true },
+  },
+  { versionKey: false },
+);
+
 const MediaMetadataSchema = new Schema(
   {
     _id: { type: String, required: true },
@@ -726,6 +772,14 @@ export const UserNotificationModel = mongoose.model(
 export const ConfigSingletonModel = mongoose.model(
   'ConfigSingleton',
   ConfigSingletonSchema,
+);
+export const YouTubeVideoModel = mongoose.model(
+  'YouTubeVideo',
+  YouTubeVideoSchema,
+);
+export const YouTubeSearchCacheModel = mongoose.model(
+  'YouTubeSearchCache',
+  YouTubeSearchCacheSchema,
 );
 export const MediaMetadataModel = mongoose.model(
   'MediaMetadata',

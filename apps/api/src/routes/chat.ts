@@ -28,9 +28,12 @@ import { publicRoom } from '../realtime/publicRoom.js';
 import { processPublicMessageSend } from '../realtime/publicSend.js';
 import { dataStore } from '../store/dataStore.js';
 import { GIF_CATALOG, STICKER_CATALOG } from '../store/seedData.js';
-import { SlidingWindowLimiter } from '../domain/security.js';
+import { extractYouTubeId, SlidingWindowLimiter } from '../domain/security.js';
 import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
-import type { MediaMetadataItem } from '../domain/types.js';
+import type {
+  MediaMetadataItem,
+  YouTubeSearchResult,
+} from '../domain/types.js';
 import { staffRoom } from '../realtime/staffRoom.js';
 
 const mediaUploadLimiter = new SlidingWindowLimiter();
@@ -81,6 +84,11 @@ const youtubeSearchResponseSchema = z.object({
       }),
     }),
   ),
+});
+const youtubeOembedResponseSchema = z.object({
+  title: z.string().trim().min(1).max(500),
+  author_name: z.string().trim().min(1).max(200),
+  thumbnail_url: z.url(),
 });
 
 function parseChatMediaBody(
@@ -133,6 +141,27 @@ function parseMediaId(value: string | string[] | undefined): string | null {
   if (typeof value !== 'string') return null;
   const parsed = z.uuid().safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+async function getYouTubePlaylistItems(userId: string) {
+  const user = dataStore.getUserById(userId);
+  if (!user) return [];
+  return Promise.all(
+    (user.youtubePlaylist ?? []).map(async (entry) => {
+      const video = await dataStore.getYouTubeVideo(entry.videoId);
+      return {
+        videoId: entry.videoId,
+        title: video?.title ?? entry.displayName,
+        displayName: entry.displayName,
+        channelTitle: video?.channelTitle ?? 'YouTube',
+        thumbnailUrl:
+          video?.thumbnailUrl ??
+          `https://i.ytimg.com/vi/${entry.videoId}/hqdefault.jpg`,
+        url: `https://www.youtube.com/watch?v=${entry.videoId}`,
+        addedAt: entry.addedAt,
+      };
+    }),
+  );
 }
 
 export function createChatRouter(io: Server): Router {
@@ -502,6 +531,179 @@ export function createChatRouter(io: Server): Router {
   );
 
   router.get(
+    '/youtube-playlist',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const user = dataStore.getUserById(req.auth!.sub);
+      if (!user) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+
+      const items = await getYouTubePlaylistItems(req.auth!.sub);
+      res.json({ items, limit: 50 });
+    },
+  );
+
+  router.post(
+    '/youtube-playlist',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = z
+        .object({
+          url: z.string().trim().min(1).max(2048),
+          displayName: z.string().trim().max(200).optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Enter a valid YouTube video URL' });
+        return;
+      }
+
+      const videoId = extractYouTubeId(parsed.data.url);
+      if (!videoId) {
+        res.status(400).json({ error: 'Enter a valid YouTube video URL' });
+        return;
+      }
+
+      const user = dataStore.getUserById(req.auth!.sub);
+      if (!user) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      if ((user.youtubePlaylist ?? []).length >= 50) {
+        res.status(409).json({ error: 'Your playlist is full (50 videos)' });
+        return;
+      }
+      if (user.youtubePlaylist?.some((entry) => entry.videoId === videoId)) {
+        res.json({
+          items: await getYouTubePlaylistItems(req.auth!.sub),
+          added: false,
+        });
+        return;
+      }
+
+      let video = await dataStore.getYouTubeVideo(videoId);
+      if (!video) {
+        const oembedUrl = new URL('https://www.youtube.com/oembed');
+        oembedUrl.searchParams.set(
+          'url',
+          `https://www.youtube.com/watch?v=${videoId}`,
+        );
+        oembedUrl.searchParams.set('format', 'json');
+        try {
+          const response = await fetch(oembedUrl, {
+            signal: AbortSignal.timeout(6_000),
+          });
+          if (!response.ok) {
+            res.status(422).json({
+              error: 'This YouTube video is unavailable or cannot be added.',
+            });
+            return;
+          }
+          const payload: unknown = await response.json().catch(() => undefined);
+          const metadata = youtubeOembedResponseSchema.safeParse(payload);
+          if (!metadata.success) {
+            res.status(502).json({
+              error: 'YouTube returned unexpected video details.',
+            });
+            return;
+          }
+          video = await dataStore.saveYouTubeVideo({
+            videoId,
+            title: metadata.data.title.slice(0, 200),
+            channelTitle: metadata.data.author_name.slice(0, 100),
+            thumbnailUrl: metadata.data.thumbnail_url,
+          });
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'TimeoutError') {
+            res
+              .status(504)
+              .json({ error: 'YouTube details request timed out.' });
+            return;
+          }
+          if (error instanceof TypeError) {
+            res
+              .status(502)
+              .json({ error: 'Could not reach YouTube right now.' });
+            return;
+          }
+          throw error;
+        }
+      }
+
+      const result = await dataStore.addYouTubePlaylistEntry(req.auth!.sub, {
+        videoId,
+        displayName: parsed.data.displayName || video.title,
+        addedAt: new Date().toISOString(),
+      });
+      if (result === 'full') {
+        res.status(409).json({ error: 'Your playlist is full (50 videos)' });
+        return;
+      }
+      if (result === 'missing-user') {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      res.json({
+        items: await getYouTubePlaylistItems(req.auth!.sub),
+        added: result === 'added',
+      });
+    },
+  );
+
+  router.patch(
+    '/youtube-playlist/order',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = z
+        .object({
+          videoIds: z.array(z.string().regex(/^[A-Za-z0-9_-]{11}$/)).max(50),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid playlist order' });
+        return;
+      }
+      const updated = await dataStore.reorderYouTubePlaylist(
+        req.auth!.sub,
+        parsed.data.videoIds,
+      );
+      if (!updated) {
+        res
+          .status(400)
+          .json({ error: 'Playlist order does not match your list' });
+        return;
+      }
+      res.json({ items: await getYouTubePlaylistItems(req.auth!.sub) });
+    },
+  );
+
+  router.delete(
+    '/youtube-playlist/:videoId',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const videoId = z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{11}$/)
+        .safeParse(req.params.videoId);
+      if (!videoId.success) {
+        res.status(400).json({ error: 'Invalid YouTube video ID' });
+        return;
+      }
+      const removed = await dataStore.removeYouTubePlaylistEntry(
+        req.auth!.sub,
+        videoId.data,
+      );
+      if (!removed) {
+        res.status(404).json({ error: 'Video not found in your playlist' });
+        return;
+      }
+      res.json({ items: await getYouTubePlaylistItems(req.auth!.sub) });
+    },
+  );
+
+  router.get(
     '/youtube-search',
     requireAuth,
     requirePermission('public_chat:send'),
@@ -515,6 +717,13 @@ export function createChatRouter(io: Server): Router {
         .safeParse(req.query.q);
       if (!parsedQuery.success) {
         res.status(400).json({ error: 'Search needs 2–100 characters' });
+        return;
+      }
+      const cachedItems = await dataStore.getYouTubeSearchCache(
+        parsedQuery.data,
+      );
+      if (cachedItems) {
+        res.json({ items: cachedItems });
         return;
       }
       if (!config.YOUTUBE_KEY) {
@@ -567,20 +776,35 @@ export function createChatRouter(io: Server): Router {
           return;
         }
 
-        const items = parsedResponse.data.items.map((item) => {
-          const thumbnail =
-            item.snippet.thumbnails?.medium ??
-            item.snippet.thumbnails?.high ??
-            item.snippet.thumbnails?.default;
-          return {
-            videoId: item.id.videoId,
-            title: item.snippet.title.slice(0, 200),
-            channelTitle: item.snippet.channelTitle.slice(0, 100),
-            thumbnailUrl: thumbnail?.url.startsWith('https://')
-              ? thumbnail.url
-              : undefined,
-          };
-        });
+        const items: YouTubeSearchResult[] = parsedResponse.data.items.map(
+          (item) => {
+            const thumbnail =
+              item.snippet.thumbnails?.medium ??
+              item.snippet.thumbnails?.high ??
+              item.snippet.thumbnails?.default;
+            return {
+              videoId: item.id.videoId,
+              title: item.snippet.title.slice(0, 200),
+              channelTitle: item.snippet.channelTitle.slice(0, 100),
+              thumbnailUrl: thumbnail?.url.startsWith('https://')
+                ? thumbnail.url
+                : `https://i.ytimg.com/vi/${item.id.videoId}/hqdefault.jpg`,
+            };
+          },
+        );
+        await Promise.all(
+          items.map((item) =>
+            dataStore.saveYouTubeVideo({
+              videoId: item.videoId,
+              title: item.title,
+              channelTitle: item.channelTitle,
+              thumbnailUrl:
+                item.thumbnailUrl ??
+                `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
+            }),
+          ),
+        );
+        await dataStore.saveYouTubeSearchCache(parsedQuery.data, items);
         res.json({ items });
       } catch (error) {
         if (error instanceof DOMException && error.name === 'TimeoutError') {

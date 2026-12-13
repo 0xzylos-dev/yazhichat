@@ -49,6 +49,9 @@ import type {
   UnderageDeviceBlock,
   UserNotificationItem,
   UserRecord,
+  YouTubePlaylistEntry,
+  YouTubeSearchResult,
+  YouTubeVideoRecord,
 } from '../domain/types.js';
 import {
   AuditEventModel,
@@ -66,6 +69,8 @@ import {
   ReportModel,
   SupportQueryModel,
   UserNotificationModel,
+  YouTubeSearchCacheModel,
+  YouTubeVideoModel,
   UserModel,
 } from '../models/mongoose.js';
 
@@ -364,6 +369,7 @@ function normalizeUser(user: UserRecord): UserRecord {
       ...user.childSafety,
     },
     ignoredUserIds: user.ignoredUserIds ?? [],
+    youtubePlaylist: user.youtubePlaylist ?? [],
     dailyCheckinDates: user.dailyCheckinDates ?? [],
     profileLikedByIds: user.profileLikedByIds ?? [],
     claimedAchievementIds: user.claimedAchievementIds ?? [],
@@ -372,6 +378,19 @@ function normalizeUser(user: UserRecord): UserRecord {
     goldMessageEarnedToday: user.goldMessageEarnedToday ?? 0,
     authVersion: user.authVersion ?? 0,
   };
+}
+
+function normalizeYouTubeSearchQuery(query: string): string {
+  return query.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 11000
+  );
 }
 
 export function toPublicUser(
@@ -509,6 +528,8 @@ export interface LeaderboardRow {
 export class DataStore {
   private mode: 'memory' | 'mongodb' = 'memory';
   private users = new Map<string, UserRecord>();
+  private youtubeVideos = new Map<string, YouTubeVideoRecord>();
+  private youtubeSearchCache = new Map<string, YouTubeSearchResult[]>();
   private usersByUsernameLower = new Map<string, UserRecord>();
   private userIdsByInitial = new Map<string, Set<string>>();
   private usersByEmailLower = new Map<string, UserRecord>();
@@ -585,6 +606,8 @@ export class DataStore {
   );
 
   async init(useMongo: boolean): Promise<void> {
+    this.youtubeVideos.clear();
+    this.youtubeSearchCache.clear();
     this.mode =
       useMongo && mongoose.connection.readyState === 1 ? 'mongodb' : 'memory';
 
@@ -874,7 +897,8 @@ export class DataStore {
   }
 
   private async seedMongoIfEmpty(): Promise<void> {
-    const schemaDoc = await ConfigSingletonModel.findById('schemaVersion').lean();
+    const schemaDoc =
+      await ConfigSingletonModel.findById('schemaVersion').lean();
     const currentSchemaVersion =
       typeof schemaDoc?.payload === 'number' ? schemaDoc.payload : 0;
 
@@ -1140,7 +1164,9 @@ export class DataStore {
         return {
           updateOne: {
             filter: { _id: doc._id },
-            update: { $set: { goldEarnedTotal: this.getGoldEarnedTotal(user) } },
+            update: {
+              $set: { goldEarnedTotal: this.getGoldEarnedTotal(user) },
+            },
           },
         };
       })
@@ -1364,7 +1390,9 @@ export class DataStore {
       });
       this.giftCatalog = mergedCatalog;
       if (builtInsChanged || mergedCatalog.length !== savedCatalog.length) {
-        singletonWrites.push(this.persistSingleton('giftCatalog', mergedCatalog));
+        singletonWrites.push(
+          this.persistSingleton('giftCatalog', mergedCatalog),
+        );
       }
     }
     const trackingStartPayload = singletonsById.get('rankedTrackingStartDate');
@@ -1950,9 +1978,155 @@ export class DataStore {
     }
   }
 
+  async getYouTubeVideo(
+    videoId: string,
+  ): Promise<YouTubeVideoRecord | undefined> {
+    const cached = this.youtubeVideos.get(videoId);
+    if (cached) return { ...cached };
+    if (this.mode !== 'mongodb') return undefined;
+
+    const doc = await YouTubeVideoModel.findById(videoId).lean();
+    if (!doc) return undefined;
+    const record: YouTubeVideoRecord = {
+      videoId: String(doc._id),
+      title: doc.title,
+      channelTitle: doc.channelTitle,
+      thumbnailUrl: doc.thumbnailUrl,
+      updatedAt: doc.updatedAt,
+    };
+    this.youtubeVideos.set(videoId, record);
+    return { ...record };
+  }
+
+  async saveYouTubeVideo(
+    video: Omit<YouTubeVideoRecord, 'updatedAt'>,
+  ): Promise<YouTubeVideoRecord> {
+    const record = { ...video, updatedAt: new Date().toISOString() };
+    if (this.mode === 'mongodb') {
+      const filter = { _id: record.videoId };
+      const update = {
+        $set: {
+          title: record.title,
+          channelTitle: record.channelTitle,
+          thumbnailUrl: record.thumbnailUrl,
+          updatedAt: record.updatedAt,
+        },
+      };
+      try {
+        await YouTubeVideoModel.updateOne(filter, update, { upsert: true });
+      } catch (error) {
+        if (!isDuplicateKeyError(error)) throw error;
+        await YouTubeVideoModel.updateOne(filter, update);
+      }
+    }
+    this.youtubeVideos.set(record.videoId, record);
+    return { ...record };
+  }
+
+  async getYouTubeSearchCache(
+    query: string,
+  ): Promise<YouTubeSearchResult[] | undefined> {
+    const key = normalizeYouTubeSearchQuery(query);
+    const cached = this.youtubeSearchCache.get(key);
+    if (cached) return structuredClone(cached);
+    if (this.mode !== 'mongodb') return undefined;
+
+    const doc = await YouTubeSearchCacheModel.findById(key).lean();
+    if (!doc) return undefined;
+    const items = doc.items.map((item) => ({
+      videoId: item.videoId,
+      title: item.title,
+      channelTitle: item.channelTitle,
+      ...(item.thumbnailUrl ? { thumbnailUrl: item.thumbnailUrl } : {}),
+    }));
+    this.youtubeSearchCache.set(key, items);
+    return structuredClone(items);
+  }
+
+  async saveYouTubeSearchCache(
+    query: string,
+    items: YouTubeSearchResult[],
+  ): Promise<void> {
+    const key = normalizeYouTubeSearchQuery(query);
+    const normalizedItems = structuredClone(items);
+    if (this.mode === 'mongodb') {
+      const filter = { _id: key };
+      const update = {
+        $set: {
+          items: normalizedItems,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+      try {
+        await YouTubeSearchCacheModel.updateOne(filter, update, {
+          upsert: true,
+        });
+      } catch (error) {
+        if (!isDuplicateKeyError(error)) throw error;
+        await YouTubeSearchCacheModel.updateOne(filter, update);
+      }
+    }
+    this.youtubeSearchCache.set(key, normalizedItems);
+  }
+
   // --- Users ---
   getUserById(id: string): UserRecord | undefined {
     return this.users.get(id);
+  }
+
+  async addYouTubePlaylistEntry(
+    userId: string,
+    entry: YouTubePlaylistEntry,
+  ): Promise<'added' | 'exists' | 'full' | 'missing-user'> {
+    const user = this.users.get(userId);
+    if (!user) return 'missing-user';
+    const playlist = (user.youtubePlaylist ??= []);
+    if (playlist.some((item) => item.videoId === entry.videoId))
+      return 'exists';
+    if (playlist.length >= 50) return 'full';
+    playlist.push(entry);
+    await this.persistUser(user);
+    return 'added';
+  }
+
+  async reorderYouTubePlaylist(
+    userId: string,
+    videoIds: string[],
+  ): Promise<boolean> {
+    const user = this.users.get(userId);
+    if (!user) return false;
+    const playlist = user.youtubePlaylist ?? [];
+    if (
+      videoIds.length !== playlist.length ||
+      new Set(videoIds).size !== playlist.length
+    ) {
+      return false;
+    }
+    const entries = new Map(playlist.map((entry) => [entry.videoId, entry]));
+    const orderedEntries: YouTubePlaylistEntry[] = [];
+    for (const videoId of videoIds) {
+      const entry = entries.get(videoId);
+      if (!entry) return false;
+      orderedEntries.push(entry);
+    }
+    user.youtubePlaylist = orderedEntries;
+    await this.persistUser(user);
+    return true;
+  }
+
+  async removeYouTubePlaylistEntry(
+    userId: string,
+    videoId: string,
+  ): Promise<boolean> {
+    const user = this.users.get(userId);
+    if (!user) return false;
+    const playlist = user.youtubePlaylist ?? [];
+    if (!playlist.some((entry) => entry.videoId === videoId)) return false;
+    user.youtubePlaylist = playlist.filter(
+      (entry) => entry.videoId !== videoId,
+    );
+    await this.persistUser(user);
+    return true;
   }
 
   listMentionUsers(): Array<{ id: string; username: string }> {
@@ -2045,7 +2219,10 @@ export class DataStore {
           sensitivity: 'base',
         }),
       );
-    return { users: filtered.slice(offset, offset + limit), total: filtered.length };
+    return {
+      users: filtered.slice(offset, offset + limit),
+      total: filtered.length,
+    };
   }
 
   getActiveUnderageDeviceBlock(
@@ -3506,8 +3683,7 @@ export class DataStore {
       if (!peerSummary) continue;
 
       const clearedAt = conv.clearedBefore[userId];
-      const hasVisibleMessage =
-        !clearedAt || conv.lastMessageAt > clearedAt;
+      const hasVisibleMessage = !clearedAt || conv.lastMessageAt > clearedAt;
 
       results.push({
         conversationId: conv.id,
@@ -3557,9 +3733,8 @@ export class DataStore {
       );
     }
 
-    const clearedAt = this.conversations.get(conversationId)?.clearedBefore[
-      userId
-    ];
+    const clearedAt =
+      this.conversations.get(conversationId)?.clearedBefore[userId];
     const doc = await PrivateMessageModel.findOne({
       _id: messageId,
       conversationId,

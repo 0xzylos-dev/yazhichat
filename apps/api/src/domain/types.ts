@@ -305,6 +305,7 @@ export interface UserRecord {
   profilePrivacy?: ProfilePrivacySettings;
   childSafety?: ChildSafetySettings;
   ignoredUserIds?: string[];
+  youtubePlaylist?: YouTubePlaylistEntry[];
   authVersion?: number;
   accentColor: string;
   rewardTier: RewardTier;
@@ -363,6 +364,27 @@ export interface UserRecord {
   feedReadAt?: Partial<Record<CommunityFeedKind, string>>;
   createdAt: string;
   lastActiveAt: string;
+}
+
+export interface YouTubePlaylistEntry {
+  videoId: string;
+  displayName: string;
+  addedAt: string;
+}
+
+export interface YouTubeVideoRecord {
+  videoId: string;
+  title: string;
+  channelTitle: string;
+  thumbnailUrl: string;
+  updatedAt: string;
+}
+
+export interface YouTubeSearchResult {
+  videoId: string;
+  title: string;
+  channelTitle: string;
+  thumbnailUrl?: string;
 }
 
 export type ChatTextFont =

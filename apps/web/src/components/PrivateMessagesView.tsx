@@ -59,9 +59,7 @@ import {
 import { removeEmbeddedMediaUrls } from '../lib/chatMessageText';
 import { GiphyPicker, type GiphySelection } from './GiphyPicker';
 import { ComposerMessageInput } from './ComposerMessageInput';
-import {
-  getEditableSelection,
-} from '../lib/editableText';
+import { getEditableSelection } from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import type {
   ConversationSummary,
@@ -75,6 +73,10 @@ import type {
 import { AttachmentCard } from './AttachmentCard';
 import { StickerPackSwipeArea, StickerPackTabs } from './StickerPackTabs';
 import { VoiceMessageRecorder } from './VoiceMessageRecorder';
+import {
+  YouTubePlaylistPicker,
+  type YouTubePlaylistItem,
+} from './YouTubePlaylistPicker';
 import {
   MemberDirectoryPanel,
   type MemberDirectoryUser,
@@ -394,13 +396,6 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
   );
 });
 
-interface YouTubeSearchResult {
-  videoId: string;
-  title: string;
-  channelTitle: string;
-  thumbnailUrl?: string;
-}
-
 interface PrivateMessagesViewProps {
   session: SessionState;
   socket: Socket | null;
@@ -500,12 +495,6 @@ export function PrivateMessagesView({
   const [selectedStickerTokens, setSelectedStickerTokens] = useState<
     SelectedStickerToken[]
   >([]);
-  const [youtubeQuery, setYoutubeQuery] = useState('');
-  const [youtubeResults, setYoutubeResults] = useState<YouTubeSearchResult[]>(
-    [],
-  );
-  const [youtubeSearchError, setYoutubeSearchError] = useState('');
-  const [youtubeSearchLoading, setYoutubeSearchLoading] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
   const [confirmDeleteConversation, setConfirmDeleteConversation] =
     useState(false);
@@ -525,7 +514,6 @@ export function PrivateMessagesView({
     null,
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const youtubeInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
   const threadRequestRef = useRef(0);
   const unreadRevisionRef = useRef(0);
@@ -545,10 +533,6 @@ export function PrivateMessagesView({
     },
     [],
   );
-
-  useEffect(() => {
-    if (activePopover === 'youtube') youtubeInputRef.current?.focus();
-  }, [activePopover]);
 
   useEffect(() => {
     if (isMuted) setActivePopover(null);
@@ -1145,40 +1129,10 @@ export function PrivateMessagesView({
     }
   }
 
-  async function searchYouTubeVideos(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (isMuted) return;
-    const query = youtubeQuery.trim();
-    if (query.length < 2) {
-      setYoutubeSearchError('Enter at least two characters to search.');
-      setYoutubeResults([]);
-      return;
-    }
-
-    setYoutubeSearchLoading(true);
-    setYoutubeSearchError('');
-    try {
-      const result = await apiRequest<{ items: YouTubeSearchResult[] }>(
-        `/api/chat/youtube-search?q=${encodeURIComponent(query)}`,
-        { token: session.token },
-      );
-      setYoutubeResults(result.items);
-      if (result.items.length === 0) setYoutubeSearchError('No videos found.');
-    } catch (err) {
-      setYoutubeResults([]);
-      setYoutubeSearchError(
-        err instanceof Error ? err.message : 'YouTube search failed.',
-      );
-    } finally {
-      setYoutubeSearchLoading(false);
-    }
-  }
-
-  function selectYouTubeVideo(video: YouTubeSearchResult) {
-    const videoUrl = `https://www.youtube.com/watch?v=${video.videoId}`;
+  function selectYouTubeVideo(video: YouTubePlaylistItem) {
     const nextDraft = draft.trim()
-      ? `${draft.trimEnd()} ${videoUrl}`
-      : videoUrl;
+      ? `${draft.trimEnd()} ${video.url}`
+      : video.url;
     if (nextDraft.length > 1000) {
       onNotify(
         'There is not enough room for the selected video link.',
@@ -2206,90 +2160,12 @@ export function PrivateMessagesView({
                 )}
 
                 {activePopover === 'youtube' && !isMuted && (
-                  <div
-                    className="floating-popover youtube-search-popover"
-                    role="dialog"
-                    aria-label="YouTube video search"
-                  >
-                    <div className="composer-popover-heading">
-                      <span>Search YouTube</span>
-                      <button
-                        type="button"
-                        className="mini-action-btn"
-                        onClick={() => setActivePopover(null)}
-                        aria-label="Close YouTube search"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                    <form
-                      className="youtube-search-form"
-                      onSubmit={(event) => void searchYouTubeVideos(event)}
-                    >
-                      <input
-                        ref={youtubeInputRef}
-                        className="input"
-                        type="search"
-                        value={youtubeQuery}
-                        disabled={isMuted}
-                        onChange={(event) => {
-                          setYoutubeQuery(event.target.value);
-                          setYoutubeSearchError('');
-                        }}
-                        placeholder="Search videos..."
-                        maxLength={100}
-                        aria-label="Search YouTube videos"
-                      />
-                      <button
-                        type="submit"
-                        className="btn-primary"
-                        disabled={
-                          isMuted ||
-                          youtubeSearchLoading ||
-                          youtubeQuery.trim().length < 2
-                        }
-                        aria-label="Search YouTube"
-                      >
-                        <Search size={15} />
-                      </button>
-                    </form>
-                    <div
-                      className="youtube-search-status"
-                      role="status"
-                      aria-live="polite"
-                    >
-                      {youtubeSearchLoading
-                        ? 'Searching YouTube…'
-                        : youtubeSearchError}
-                    </div>
-                    <div className="youtube-search-results">
-                      {youtubeResults.map((video) => (
-                        <button
-                          key={video.videoId}
-                          type="button"
-                          className="youtube-search-result"
-                          onClick={() => selectYouTubeVideo(video)}
-                          aria-label={`Add ${video.title} by ${video.channelTitle}`}
-                        >
-                          {video.thumbnailUrl ? (
-                            <img
-                              src={video.thumbnailUrl}
-                              alt=""
-                              loading="lazy"
-                            />
-                          ) : (
-                            <span className="youtube-result-placeholder">
-                              <Play size={18} />
-                            </span>
-                          )}
-                          <span className="youtube-result-copy">
-                            <strong>{video.title}</strong>
-                            <small>{video.channelTitle}</small>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  <YouTubePlaylistPicker
+                    token={session.token}
+                    disabled={isMuted}
+                    onSelect={selectYouTubeVideo}
+                    onClose={() => setActivePopover(null)}
+                  />
                 )}
 
                 {peerTyping && (
@@ -2554,8 +2430,8 @@ export function PrivateMessagesView({
                           )
                         }
                         disabled={isMuted}
-                        title="Search YouTube"
-                        aria-label="Search YouTube"
+                        title="Your YouTube playlist"
+                        aria-label="Open YouTube playlist"
                         aria-expanded={activePopover === 'youtube'}
                       >
                         <svg

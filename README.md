@@ -19,8 +19,11 @@ signatures and stores binaries outside MongoDB. Global playback continues when n
 the lounge, private messages, and other pages.
 Underage blocks use a signed HttpOnly device cookie instead of a client-provided identifier.
 Clearing browser cookies can reset that device identity; this is not formal age verification.
-The YouTube picker uses the YouTube Data API; set `YOUTUBE_KEY` in the API environment to enable
-searches. The key stays server-side. `YOUTUBE_API_KEY` remains supported as a legacy fallback.
+The YouTube playlist lets each account save up to 50 videos by pasting a YouTube URL; titles and
+thumbnails are filled from YouTube metadata, and the optional search is available from the playlist.
+Video metadata and search results are cached in MongoDB so users share one video record and repeated
+searches reuse saved results. Set `YOUTUBE_KEY` in the API environment to enable searches. The key
+stays server-side. `YOUTUBE_API_KEY` remains supported as a legacy fallback.
 The GIF picker calls GIPHY directly from the browser. Set separate web keys for the public and
 private chat sections using `VITE_GIPHY_PUBLIC_CHAT_API_KEY` and
 `VITE_GIPHY_PRIVATE_CHAT_API_KEY` in `apps/web/.env`. Vite exposes these keys in browser code, as

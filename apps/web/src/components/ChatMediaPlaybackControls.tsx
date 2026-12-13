@@ -9,14 +9,12 @@ import {
   FastForward,
   Minimize2,
   Pause,
-  PictureInPicture2,
   Play,
   Rewind,
   Volume2,
   Video,
   X,
 } from 'lucide-react';
-import { createPortal } from 'react-dom';
 import {
   clearChatMedia,
   setChatMediaMinimized,
@@ -51,10 +49,6 @@ interface ActiveDrag extends FloatingPosition {
   moved: boolean;
 }
 
-interface DocumentPictureInPictureApi {
-  requestWindow(options: { width: number; height: number }): Promise<Window>;
-}
-
 const EMPTY_PROGRESS: PlaybackProgress = {
   currentTime: 0,
   duration: 0,
@@ -68,7 +62,6 @@ export function ChatMediaPlaybackControls() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const youtubeFrameRef = useRef<HTMLIFrameElement>(null);
-  const pictureInPictureWindowRef = useRef<Window | null>(null);
   const youtubeReadyRef = useRef(false);
   const pendingYouTubeCommandsRef = useRef<
     Array<{ func: string; args: unknown[] }>
@@ -77,13 +70,6 @@ export function ChatMediaPlaybackControls() {
   const suppressClickRef = useRef(false);
   const [floatingPosition, setFloatingPosition] =
     useState<FloatingPosition | null>(null);
-  const [pictureInPictureWindow, setPictureInPictureWindow] =
-    useState<Window | null>(null);
-  const [pictureInPictureStart, setPictureInPictureStart] = useState<{
-    mediaId: string;
-    seconds: number;
-  } | null>(null);
-  const [pictureInPictureError, setPictureInPictureError] = useState('');
   const [layout, setLayout] = useState<ControlLayout>(() => ({
     headerBottom: 0,
     composerTop:
@@ -96,16 +82,8 @@ export function ChatMediaPlaybackControls() {
     audio: EMPTY_PROGRESS,
     video: EMPTY_PROGRESS,
   });
-  const progressRef = useRef(progress);
-
   const audio = activeMedia.audio;
   const video = activeMedia.video;
-  progressRef.current = progress;
-
-  useEffect(() => {
-    if (video || !pictureInPictureWindowRef.current) return;
-    pictureInPictureWindowRef.current.close();
-  }, [video]);
 
   useEffect(() => {
     const main = document.querySelector('.workspace-main');
@@ -341,8 +319,7 @@ export function ChatMediaPlaybackControls() {
       }));
     };
 
-    const playerWindow = pictureInPictureWindow ?? window;
-    playerWindow.addEventListener('message', handleYouTubeMessage);
+    window.addEventListener('message', handleYouTubeMessage);
     initializeYouTubePlayer();
     const timer = window.setInterval(() => {
       if (youtubeReadyRef.current) {
@@ -352,18 +329,17 @@ export function ChatMediaPlaybackControls() {
       }
     }, 1_000);
     return () => {
-      playerWindow.removeEventListener('message', handleYouTubeMessage);
+      window.removeEventListener('message', handleYouTubeMessage);
       window.clearInterval(timer);
       youtubeReadyRef.current = false;
       pendingYouTubeCommandsRef.current = [];
     };
-  }, [pictureInPictureWindow, video]);
+  }, [video]);
 
   useEffect(
     () => () => {
       audioRef.current?.pause();
       videoRef.current?.pause();
-      pictureInPictureWindowRef.current?.close();
       clearChatMedia();
     },
     [],
@@ -434,117 +410,6 @@ export function ChatMediaPlaybackControls() {
         args: ['onReady'],
       }),
       '*',
-    );
-  }
-
-  async function togglePictureInPicture(media: ActiveChatMedia) {
-    setPictureInPictureError('');
-    if (media.provider === 'youtube') {
-      if (pictureInPictureWindowRef.current) {
-        pictureInPictureWindowRef.current.close();
-        return;
-      }
-
-      const pictureInPictureApi = (
-        window as Window & {
-          documentPictureInPicture?: DocumentPictureInPictureApi;
-        }
-      ).documentPictureInPicture;
-      if (!pictureInPictureApi) {
-        setPictureInPictureError(
-          "YouTube picture-in-picture is unavailable in this browser or device. On Android, try YouTube's own picture-in-picture controls if enabled; this button requires desktop Chrome or another browser with Document Picture-in-Picture.",
-        );
-        return;
-      }
-
-      let openedWindow: Window | null = null;
-      try {
-        const pipWindow = await pictureInPictureApi.requestWindow({
-          width: 480,
-          height: 270,
-        });
-        if (!pipWindow) {
-          setPictureInPictureError('Could not open picture-in-picture.');
-          return;
-        }
-
-        openedWindow = pipWindow;
-        pipWindow.document.title = media.title;
-        const style = pipWindow.document.createElement('style');
-        style.textContent =
-          'html,body,#yazhichat-picture-in-picture{width:100%;height:100%;margin:0;overflow:hidden;background:#000}#yazhichat-picture-in-picture iframe{display:block;width:100%;height:100%;border:0}';
-        pipWindow.document.head.append(style);
-        pipWindow.addEventListener(
-          'pagehide',
-          () => {
-            setPictureInPictureStart({
-              mediaId: media.id,
-              seconds: Math.floor(progressRef.current.video.currentTime),
-            });
-            pictureInPictureWindowRef.current = null;
-            setPictureInPictureWindow(null);
-          },
-          { once: true },
-        );
-        pictureInPictureWindowRef.current = pipWindow;
-        setPictureInPictureStart({
-          mediaId: media.id,
-          seconds: Math.floor(progressRef.current.video.currentTime),
-        });
-        setPictureInPictureWindow(pipWindow);
-      } catch {
-        openedWindow?.close();
-        setPictureInPictureError('Could not open picture-in-picture.');
-      }
-      return;
-    }
-
-    const element = videoRef.current as
-      | (HTMLVideoElement & {
-          requestPictureInPicture?: () => Promise<unknown>;
-          webkitPresentationMode?: string;
-          webkitSetPresentationMode?: (mode: string) => void;
-          webkitSupportsPresentationMode?: (mode: string) => boolean;
-        })
-      | null;
-    if (!element) return;
-    if (element.requestPictureInPicture) {
-      try {
-        const pictureInPictureDocument = document as Document & {
-          pictureInPictureElement?: Element | null;
-          exitPictureInPicture?: () => Promise<void>;
-        };
-        if (pictureInPictureDocument.pictureInPictureElement === element) {
-          await pictureInPictureDocument.exitPictureInPicture?.();
-        } else {
-          await element.requestPictureInPicture();
-        }
-      } catch {
-        setPictureInPictureError('Could not open picture-in-picture.');
-      }
-      return;
-    }
-
-    if (element.webkitSetPresentationMode) {
-      if (
-        element.webkitSupportsPresentationMode?.('picture-in-picture') ===
-        false
-      ) {
-        setPictureInPictureError(
-          'Picture-in-picture is not supported by this browser.',
-        );
-        return;
-      }
-      element.webkitSetPresentationMode(
-        element.webkitPresentationMode === 'picture-in-picture'
-          ? 'inline'
-          : 'picture-in-picture',
-      );
-      return;
-    }
-
-    setPictureInPictureError(
-      'Picture-in-picture is not supported by this browser.',
     );
   }
 
@@ -720,25 +585,6 @@ export function ChatMediaPlaybackControls() {
               <span className="chat-media-status-dot" aria-hidden="true" />
               {status}
             </span>
-            {media.kind === 'video' && (
-              <button
-                type="button"
-                className="chat-media-minimize"
-                onClick={() => void togglePictureInPicture(media)}
-                aria-label={
-                  pictureInPictureWindowRef.current
-                    ? 'Close picture-in-picture'
-                    : 'Open picture-in-picture'
-                }
-                title={
-                  pictureInPictureWindowRef.current
-                    ? 'Close picture-in-picture'
-                    : 'Play in picture-in-picture'
-                }
-              >
-                <PictureInPicture2 size={15} />
-              </button>
-            )}
             <button
               type="button"
               className="chat-media-minimize"
@@ -760,30 +606,16 @@ export function ChatMediaPlaybackControls() {
           </div>
           {media.kind === 'video' &&
             (media.provider === 'youtube' ? (
-              pictureInPictureWindow ? (
-                <div className="chat-media-picture-in-picture-placeholder">
-                  Playing in picture-in-picture
-                </div>
-              ) : (
-                <iframe
-                  ref={youtubeFrameRef}
-                  onLoad={initializeYouTubePlayer}
-                  className="chat-media-video"
-                  src={getYouTubeEmbedUrl(
-                    media,
-                    pictureInPictureStart?.mediaId === media.id
-                      ? progress.video.playing
-                      : true,
-                    pictureInPictureStart?.mediaId === media.id
-                      ? pictureInPictureStart.seconds
-                      : 0,
-                  )}
-                  title={media.title}
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  allow="autoplay; encrypted-media; picture-in-picture"
-                  allowFullScreen
-                />
-              )
+              <iframe
+                ref={youtubeFrameRef}
+                onLoad={initializeYouTubePlayer}
+                className="chat-media-video"
+                src={getYouTubeEmbedUrl(media, true, 0)}
+                title={media.title}
+                referrerPolicy="strict-origin-when-cross-origin"
+                allow="autoplay; encrypted-media"
+                allowFullScreen
+              />
             ) : (
               <video
                 ref={videoRef}
@@ -829,11 +661,6 @@ export function ChatMediaPlaybackControls() {
                 }
               />
             ))}
-          {pictureInPictureError && media.kind === 'video' && (
-            <p className="chat-media-picture-in-picture-error" role="status">
-              {pictureInPictureError}
-            </p>
-          )}
           {media.provider === 'file' && (
             <div className="chat-media-seek-row">
               <span>{formatTime(playerState.currentTime)}</span>
@@ -1014,28 +841,6 @@ export function ChatMediaPlaybackControls() {
           }
         />
       )}
-      {pictureInPictureWindow &&
-        video?.provider === 'youtube' &&
-        createPortal(
-          <div id="yazhichat-picture-in-picture">
-            <iframe
-              ref={youtubeFrameRef}
-              onLoad={initializeYouTubePlayer}
-              title={video.title}
-              src={getYouTubeEmbedUrl(
-                video,
-                progress.video.playing,
-                pictureInPictureStart?.mediaId === video.id
-                  ? pictureInPictureStart.seconds
-                  : Math.floor(progress.video.currentTime),
-              )}
-              allow="autoplay; encrypted-media; picture-in-picture"
-              referrerPolicy="strict-origin-when-cross-origin"
-              allowFullScreen
-            />
-          </div>,
-          pictureInPictureWindow.document.body,
-        )}
     </div>
   );
 }

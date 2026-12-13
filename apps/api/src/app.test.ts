@@ -3402,6 +3402,12 @@ describe('YazhiChat API architecture & permissions', () => {
           thumbnailUrl: 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg',
         },
       ]);
+      const cachedSearch = await request(app)
+        .get('/api/chat/youtube-search?q=  AMBIENT   MUSIC ')
+        .set('Authorization', `Bearer ${token}`);
+      expect(cachedSearch.status).toBe(200);
+      expect(cachedSearch.body.items).toEqual(search.body.items);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
       const requestUrl = fetchMock.mock.calls[0]?.[0];
       expect(requestUrl).toBeInstanceOf(URL);
       if (requestUrl instanceof URL) {
@@ -3410,6 +3416,119 @@ describe('YazhiChat API architecture & permissions', () => {
       }
     } finally {
       config.YOUTUBE_KEY = originalKey;
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('keeps YouTube playlist entries per user and deduplicates shared metadata', async () => {
+    const login = async (identifier: string, password = 'YazhiDemo!2026') => {
+      const response = await request(app)
+        .post('/api/auth/login')
+        .send({ identifier, password });
+      expect(response.status).toBe(200);
+      return response.body.token as string;
+    };
+    const miraToken = await login('mira');
+    const ownerToken = await login('zylos', '1234567890');
+    const mira = dataStore.getUserByUsername('mira');
+    const owner = dataStore.getUserByUsername('zylos');
+    if (!mira || !owner) throw new Error('Expected seeded playlist users');
+    const originalMiraPlaylist = structuredClone(mira.youtubePlaylist ?? []);
+    const originalOwnerPlaylist = structuredClone(owner.youtubePlaylist ?? []);
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input) => {
+        const requestUrl =
+          input instanceof URL ? input : new URL(String(input));
+        const videoId = new URL(
+          requestUrl.searchParams.get('url') ?? '',
+        ).searchParams.get('v');
+        return new Response(
+          JSON.stringify({
+            title: `Song ${videoId}`,
+            author_name: 'Playlist Artist',
+            thumbnail_url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      });
+
+    try {
+      await dataStore.updateUser(mira.id, (user) => {
+        user.youtubePlaylist = [];
+      });
+      await dataStore.updateUser(owner.id, (user) => {
+        user.youtubePlaylist = [];
+      });
+
+      const firstAdd = await request(app)
+        .post('/api/chat/youtube-playlist')
+        .set('Authorization', `Bearer ${miraToken}`)
+        .send({
+          url: 'https://youtu.be/playlist001',
+          displayName: 'Road trip mix',
+        });
+      expect(firstAdd.status).toBe(200);
+      expect(firstAdd.body.items).toEqual([
+        expect.objectContaining({
+          videoId: 'playlist001',
+          title: 'Song playlist001',
+          displayName: 'Road trip mix',
+          thumbnailUrl: 'https://i.ytimg.com/vi/playlist001/hqdefault.jpg',
+        }),
+      ]);
+
+      const duplicateAdd = await request(app)
+        .post('/api/chat/youtube-playlist')
+        .set('Authorization', `Bearer ${miraToken}`)
+        .send({ url: 'https://www.youtube.com/watch?v=playlist001' });
+      expect(duplicateAdd.status).toBe(200);
+      expect(duplicateAdd.body.added).toBe(false);
+      expect(duplicateAdd.body.items).toHaveLength(1);
+
+      const secondUserAdd = await request(app)
+        .post('/api/chat/youtube-playlist')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ url: 'https://youtu.be/playlist001' });
+      expect(secondUserAdd.status).toBe(200);
+      expect(secondUserAdd.body.items).toHaveLength(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const secondVideoAdd = await request(app)
+        .post('/api/chat/youtube-playlist')
+        .set('Authorization', `Bearer ${miraToken}`)
+        .send({ url: 'https://youtu.be/playlist002' });
+      expect(secondVideoAdd.status).toBe(200);
+
+      const reorder = await request(app)
+        .patch('/api/chat/youtube-playlist/order')
+        .set('Authorization', `Bearer ${miraToken}`)
+        .send({ videoIds: ['playlist002', 'playlist001'] });
+      expect(reorder.status).toBe(200);
+      expect(
+        reorder.body.items.map((item: { videoId: string }) => item.videoId),
+      ).toEqual(['playlist002', 'playlist001']);
+
+      await dataStore.updateUser(mira.id, (user) => {
+        user.youtubePlaylist = Array.from({ length: 50 }, (_, index) => ({
+          videoId: `${index.toString().padStart(8, '0')}abc`,
+          displayName: `Entry ${index}`,
+          addedAt: new Date().toISOString(),
+        }));
+      });
+      const fullPlaylistAdd = await request(app)
+        .post('/api/chat/youtube-playlist')
+        .set('Authorization', `Bearer ${miraToken}`)
+        .send({ url: 'https://youtu.be/playlist003' });
+      expect(fullPlaylistAdd.status).toBe(409);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      await dataStore.updateUser(mira.id, (user) => {
+        user.youtubePlaylist = originalMiraPlaylist;
+      });
+      await dataStore.updateUser(owner.id, (user) => {
+        user.youtubePlaylist = originalOwnerPlaylist;
+      });
       fetchMock.mockRestore();
     }
   });
