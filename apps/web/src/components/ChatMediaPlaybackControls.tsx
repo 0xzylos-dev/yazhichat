@@ -9,12 +9,14 @@ import {
   FastForward,
   Minimize2,
   Pause,
+  PictureInPicture2,
   Play,
   Rewind,
   Volume2,
   Video,
   X,
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import {
   clearChatMedia,
   setChatMediaMinimized,
@@ -49,6 +51,10 @@ interface ActiveDrag extends FloatingPosition {
   moved: boolean;
 }
 
+interface DocumentPictureInPictureApi {
+  requestWindow(options: { width: number; height: number }): Promise<Window>;
+}
+
 const EMPTY_PROGRESS: PlaybackProgress = {
   currentTime: 0,
   duration: 0,
@@ -62,6 +68,7 @@ export function ChatMediaPlaybackControls() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const youtubeFrameRef = useRef<HTMLIFrameElement>(null);
+  const pictureInPictureWindowRef = useRef<Window | null>(null);
   const youtubeReadyRef = useRef(false);
   const pendingYouTubeCommandsRef = useRef<
     Array<{ func: string; args: unknown[] }>
@@ -70,6 +77,13 @@ export function ChatMediaPlaybackControls() {
   const suppressClickRef = useRef(false);
   const [floatingPosition, setFloatingPosition] =
     useState<FloatingPosition | null>(null);
+  const [pictureInPictureWindow, setPictureInPictureWindow] =
+    useState<Window | null>(null);
+  const [pictureInPictureStart, setPictureInPictureStart] = useState<{
+    mediaId: string;
+    seconds: number;
+  } | null>(null);
+  const [pictureInPictureError, setPictureInPictureError] = useState('');
   const [layout, setLayout] = useState<ControlLayout>(() => ({
     headerBottom: 0,
     composerTop:
@@ -82,9 +96,16 @@ export function ChatMediaPlaybackControls() {
     audio: EMPTY_PROGRESS,
     video: EMPTY_PROGRESS,
   });
+  const progressRef = useRef(progress);
 
   const audio = activeMedia.audio;
   const video = activeMedia.video;
+  progressRef.current = progress;
+
+  useEffect(() => {
+    if (video || !pictureInPictureWindowRef.current) return;
+    pictureInPictureWindowRef.current.close();
+  }, [video]);
 
   useEffect(() => {
     const main = document.querySelector('.workspace-main');
@@ -320,7 +341,8 @@ export function ChatMediaPlaybackControls() {
       }));
     };
 
-    window.addEventListener('message', handleYouTubeMessage);
+    const playerWindow = pictureInPictureWindow ?? window;
+    playerWindow.addEventListener('message', handleYouTubeMessage);
     initializeYouTubePlayer();
     const timer = window.setInterval(() => {
       if (youtubeReadyRef.current) {
@@ -330,17 +352,18 @@ export function ChatMediaPlaybackControls() {
       }
     }, 1_000);
     return () => {
-      window.removeEventListener('message', handleYouTubeMessage);
+      playerWindow.removeEventListener('message', handleYouTubeMessage);
       window.clearInterval(timer);
       youtubeReadyRef.current = false;
       pendingYouTubeCommandsRef.current = [];
     };
-  }, [video]);
+  }, [pictureInPictureWindow, video]);
 
   useEffect(
     () => () => {
       audioRef.current?.pause();
       videoRef.current?.pause();
+      pictureInPictureWindowRef.current?.close();
       clearChatMedia();
     },
     [],
@@ -412,6 +435,87 @@ export function ChatMediaPlaybackControls() {
       }),
       '*',
     );
+  }
+
+  async function togglePictureInPicture(media: ActiveChatMedia) {
+    setPictureInPictureError('');
+    if (media.provider === 'youtube') {
+      if (pictureInPictureWindowRef.current) {
+        pictureInPictureWindowRef.current.close();
+        return;
+      }
+
+      const pictureInPictureApi = (
+        window as Window & {
+          documentPictureInPicture?: DocumentPictureInPictureApi;
+        }
+      ).documentPictureInPicture;
+      if (!pictureInPictureApi) {
+        setPictureInPictureError(
+          'Picture-in-picture is not supported by this browser.',
+        );
+        return;
+      }
+
+      try {
+        const pipWindow = await pictureInPictureApi.requestWindow({
+          width: 480,
+          height: 270,
+        });
+        pipWindow.document.title = media.title;
+        const style = pipWindow.document.createElement('style');
+        style.textContent =
+          'html,body,#yazhichat-picture-in-picture{width:100%;height:100%;margin:0;overflow:hidden;background:#000}#yazhichat-picture-in-picture iframe{display:block;width:100%;height:100%;border:0}';
+        pipWindow.document.head.append(style);
+        pipWindow.addEventListener(
+          'pagehide',
+          () => {
+            setPictureInPictureStart({
+              mediaId: media.id,
+              seconds: Math.floor(progressRef.current.video.currentTime),
+            });
+            pictureInPictureWindowRef.current = null;
+            setPictureInPictureWindow(null);
+          },
+          { once: true },
+        );
+        pictureInPictureWindowRef.current = pipWindow;
+        setPictureInPictureStart({
+          mediaId: media.id,
+          seconds: Math.floor(progressRef.current.video.currentTime),
+        });
+        setPictureInPictureWindow(pipWindow);
+      } catch {
+        setPictureInPictureError('Could not open picture-in-picture.');
+      }
+      return;
+    }
+
+    const element = videoRef.current as
+      | (HTMLVideoElement & {
+          requestPictureInPicture?: () => Promise<unknown>;
+        })
+      | null;
+    if (!element?.requestPictureInPicture) {
+      setPictureInPictureError(
+        'Picture-in-picture is not supported by this browser.',
+      );
+      return;
+    }
+
+    try {
+      const pictureInPictureDocument = document as Document & {
+        pictureInPictureElement?: Element | null;
+        exitPictureInPicture?: () => Promise<void>;
+      };
+      if (pictureInPictureDocument.pictureInPictureElement === element) {
+        await pictureInPictureDocument.exitPictureInPicture?.();
+      } else {
+        await element.requestPictureInPicture();
+      }
+    } catch {
+      setPictureInPictureError('Could not open picture-in-picture.');
+    }
   }
 
   function togglePlayback(media: ActiveChatMedia) {
@@ -586,6 +690,25 @@ export function ChatMediaPlaybackControls() {
               <span className="chat-media-status-dot" aria-hidden="true" />
               {status}
             </span>
+            {media.kind === 'video' && (
+              <button
+                type="button"
+                className="chat-media-minimize"
+                onClick={() => void togglePictureInPicture(media)}
+                aria-label={
+                  pictureInPictureWindowRef.current
+                    ? 'Close picture-in-picture'
+                    : 'Open picture-in-picture'
+                }
+                title={
+                  pictureInPictureWindowRef.current
+                    ? 'Close picture-in-picture'
+                    : 'Play in picture-in-picture'
+                }
+              >
+                <PictureInPicture2 size={15} />
+              </button>
+            )}
             <button
               type="button"
               className="chat-media-minimize"
@@ -607,15 +730,29 @@ export function ChatMediaPlaybackControls() {
           </div>
           {media.kind === 'video' &&
             (media.provider === 'youtube' ? (
-              <iframe
-                ref={youtubeFrameRef}
-                onLoad={initializeYouTubePlayer}
-                className="chat-media-video"
-                src={`https://www.youtube-nocookie.com/embed/${media.youtubeId}?autoplay=1&controls=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`}
-                title={media.title}
-                allow="autoplay; encrypted-media; picture-in-picture"
-                allowFullScreen
-              />
+              pictureInPictureWindow ? (
+                <div className="chat-media-picture-in-picture-placeholder">
+                  Playing in picture-in-picture
+                </div>
+              ) : (
+                <iframe
+                  ref={youtubeFrameRef}
+                  onLoad={initializeYouTubePlayer}
+                  className="chat-media-video"
+                  src={getYouTubeEmbedUrl(
+                    media,
+                    pictureInPictureStart?.mediaId === media.id
+                      ? progress.video.playing
+                      : true,
+                    pictureInPictureStart?.mediaId === media.id
+                      ? pictureInPictureStart.seconds
+                      : 0,
+                  )}
+                  title={media.title}
+                  allow="autoplay; encrypted-media; picture-in-picture"
+                  allowFullScreen
+                />
+              )
             ) : (
               <video
                 ref={videoRef}
@@ -661,6 +798,11 @@ export function ChatMediaPlaybackControls() {
                 }
               />
             ))}
+          {pictureInPictureError && media.kind === 'video' && (
+            <p className="chat-media-picture-in-picture-error" role="status">
+              {pictureInPictureError}
+            </p>
+          )}
           {media.provider === 'file' && (
             <div className="chat-media-seek-row">
               <span>{formatTime(playerState.currentTime)}</span>
@@ -841,12 +983,41 @@ export function ChatMediaPlaybackControls() {
           }
         />
       )}
+      {pictureInPictureWindow &&
+        video?.provider === 'youtube' &&
+        createPortal(
+          <div id="yazhichat-picture-in-picture">
+            <iframe
+              ref={youtubeFrameRef}
+              onLoad={initializeYouTubePlayer}
+              title={video.title}
+              src={getYouTubeEmbedUrl(
+                video,
+                progress.video.playing,
+                pictureInPictureStart?.mediaId === video.id
+                  ? pictureInPictureStart.seconds
+                  : Math.floor(progress.video.currentTime),
+              )}
+              allow="autoplay; encrypted-media; picture-in-picture"
+              allowFullScreen
+            />
+          </div>,
+          pictureInPictureWindow.document.body,
+        )}
     </div>
   );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function getYouTubeEmbedUrl(
+  media: ActiveChatMedia,
+  autoplay: boolean,
+  startTime: number,
+) {
+  return `https://www.youtube-nocookie.com/embed/${media.youtubeId}?autoplay=${autoplay ? 1 : 0}&controls=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}&playsinline=1&start=${Math.max(0, Math.floor(startTime))}`;
 }
 
 function formatTime(seconds: number) {

@@ -5146,6 +5146,23 @@ img.reply-quote-thumbnail,
   color: var(--text-muted);
 }
 
+.chat-media-picture-in-picture-placeholder,
+.chat-media-picture-in-picture-error {
+  margin: 0;
+  padding: 10px;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.chat-media-picture-in-picture-placeholder {
+  background: #0b0b10;
+}
+
+.chat-media-picture-in-picture-error {
+  color: var(--accent-rose);
+}
+
 .chat-media-close:hover {
   color: var(--accent-rose);
 }
