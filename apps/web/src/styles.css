@@ -6490,56 +6490,110 @@ button.community-feed-profile-link {
 .youtube-playlist-popover {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: min(440px, calc(100vw - 32px));
-  max-width: 440px;
-  max-height: min(480px, calc(100dvh - 130px));
+  gap: 10px;
+  width: min(480px, calc(100vw - 32px));
+  max-width: 480px;
+  height: calc(100dvh - 210px);
+  max-height: calc(100dvh - 210px);
+  min-height: 0;
+  padding: 16px;
   overflow: hidden;
+  border-color: rgb(255 46 72 / 22%);
+  border-radius: 22px;
+  background:
+    radial-gradient(circle at 100% 0, rgb(255 55 75 / 9%), transparent 42%),
+    rgb(255 255 255 / 98%);
 }
 
 .youtube-playlist-header,
 .youtube-playlist-header-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .youtube-playlist-header {
   justify-content: space-between;
-  min-height: 28px;
+  min-height: 42px;
   color: var(--text-primary);
-  font-size: 13px;
 }
 
-.youtube-playlist-header > strong {
+.youtube-playlist-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.youtube-playlist-mark {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #ff3b52, #df1431);
+  color: #fff;
+  box-shadow: 0 5px 12px rgb(235 34 61 / 20%);
+}
+
+.youtube-playlist-mark svg {
+  width: 21px;
+  height: 21px;
+}
+
+.youtube-playlist-heading > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.youtube-playlist-instructions,
+.youtube-playlist-heading strong {
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.youtube-playlist-heading small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
 .youtube-playlist-empty {
   margin: 0;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
 .youtube-playlist-add-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
+  gap: 7px;
 }
 
 .youtube-playlist-add-form .input,
 .youtube-playlist-search-form .input {
   min-width: 0;
-  min-height: 36px;
-  font-size: 11px;
+  min-height: 40px;
+  font-size: 12px;
 }
 
 .youtube-playlist-add-form .input:first-child {
   grid-column: 1 / -1;
+}
+
+.youtube-playlist-search-form {
+  display: flex;
+  gap: 8px;
+}
+
+.youtube-playlist-search-form .input {
+  flex: 1;
+  border-color: rgb(71 118 181 / 20%);
+  border-radius: 13px;
+  background: rgb(255 255 255 / 88%);
 }
 
 .youtube-playlist-add-button,
@@ -6547,42 +6601,143 @@ button.community-feed-profile-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-height: 36px;
-  padding: 0 10px;
-  border-radius: 11px;
-  font-size: 11px;
+  gap: 5px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 13px;
+  font-size: 12px;
+}
+
+.youtube-playlist-search-button {
+  width: 42px;
+  flex: 0 0 42px;
+  padding: 0;
 }
 
 .youtube-playlist-count {
-  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.youtube-playlist-count span {
+  padding: 4px 8px;
+  border: 1px solid rgb(255 46 72 / 14%);
+  border-radius: 999px;
+  background: rgb(255 46 72 / 6%);
+  color: #c8203b;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.youtube-playlist-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.youtube-playlist-content > .youtube-playlist-empty {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 24px;
+  border: 1px dashed rgb(71 118 181 / 24%);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 55%);
+  text-align: center;
+}
+
+.youtube-playlist-section-title {
+  margin: 0 0 6px;
   color: var(--text-muted);
   font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.youtube-playlist-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.youtube-playlist-search-result {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 13px;
+  background: rgb(255 255 255 / 72%);
+}
+
+.youtube-playlist-search-result > img {
+  width: 92px;
+  flex: 0 0 92px;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.youtube-playlist-search-result .youtube-playlist-copy {
+  flex: 1;
+}
+
+.youtube-playlist-search-result .mini-action-btn {
+  flex: 0 0 auto;
+  color: #c8203b;
+}
+
+.youtube-playlist-empty {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .youtube-playlist-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  min-height: 0;
-  overflow-y: auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
 }
 
 .youtube-playlist-card {
   position: relative;
   min-width: 0;
   overflow: visible;
-  border: 1px solid var(--border-subtle);
-  border-radius: 13px;
-  background: var(--bg-elevated);
+  border: 1px solid rgb(71 118 181 / 13%);
+  border-radius: 14px;
+  background: linear-gradient(105deg, #fff, rgb(244 248 255 / 78%));
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.youtube-playlist-card:hover {
+  transform: translateY(-1px);
+  border-color: rgb(255 46 72 / 30%);
+  box-shadow: 0 6px 16px rgb(48 82 130 / 8%);
 }
 
 .youtube-playlist-select {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 10px;
   width: 100%;
   min-width: 0;
-  padding: 5px;
+  padding: 7px 40px 7px 7px;
   border: 0;
   border-radius: inherit;
   background: transparent;
@@ -6592,7 +6747,7 @@ button.community-feed-profile-link {
 
 .youtube-playlist-select:hover,
 .youtube-playlist-select:focus-visible {
-  background: var(--accent-soft);
+  background: rgb(255 46 72 / 4%);
 }
 
 .youtube-playlist-select:focus-visible {
@@ -6602,19 +6757,22 @@ button.community-feed-profile-link {
 
 .youtube-playlist-select > img,
 .youtube-playlist-search-result > img {
-  width: 100%;
   aspect-ratio: 16 / 9;
   border-radius: 8px;
   background: var(--accent-soft);
   object-fit: cover;
 }
 
+.youtube-playlist-select > img {
+  width: 92px;
+  flex: 0 0 92px;
+}
+
 .youtube-playlist-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
-  padding: 5px 2px 2px;
 }
 
 .youtube-playlist-copy strong,
@@ -6625,24 +6783,26 @@ button.community-feed-profile-link {
 }
 
 .youtube-playlist-copy strong {
-  font-size: 11px;
+  color: var(--text-primary);
+  font-size: 12px;
   font-weight: 700;
 }
 
 .youtube-playlist-copy small {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .youtube-playlist-menu-wrap {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
 }
 
 .youtube-playlist-menu-trigger {
-  background: rgb(255 255 255 / 90%);
-  box-shadow: 0 1px 5px rgb(0 0 0 / 18%);
+  background: rgb(255 255 255 / 94%);
+  box-shadow: 0 1px 5px rgb(0 0 0 / 12%);
 }
 
 .youtube-playlist-menu {
@@ -6682,48 +6842,31 @@ button.community-feed-profile-link {
   opacity: 0.45;
 }
 
-.youtube-playlist-search-form {
-  display: flex;
-  gap: 7px;
-}
-
-.youtube-playlist-search-form .input {
-  flex: 1;
-}
-
-.youtube-playlist-search-results {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.youtube-playlist-search-result {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 5px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 11px;
-}
-
-.youtube-playlist-search-result > img {
-  width: 72px;
-  flex: 0 0 72px;
-}
-
-.youtube-playlist-search-result .youtube-playlist-copy {
-  flex: 1;
-}
-
 .youtube-playlist-status {
   min-height: 16px;
   margin: 0;
   color: var(--text-muted);
   font-size: 10px;
   line-height: 1.4;
+}
+
+@media (max-height: 560px) {
+  .youtube-playlist-popover {
+    height: calc(100dvh - 150px);
+    max-height: calc(100dvh - 150px);
+    padding: 12px;
+    gap: 7px;
+  }
+
+  .youtube-playlist-header {
+    min-height: 34px;
+  }
+
+  .youtube-playlist-mark {
+    width: 30px;
+    height: 30px;
+    flex-basis: 30px;
+  }
 }
 
 .composer-popover-heading {

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  ArrowLeft,
   ChevronDown,
   ChevronUp,
   MoreVertical,
@@ -48,15 +47,17 @@ export function YouTubePlaylistPicker({
   const [status, setStatus] = useState('');
   const [url, setUrl] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<
     YouTubeVideoSearchResult[]
   >([]);
   const [searching, setSearching] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const urlInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    searchInputRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -83,11 +84,6 @@ export function YouTubePlaylistPicker({
       active = false;
     };
   }, [token]);
-
-  useEffect(() => {
-    if (searchOpen) searchInputRef.current?.focus();
-    else urlInputRef.current?.focus();
-  }, [searchOpen]);
 
   async function addVideo(videoUrl: string, name?: string) {
     setSaving(true);
@@ -137,7 +133,7 @@ export function YouTubePlaylistPicker({
         { token },
       );
       setSearchResults(result.items);
-      if (result.items.length === 0) setStatus('No videos found.');
+      setStatus(result.items.length === 0 ? 'No videos found.' : '');
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -214,41 +210,22 @@ export function YouTubePlaylistPicker({
       aria-label="YouTube playlist"
     >
       <div className="youtube-playlist-header">
-        {searchOpen ? (
-          <button
-            type="button"
-            className="mini-action-btn"
-            onClick={() => {
-              setSearchOpen(false);
-              setSearchResults([]);
-              setStatus('');
-              setError('');
-            }}
-            aria-label="Back to playlist"
-          >
-            <ArrowLeft size={15} />
-          </button>
-        ) : null}
-        <strong>
-          {searchOpen ? 'Search YouTube' : 'Your YouTube playlist'}
-        </strong>
+        <div className="youtube-playlist-heading">
+          <span className="youtube-playlist-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path
+                d="M22 7.2a2.8 2.8 0 0 0-2-2C18.2 4.7 12 4.7 12 4.7s-6.2 0-8 .5a2.8 2.8 0 0 0-2 2A29 29 0 0 0 1.5 12 29 29 0 0 0 2 16.8a2.8 2.8 0 0 0 2 2c1.8.5 8 .5 8 .5s6.2 0 8-.5a2.8 2.8 0 0 0 2-2 29 29 0 0 0 .5-4.8 29 29 0 0 0-.5-4.8Z"
+                fill="currentColor"
+              />
+              <path d="m10 15.5 5-3.5-5-3.5v7Z" fill="white" />
+            </svg>
+          </span>
+          <span>
+            <strong>Your playlist</strong>
+            <small>Keep favorite videos close</small>
+          </span>
+        </div>
         <div className="youtube-playlist-header-actions">
-          {!searchOpen && (
-            <button
-              type="button"
-              className="mini-action-btn"
-              onClick={() => {
-                setSearchOpen(true);
-                setStatus('');
-                setError('');
-              }}
-              aria-label="Search YouTube"
-              title="Search YouTube"
-              disabled={disabled}
-            >
-              <Search size={15} />
-            </button>
-          )}
           <button
             type="button"
             className="mini-action-btn"
@@ -260,167 +237,82 @@ export function YouTubePlaylistPicker({
         </div>
       </div>
 
-      {!searchOpen ? (
-        <>
-          <p className="youtube-playlist-instructions">
-            Paste a YouTube link to save it for quick access. Searching is
-            optional.
-          </p>
-          <form
-            className="youtube-playlist-add-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void addVideo(url, displayName);
-            }}
-          >
-            <input
-              ref={urlInputRef}
-              className="input"
-              type="url"
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              placeholder="Paste YouTube video URL"
-              aria-label="YouTube video URL"
-              maxLength={2048}
-              required
-              disabled={disabled || saving || items.length >= 50}
-            />
-            <input
-              className="input"
-              type="text"
-              value={displayName}
-              onChange={(event) => setDisplayName(event.target.value)}
-              placeholder="Playlist name (optional)"
-              aria-label="Playlist display name"
-              maxLength={200}
-              disabled={disabled || saving || items.length >= 50}
-            />
-            <button
-              type="submit"
-              className="btn-primary youtube-playlist-add-button"
-              disabled={
-                disabled ||
-                saving ||
-                items.length >= 50 ||
-                url.trim().length === 0
-              }
-            >
-              <Plus size={14} />
-              Add
-            </button>
-          </form>
-          <div className="youtube-playlist-count">
-            {items.length} / 50 saved
-          </div>
-          {loading ? (
-            <p className="youtube-playlist-empty">Loading playlist…</p>
-          ) : items.length === 0 ? (
-            <p className="youtube-playlist-empty">
-              Your playlist is empty. Paste a YouTube URL above to add your
-              first video.
-            </p>
-          ) : (
-            <div className="youtube-playlist-grid">
-              {items.map((item, index) => (
-                <article className="youtube-playlist-card" key={item.videoId}>
-                  <button
-                    type="button"
-                    className="youtube-playlist-select"
-                    onClick={() => onSelect(item)}
-                    disabled={disabled}
-                    aria-label={`Add ${item.displayName} to the message`}
-                  >
-                    <img
-                      src={item.thumbnailUrl}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                    />
-                    <span className="youtube-playlist-copy">
-                      <strong>{item.displayName}</strong>
-                      <small>{item.channelTitle}</small>
-                    </span>
-                  </button>
-                  <div className="youtube-playlist-menu-wrap">
-                    <button
-                      type="button"
-                      className="mini-action-btn youtube-playlist-menu-trigger"
-                      onClick={() =>
-                        setOpenMenuId((openId) =>
-                          openId === item.videoId ? null : item.videoId,
-                        )
-                      }
-                      aria-label={`Actions for ${item.displayName}`}
-                      aria-expanded={openMenuId === item.videoId}
-                      disabled={saving}
-                    >
-                      <MoreVertical size={15} />
-                    </button>
-                    {openMenuId === item.videoId && (
-                      <div className="youtube-playlist-menu">
-                        <button
-                          type="button"
-                          onClick={() => void reorderVideo(item.videoId, -1)}
-                          disabled={index === 0 || saving}
-                        >
-                          <ChevronUp size={14} />
-                          Move up
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void reorderVideo(item.videoId, 1)}
-                          disabled={index === items.length - 1 || saving}
-                        >
-                          <ChevronDown size={14} />
-                          Move down
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void removeVideo(item.videoId)}
-                          disabled={saving}
-                        >
-                          <Trash2 size={14} />
-                          Remove
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </>
-      ) : (
-        <>
-          <form
-            className="youtube-playlist-search-form"
-            onSubmit={(event) => void searchYouTube(event)}
-          >
-            <input
-              ref={searchInputRef}
-              className="input"
-              type="search"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setStatus('');
-                setError('');
-              }}
-              placeholder="Search videos..."
-              maxLength={100}
-              aria-label="Search YouTube videos"
-              disabled={disabled || searching}
-            />
-            <button
-              type="submit"
-              className="btn-primary youtube-playlist-search-button"
-              disabled={disabled || searching || query.trim().length < 2}
-              aria-label="Search YouTube"
-            >
-              <Search size={15} />
-            </button>
-          </form>
-          <div className="youtube-playlist-search-results">
+      <form
+        className="youtube-playlist-search-form"
+        onSubmit={(event) => void searchYouTube(event)}
+      >
+        <input
+          ref={searchInputRef}
+          className="input"
+          type="search"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setSearchResults([]);
+            setStatus('');
+            setError('');
+          }}
+          placeholder="Search YouTube videos..."
+          maxLength={100}
+          aria-label="Search YouTube videos"
+          disabled={disabled || searching}
+        />
+        <button
+          type="submit"
+          className="btn-primary youtube-playlist-search-button"
+          disabled={disabled || searching || query.trim().length < 2}
+          aria-label="Search YouTube"
+        >
+          <Search size={15} />
+        </button>
+      </form>
+      <form
+        className="youtube-playlist-add-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void addVideo(url, displayName);
+        }}
+      >
+        <input
+          className="input"
+          type="url"
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+          placeholder="Or paste a video link..."
+          aria-label="YouTube video URL"
+          maxLength={2048}
+          required
+          disabled={disabled || saving || items.length >= 50}
+        />
+        <input
+          className="input"
+          type="text"
+          value={displayName}
+          onChange={(event) => setDisplayName(event.target.value)}
+          placeholder="Custom title (optional)"
+          aria-label="Playlist display name"
+          maxLength={200}
+          disabled={disabled || saving || items.length >= 50}
+        />
+        <button
+          type="submit"
+          className="btn-primary youtube-playlist-add-button"
+          disabled={
+            disabled || saving || items.length >= 50 || url.trim().length === 0
+          }
+        >
+          <Plus size={14} />
+          Add
+        </button>
+      </form>
+      <div className="youtube-playlist-count">
+        <strong>Saved videos</strong>
+        <span>{items.length} / 50</span>
+      </div>
+      <div className="youtube-playlist-content">
+        {searchResults.length > 0 && (
+          <section className="youtube-playlist-search-results">
+            <h3 className="youtube-playlist-section-title">Search results</h3>
             {searchResults.map((video) => {
               const alreadySaved = playlistIds.has(video.videoId);
               return (
@@ -461,9 +353,86 @@ export function YouTubePlaylistPicker({
                 </article>
               );
             })}
+          </section>
+        )}
+        {loading ? (
+          <p className="youtube-playlist-empty">Loading playlist…</p>
+        ) : items.length === 0 ? (
+          <p className="youtube-playlist-empty">
+            Your playlist is ready for its first video. Search YouTube or paste
+            a link above.
+          </p>
+        ) : (
+          <div className="youtube-playlist-grid">
+            {items.map((item, index) => (
+              <article className="youtube-playlist-card" key={item.videoId}>
+                <button
+                  type="button"
+                  className="youtube-playlist-select"
+                  onClick={() => onSelect(item)}
+                  disabled={disabled}
+                  aria-label={`Add ${item.displayName} to the message`}
+                >
+                  <img
+                    src={item.thumbnailUrl}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <span className="youtube-playlist-copy">
+                    <strong>{item.displayName}</strong>
+                    <small>{item.channelTitle}</small>
+                  </span>
+                </button>
+                <div className="youtube-playlist-menu-wrap">
+                  <button
+                    type="button"
+                    className="mini-action-btn youtube-playlist-menu-trigger"
+                    onClick={() =>
+                      setOpenMenuId((openId) =>
+                        openId === item.videoId ? null : item.videoId,
+                      )
+                    }
+                    aria-label={`Actions for ${item.displayName}`}
+                    aria-expanded={openMenuId === item.videoId}
+                    disabled={saving}
+                  >
+                    <MoreVertical size={15} />
+                  </button>
+                  {openMenuId === item.videoId && (
+                    <div className="youtube-playlist-menu">
+                      <button
+                        type="button"
+                        onClick={() => void reorderVideo(item.videoId, -1)}
+                        disabled={index === 0 || saving}
+                      >
+                        <ChevronUp size={14} />
+                        Move up
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void reorderVideo(item.videoId, 1)}
+                        disabled={index === items.length - 1 || saving}
+                      >
+                        <ChevronDown size={14} />
+                        Move down
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void removeVideo(item.videoId)}
+                        disabled={saving}
+                      >
+                        <Trash2 size={14} />
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </article>
+            ))}
           </div>
-        </>
-      )}
+        )}
+      </div>
 
       <p className="youtube-playlist-status" role="status" aria-live="polite">
         {searching
