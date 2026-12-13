@@ -79,9 +79,6 @@ export function ChatMediaPlaybackControls() {
     useState<FloatingPosition | null>(null);
   const [pictureInPictureWindow, setPictureInPictureWindow] =
     useState<Window | null>(null);
-  const [pictureInPictureMode, setPictureInPictureMode] = useState<
-    'document' | 'popup' | null
-  >(null);
   const [pictureInPictureStart, setPictureInPictureStart] = useState<{
     mediaId: string;
     seconds: number;
@@ -453,40 +450,30 @@ export function ChatMediaPlaybackControls() {
           documentPictureInPicture?: DocumentPictureInPictureApi;
         }
       ).documentPictureInPicture;
+      if (!pictureInPictureApi) {
+        setPictureInPictureError(
+          'Picture-in-picture is unavailable. Use Chrome or another Chromium browser that supports Document Picture-in-Picture.',
+        );
+        return;
+      }
 
       let openedWindow: Window | null = null;
       try {
-        const pipWindow = pictureInPictureApi
-          ? await pictureInPictureApi.requestWindow({
-              width: 480,
-              height: 270,
-            })
-          : window.open(
-              getYouTubePopOutUrl(
-                media,
-                progressRef.current.video.playing,
-                progressRef.current.video.currentTime,
-              ),
-              'yazhichat-picture-in-picture',
-              'popup,width=480,height=270',
-            );
+        const pipWindow = await pictureInPictureApi.requestWindow({
+          width: 480,
+          height: 270,
+        });
         if (!pipWindow) {
-          setPictureInPictureError(
-            pictureInPictureApi
-              ? 'Could not open picture-in-picture.'
-              : 'Your browser blocked the video pop-out. Allow pop-ups and try again.',
-          );
+          setPictureInPictureError('Could not open picture-in-picture.');
           return;
         }
 
         openedWindow = pipWindow;
         pipWindow.document.title = media.title;
-        if (pictureInPictureApi) {
-          const style = pipWindow.document.createElement('style');
-          style.textContent =
-            'html,body,#yazhichat-picture-in-picture{width:100%;height:100%;margin:0;overflow:hidden;background:#000}#yazhichat-picture-in-picture iframe{display:block;width:100%;height:100%;border:0}';
-          pipWindow.document.head.append(style);
-        }
+        const style = pipWindow.document.createElement('style');
+        style.textContent =
+          'html,body,#yazhichat-picture-in-picture{width:100%;height:100%;margin:0;overflow:hidden;background:#000}#yazhichat-picture-in-picture iframe{display:block;width:100%;height:100%;border:0}';
+        pipWindow.document.head.append(style);
         pipWindow.addEventListener(
           'pagehide',
           () => {
@@ -496,7 +483,6 @@ export function ChatMediaPlaybackControls() {
             });
             pictureInPictureWindowRef.current = null;
             setPictureInPictureWindow(null);
-            setPictureInPictureMode(null);
           },
           { once: true },
         );
@@ -506,7 +492,6 @@ export function ChatMediaPlaybackControls() {
           seconds: Math.floor(progressRef.current.video.currentTime),
         });
         setPictureInPictureWindow(pipWindow);
-        setPictureInPictureMode(pictureInPictureApi ? 'document' : 'popup');
       } catch {
         openedWindow?.close();
         setPictureInPictureError('Could not open picture-in-picture.');
@@ -1031,7 +1016,6 @@ export function ChatMediaPlaybackControls() {
       )}
       {pictureInPictureWindow &&
         video?.provider === 'youtube' &&
-        pictureInPictureMode === 'document' &&
         createPortal(
           <div id="yazhichat-picture-in-picture">
             <iframe
@@ -1067,20 +1051,6 @@ function getYouTubeEmbedUrl(
 ) {
   const widgetReferrer = `${window.location.origin}/`;
   return `https://www.youtube-nocookie.com/embed/${media.youtubeId}?autoplay=${autoplay ? 1 : 0}&controls=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}&playsinline=1&start=${Math.max(0, Math.floor(startTime))}&widget_referrer=${encodeURIComponent(widgetReferrer)}`;
-}
-
-function getYouTubePopOutUrl(
-  media: ActiveChatMedia,
-  autoplay: boolean,
-  startTime: number,
-) {
-  const params = new URLSearchParams({
-    v: media.youtubeId ?? '',
-    autoplay: autoplay ? '1' : '0',
-    start: String(Math.max(0, Math.floor(startTime))),
-    origin: window.location.origin,
-  });
-  return `${window.location.origin}/picture-in-picture.html?${params.toString()}`;
 }
 
 function formatTime(seconds: number) {
