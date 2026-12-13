@@ -451,6 +451,7 @@ export function ChatMediaPlaybackControls() {
         }
       ).documentPictureInPicture;
 
+      let openedWindow: Window | null = null;
       try {
         const pipWindow = pictureInPictureApi
           ? await pictureInPictureApi.requestWindow({
@@ -471,13 +472,7 @@ export function ChatMediaPlaybackControls() {
           return;
         }
 
-        if (!pictureInPictureApi) {
-          pipWindow.history.replaceState(
-            null,
-            '',
-            `${window.location.origin}/`,
-          );
-        }
+        openedWindow = pipWindow;
         pipWindow.document.title = media.title;
         const style = pipWindow.document.createElement('style');
         style.textContent =
@@ -502,6 +497,7 @@ export function ChatMediaPlaybackControls() {
         });
         setPictureInPictureWindow(pipWindow);
       } catch {
+        openedWindow?.close();
         setPictureInPictureError('Could not open picture-in-picture.');
       }
       return;
