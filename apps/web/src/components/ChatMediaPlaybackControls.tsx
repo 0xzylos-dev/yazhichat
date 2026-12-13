@@ -780,6 +780,7 @@ export function ChatMediaPlaybackControls() {
                       : 0,
                   )}
                   title={media.title}
+                  referrerPolicy="strict-origin-when-cross-origin"
                   allow="autoplay; encrypted-media; picture-in-picture"
                   allowFullScreen
                 />
@@ -1030,6 +1031,7 @@ export function ChatMediaPlaybackControls() {
                   : Math.floor(progress.video.currentTime),
               )}
               allow="autoplay; encrypted-media; picture-in-picture"
+              referrerPolicy="strict-origin-when-cross-origin"
               allowFullScreen
             />
           </div>,
