@@ -471,6 +471,13 @@ export function ChatMediaPlaybackControls() {
           return;
         }
 
+        if (!pictureInPictureApi) {
+          pipWindow.history.replaceState(
+            null,
+            '',
+            `${window.location.origin}/`,
+          );
+        }
         pipWindow.document.title = media.title;
         const style = pipWindow.document.createElement('style');
         style.textContent =
