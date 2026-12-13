@@ -450,18 +450,27 @@ export function ChatMediaPlaybackControls() {
           documentPictureInPicture?: DocumentPictureInPictureApi;
         }
       ).documentPictureInPicture;
-      if (!pictureInPictureApi) {
-        setPictureInPictureError(
-          'Picture-in-picture is not supported by this browser.',
-        );
-        return;
-      }
 
       try {
-        const pipWindow = await pictureInPictureApi.requestWindow({
-          width: 480,
-          height: 270,
-        });
+        const pipWindow = pictureInPictureApi
+          ? await pictureInPictureApi.requestWindow({
+              width: 480,
+              height: 270,
+            })
+          : window.open(
+              '',
+              'yazhichat-picture-in-picture',
+              'popup,width=480,height=270',
+            );
+        if (!pipWindow) {
+          setPictureInPictureError(
+            pictureInPictureApi
+              ? 'Could not open picture-in-picture.'
+              : 'Your browser blocked the video pop-out. Allow pop-ups and try again.',
+          );
+          return;
+        }
+
         pipWindow.document.title = media.title;
         const style = pipWindow.document.createElement('style');
         style.textContent =
@@ -494,28 +503,50 @@ export function ChatMediaPlaybackControls() {
     const element = videoRef.current as
       | (HTMLVideoElement & {
           requestPictureInPicture?: () => Promise<unknown>;
+          webkitPresentationMode?: string;
+          webkitSetPresentationMode?: (mode: string) => void;
+          webkitSupportsPresentationMode?: (mode: string) => boolean;
         })
       | null;
-    if (!element?.requestPictureInPicture) {
-      setPictureInPictureError(
-        'Picture-in-picture is not supported by this browser.',
+    if (!element) return;
+    if (element.requestPictureInPicture) {
+      try {
+        const pictureInPictureDocument = document as Document & {
+          pictureInPictureElement?: Element | null;
+          exitPictureInPicture?: () => Promise<void>;
+        };
+        if (pictureInPictureDocument.pictureInPictureElement === element) {
+          await pictureInPictureDocument.exitPictureInPicture?.();
+        } else {
+          await element.requestPictureInPicture();
+        }
+      } catch {
+        setPictureInPictureError('Could not open picture-in-picture.');
+      }
+      return;
+    }
+
+    if (element.webkitSetPresentationMode) {
+      if (
+        element.webkitSupportsPresentationMode?.('picture-in-picture') ===
+        false
+      ) {
+        setPictureInPictureError(
+          'Picture-in-picture is not supported by this browser.',
+        );
+        return;
+      }
+      element.webkitSetPresentationMode(
+        element.webkitPresentationMode === 'picture-in-picture'
+          ? 'inline'
+          : 'picture-in-picture',
       );
       return;
     }
 
-    try {
-      const pictureInPictureDocument = document as Document & {
-        pictureInPictureElement?: Element | null;
-        exitPictureInPicture?: () => Promise<void>;
-      };
-      if (pictureInPictureDocument.pictureInPictureElement === element) {
-        await pictureInPictureDocument.exitPictureInPicture?.();
-      } else {
-        await element.requestPictureInPicture();
-      }
-    } catch {
-      setPictureInPictureError('Could not open picture-in-picture.');
-    }
+    setPictureInPictureError(
+      'Picture-in-picture is not supported by this browser.',
+    );
   }
 
   function togglePlayback(media: ActiveChatMedia) {
