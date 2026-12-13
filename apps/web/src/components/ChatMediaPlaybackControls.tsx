@@ -452,7 +452,7 @@ export function ChatMediaPlaybackControls() {
       ).documentPictureInPicture;
       if (!pictureInPictureApi) {
         setPictureInPictureError(
-          'Picture-in-picture is unavailable. Use Chrome or another Chromium browser that supports Document Picture-in-Picture.',
+          "YouTube picture-in-picture is unavailable in this browser or device. On Android, try YouTube's own picture-in-picture controls if enabled; this button requires desktop Chrome or another browser with Document Picture-in-Picture.",
         );
         return;
       }
