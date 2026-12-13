@@ -459,7 +459,7 @@ export function ChatMediaPlaybackControls() {
               height: 270,
             })
           : window.open(
-              '',
+              `${window.location.origin}/picture-in-picture.html`,
               'yazhichat-picture-in-picture',
               'popup,width=480,height=270',
             );
@@ -1053,7 +1053,8 @@ function getYouTubeEmbedUrl(
   autoplay: boolean,
   startTime: number,
 ) {
-  return `https://www.youtube-nocookie.com/embed/${media.youtubeId}?autoplay=${autoplay ? 1 : 0}&controls=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}&playsinline=1&start=${Math.max(0, Math.floor(startTime))}`;
+  const widgetReferrer = `${window.location.origin}/`;
+  return `https://www.youtube-nocookie.com/embed/${media.youtubeId}?autoplay=${autoplay ? 1 : 0}&controls=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}&playsinline=1&start=${Math.max(0, Math.floor(startTime))}&widget_referrer=${encodeURIComponent(widgetReferrer)}`;
 }
 
 function formatTime(seconds: number) {
