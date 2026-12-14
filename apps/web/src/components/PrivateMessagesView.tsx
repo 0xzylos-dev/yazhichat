@@ -2163,7 +2163,6 @@ export function PrivateMessagesView({
                     token={session.token}
                     disabled={isMuted}
                     initialScope="personal-favorites"
-                    searchSelectionScope="main-lounge"
                     canManageMainLounge={['OWNER', 'ADMIN'].includes(
                       session.user.role,
                     )}
@@ -2428,11 +2427,7 @@ export function PrivateMessagesView({
                       <button
                         type="button"
                         className={`tool-pill composer-icon-btn ${activePopover === 'youtube' ? 'active' : ''}`}
-                        onClick={() =>
-                          setActivePopover((prev) =>
-                            prev === 'youtube' ? null : 'youtube',
-                          )
-                        }
+                        onClick={() => toggleComposerPopover('youtube')}
                         disabled={isMuted}
                         title="Your YouTube playlist"
                         aria-label="Open YouTube playlist"

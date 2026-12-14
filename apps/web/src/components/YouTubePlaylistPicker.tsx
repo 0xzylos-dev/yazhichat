@@ -1,11 +1,20 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
+  Music2,
   MoreVertical,
   Plus,
   Search,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -34,7 +43,6 @@ interface YouTubePlaylistPickerProps {
   token: string;
   disabled: boolean;
   initialScope: YouTubePlaylistScope;
-  searchSelectionScope: YouTubePlaylistScope;
   canManageMainLounge: boolean;
   onSelect: (video: YouTubePlaylistItem) => void;
   onClose: () => void;
@@ -44,7 +52,6 @@ export function YouTubePlaylistPicker({
   token,
   disabled,
   initialScope,
-  searchSelectionScope,
   canManageMainLounge,
   onSelect,
   onClose,
@@ -54,8 +61,7 @@ export function YouTubePlaylistPicker({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
-  const [url, setUrl] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const [urls, setUrls] = useState<string[]>(['']);
   const [playlistScope, setPlaylistScope] =
     useState<YouTubePlaylistScope>(initialScope);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -66,11 +72,63 @@ export function YouTubePlaylistPicker({
   >([]);
   const [searching, setSearching] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [menuAboveId, setMenuAboveId] = useState<string | null>(null);
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
+  const [favoriteItems, setFavoriteItems] = useState<YouTubePlaylistItem[]>([]);
   const [editingVideoId, setEditingVideoId] = useState<string | null>(null);
   const [editUrl, setEditUrl] = useState('');
   const [editName, setEditName] = useState('');
   const urlInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const urlListRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!addOpen || urls.length === 0) return;
+    window.requestAnimationFrame(() => {
+      const list = urlListRef.current;
+      const newInput = list?.querySelector<HTMLInputElement>(
+        `[aria-label="YouTube video URL ${urls.length}"]`,
+      );
+      newInput?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+  }, [addOpen, urls.length]);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const composer = document.querySelector<HTMLElement>('.composer-box');
+    const header = document.querySelector<HTMLElement>('.workspace-topbar');
+    if (!panel || !composer || !header) return;
+
+    const fitBetweenHeaderAndComposer = () => {
+      const headerBottom = header.getBoundingClientRect().bottom;
+      const composerTop = composer.getBoundingClientRect().top;
+      panel.style.setProperty(
+        '--youtube-panel-top',
+        `${Math.max(0, headerBottom + 6)}px`,
+      );
+      panel.style.setProperty(
+        '--youtube-panel-bottom',
+        `${Math.max(6, window.innerHeight - composerTop + 6)}px`,
+      );
+    };
+
+    fitBetweenHeaderAndComposer();
+    const resizeObserver = new ResizeObserver(fitBetweenHeaderAndComposer);
+    resizeObserver.observe(composer);
+    resizeObserver.observe(header);
+    window.addEventListener('resize', fitBetweenHeaderAndComposer);
+    window.addEventListener('scroll', fitBetweenHeaderAndComposer, true);
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', fitBetweenHeaderAndComposer);
+      window.removeEventListener('scroll', fitBetweenHeaderAndComposer, true);
+    };
+  }, []);
 
   useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus();
@@ -104,6 +162,21 @@ export function YouTubePlaylistPicker({
     };
   }, [token, playlistScope]);
 
+  useEffect(() => {
+    let active = true;
+    void apiRequest<{ items: YouTubePlaylistItem[]; limit: number }>(
+      '/api/chat/youtube-playlist?scope=personal-favorites',
+      { token },
+    )
+      .then((result) => {
+        if (active) setFavoriteItems(result.items);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
   async function addVideo(
     videoUrl: string,
     targetScope: YouTubePlaylistScope = playlistScope,
@@ -122,10 +195,6 @@ export function YouTubePlaylistPicker({
         body: { url: videoUrl, displayName: name?.trim() || undefined },
       });
       if (targetScope === playlistScope) setItems(result.items);
-      if (targetScope === playlistScope) {
-        setUrl('');
-        setDisplayName('');
-      }
       setStatus(
         result.added === false
           ? 'Already in that playlist.'
@@ -146,7 +215,7 @@ export function YouTubePlaylistPicker({
 
   async function selectSearchResult(video: YouTubeVideoSearchResult) {
     const videoUrl = `https://www.youtube.com/watch?v=${video.videoId}`;
-    const saved = await addVideo(videoUrl, searchSelectionScope, video.title);
+    const saved = await addVideo(videoUrl, 'main-lounge', video.title);
     if (!saved) return;
     onSelect({
       videoId: video.videoId,
@@ -159,6 +228,44 @@ export function YouTubePlaylistPicker({
       url: videoUrl,
       addedAt: new Date().toISOString(),
     });
+  }
+
+  async function toggleFavorite(video: YouTubeVideoSearchResult) {
+    const videoUrl = `https://www.youtube.com/watch?v=${video.videoId}`;
+    const isFavorite = favoriteItems.some(
+      (item) => item.videoId === video.videoId,
+    );
+    setSaving(true);
+    setError('');
+    try {
+      if (isFavorite) {
+        const result = await apiRequest<{ items: YouTubePlaylistItem[] }>(
+          `/api/chat/youtube-playlist/${encodeURIComponent(video.videoId)}?scope=personal-favorites`,
+          { method: 'DELETE', token },
+        );
+        setFavoriteItems(result.items);
+        setStatus('Removed from Personal Favorites.');
+      } else {
+        const result = await apiRequest<{ items: YouTubePlaylistItem[] }>(
+          '/api/chat/youtube-playlist?scope=personal-favorites',
+          {
+            method: 'POST',
+            token,
+            body: { url: videoUrl, displayName: video.title },
+          },
+        );
+        setFavoriteItems(result.items);
+        setStatus('Added to Personal Favorites.');
+      }
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not update Personal Favorites.',
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function searchYouTube(event: FormEvent<HTMLFormElement>) {
@@ -285,7 +392,8 @@ export function YouTubePlaylistPicker({
 
   return (
     <div
-      className="floating-popover youtube-playlist-popover"
+      ref={panelRef}
+      className={`floating-popover youtube-playlist-popover${addOpen ? ' is-add-mode' : ''}`}
       role="dialog"
       aria-label="YouTube playlist"
     >
@@ -309,31 +417,15 @@ export function YouTubePlaylistPicker({
           <span className="youtube-playlist-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none">
               <path
-                d="M22 7.2a2.8 2.8 0 0 0-2-2C18.2 4.7 12 4.7 12 4.7s-6.2 0-8 .5a2.8 2.8 0 0 0-2 2A29 29 0 0 0 1.5 12 29 29 0 0 0 2 16.8a2.8 2.8 0 0 0 2 2c1.8.5 8 .5 8 .5s6.2 0 8-.5a2.8 2.8 0 0 0 2-2 29 29 0 0 0 .5-4.8 29 29 0 0 0-.5-4.8Z"
-                fill="currentColor"
+                d="M21 7.2a2.8 2.8 0 0 0-2-2C17.2 4.7 12 4.7 12 4.7s-5.2 0-7 .5a2.8 2.8 0 0 0-2 2A29 29 0 0 0 2.5 12 29 29 0 0 0 3 16.8a2.8 2.8 0 0 0 2 2c1.8.5 7 .5 7 .5s5.2 0 7-.5a2.8 2.8 0 0 0 2-2 29 29 0 0 0 .5-4.8A29 29 0 0 0 21 7.2Z"
+                stroke="currentColor"
+                strokeWidth="2"
               />
-              <path d="m10 15.5 5-3.5-5-3.5v7Z" fill="white" />
+              <path d="m10 9 5 3-5 3z" fill="currentColor" />
             </svg>
           </span>
           <span>
-            <strong>
-              {searchOpen
-                ? 'Search YouTube'
-                : addOpen
-                  ? 'Add a video'
-                  : playlistScope === 'main-lounge'
-                    ? 'Main Lounge'
-                    : 'Personal Favorites'}
-            </strong>
-            <small>
-              {searchOpen
-                ? 'Select a result to add it to Main Lounge and the composer'
-                : addOpen
-                  ? 'Paste a link and choose its playlist'
-                  : playlistScope === 'main-lounge'
-                    ? 'Shared playlist · manual play'
-                    : 'Your private collection'}
-            </small>
+            <strong>Music playstation</strong>
           </span>
         </div>
         <div className="youtube-playlist-header-actions">
@@ -382,28 +474,30 @@ export function YouTubePlaylistPicker({
         </div>
       </div>
 
-      <label className="youtube-playlist-scope-row">
-        <span>
-          {searchOpen ? 'Add button saves to' : addOpen ? 'Add to' : 'Playlist'}
-        </span>
-        <select
-          className="input youtube-playlist-scope-select"
-          value={playlistScope}
-          onChange={(event) =>
-            setPlaylistScope(event.target.value as YouTubePlaylistScope)
-          }
-          aria-label={
-            searchOpen
-              ? 'Add search results to'
-              : addOpen
-                ? 'Add to playlist'
-                : 'Choose playlist'
-          }
+      {!searchOpen && !addOpen && (
+      <div className="youtube-playlist-tabs" role="tablist" aria-label="Playlist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={playlistScope === 'main-lounge'}
+          className={playlistScope === 'main-lounge' ? 'active' : ''}
+          onClick={() => setPlaylistScope('main-lounge')}
         >
-          <option value="main-lounge">Main Lounge</option>
-          <option value="personal-favorites">Personal Favorites</option>
-        </select>
-      </label>
+          <Music2 size={14} />
+          Main Lounge
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={playlistScope === 'personal-favorites'}
+          className={playlistScope === 'personal-favorites' ? 'active' : ''}
+          onClick={() => setPlaylistScope('personal-favorites')}
+        >
+          <Star size={14} />
+          Personal Favorites
+        </button>
+      </div>
+      )}
 
       {searchOpen ? (
         <>
@@ -437,18 +531,17 @@ export function YouTubePlaylistPicker({
             </button>
           </form>
           <div className="youtube-playlist-search-results youtube-playlist-search-results-full">
-            <h3 className="youtube-playlist-section-title">Search results</h3>
             {searchResults.length === 0 ? (
-              <p className="youtube-playlist-search-empty">
-                {searching
-                  ? 'Searching YouTube…'
-                  : query.trim()
-                    ? 'No videos found. Try another search.'
-                    : 'Search for a video to see results here.'}
-              </p>
+              searching ? (
+                <p className="youtube-playlist-search-empty">
+                  Searching YouTube…
+                </p>
+              ) : null
             ) : (
               searchResults.map((video) => {
-                const alreadySaved = playlistIds.has(video.videoId);
+                const isFavorite = favoriteItems.some(
+                  (item) => item.videoId === video.videoId,
+                );
                 return (
                   <article
                     className="youtube-playlist-search-result"
@@ -459,8 +552,8 @@ export function YouTubePlaylistPicker({
                       className="youtube-playlist-search-select"
                       onClick={() => void selectSearchResult(video)}
                       disabled={disabled || saving}
-                      aria-label={`Add ${video.title} to ${searchSelectionScope === 'main-lounge' ? 'Main Lounge' : 'Personal Favorites'} and the composer`}
-                      title={`Add to ${searchSelectionScope === 'main-lounge' ? 'Main Lounge' : 'Personal Favorites'} and composer`}
+                      aria-label={`Add ${video.title} to Main Lounge and the composer`}
+                      title="Add to Main Lounge and composer"
                     >
                       <img
                         src={
@@ -477,24 +570,25 @@ export function YouTubePlaylistPicker({
                     </button>
                     <button
                       type="button"
-                      className="btn-primary youtube-playlist-result-add"
-                      onClick={() =>
-                        void addVideo(
-                          `https://www.youtube.com/watch?v=${video.videoId}`,
-                          playlistScope,
-                          video.title,
-                        )
-                      }
-                      disabled={disabled || saving || alreadySaved}
+                      className={`youtube-playlist-favorite${isFavorite ? ' active' : ''}`}
+                      onClick={() => void toggleFavorite(video)}
+                      disabled={disabled || saving}
                       aria-label={
-                        alreadySaved
-                          ? `${video.title} is already saved`
-                          : `Add ${video.title} to playlist`
+                        isFavorite
+                          ? `Remove ${video.title} from Personal Favorites`
+                          : `Add ${video.title} to Personal Favorites`
                       }
-                      title={alreadySaved ? 'Already saved' : 'Add to playlist'}
+                      title={
+                        isFavorite
+                          ? 'Remove from Personal Favorites'
+                          : 'Add to Personal Favorites'
+                      }
+                      aria-pressed={isFavorite}
                     >
-                      <Plus size={15} />
-                      Add
+                      <Star
+                        size={17}
+                        fill={isFavorite ? 'currentColor' : 'none'}
+                      />
                     </button>
                   </article>
                 );
@@ -508,54 +602,124 @@ export function YouTubePlaylistPicker({
             className="youtube-playlist-add-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void addVideo(url, playlistScope, displayName).then((added) => {
-                if (added) setAddOpen(false);
-              });
+              void (async () => {
+                let allAdded = true;
+                for (const videoUrl of urls.map((value) => value.trim()).filter(Boolean)) {
+                  if (!(await addVideo(videoUrl, playlistScope))) {
+                    allAdded = false;
+                  }
+                }
+                if (allAdded) {
+                  setUrls(['']);
+                  setAddOpen(false);
+                }
+              })();
             }}
           >
-            <input
-              ref={urlInputRef}
-              className="input"
-              type="url"
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              placeholder="Paste a YouTube video link..."
-              aria-label="YouTube video URL"
-              maxLength={2048}
-              required
-              disabled={disabled || saving || items.length >= 50}
-            />
-            <input
-              className="input"
-              type="text"
-              value={displayName}
-              onChange={(event) => setDisplayName(event.target.value)}
-              placeholder="Custom title (optional)"
-              aria-label="Playlist display name"
-              maxLength={200}
-              disabled={disabled || saving || items.length >= 50}
-            />
-            <button
-              type="submit"
-              className="btn-primary youtube-playlist-add-button"
-              disabled={
-                disabled ||
-                saving ||
-                items.length >= 50 ||
-                url.trim().length === 0
-              }
-            >
-              <Plus size={14} />
-              Add
-            </button>
+            <div className="youtube-playlist-add-category">
+              <span className="youtube-playlist-add-category-label">Add to</span>
+              <label
+                className={`youtube-playlist-category-option${playlistScope === 'main-lounge' ? ' active' : ''}`}
+              >
+                <input
+                  type="radio"
+                  name="youtube-add-category"
+                  value="main-lounge"
+                  checked={playlistScope === 'main-lounge'}
+                  onChange={() => setPlaylistScope('main-lounge')}
+                  disabled={disabled || saving}
+                />
+                <Music2 size={16} />
+                <span>Main Lounge</span>
+              </label>
+              <label
+                className={`youtube-playlist-category-option${playlistScope === 'personal-favorites' ? ' active' : ''}`}
+              >
+                <input
+                  type="radio"
+                  name="youtube-add-category"
+                  value="personal-favorites"
+                  checked={playlistScope === 'personal-favorites'}
+                  onChange={() => setPlaylistScope('personal-favorites')}
+                  disabled={disabled || saving}
+                />
+                <Star size={16} />
+                <span>Favorites</span>
+              </label>
+            </div>
+            <div ref={urlListRef} className="youtube-playlist-url-list">
+              {urls.map((videoUrl, index) => (
+                <div className="youtube-playlist-url-row" key={index}>
+                  <input
+                    ref={index === 0 ? urlInputRef : undefined}
+                    className="input"
+                    type="url"
+                    value={videoUrl}
+                    onChange={(event) =>
+                      setUrls((current) =>
+                        current.map((value, rowIndex) =>
+                          rowIndex === index ? event.target.value : value,
+                        ),
+                      )
+                    }
+                    placeholder="Paste a YouTube video link..."
+                    aria-label={`YouTube video URL ${index + 1}`}
+                    maxLength={2048}
+                    required
+                    disabled={disabled || saving || items.length >= 50}
+                  />
+                  {urls.length > 1 && (
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={() =>
+                        setUrls((current) =>
+                          current.filter((_, rowIndex) => rowIndex !== index),
+                        )
+                      }
+                      aria-label={`Remove URL ${index + 1}`}
+                      disabled={disabled || saving}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="youtube-playlist-add-actions">
+              <button
+                type="button"
+                className="youtube-playlist-add-another"
+                onClick={() =>
+                  setUrls((current) => [...current, ''])
+                }
+                disabled={
+                  disabled ||
+                  saving ||
+                  urls.length >= 50 ||
+                  items.length >= 50
+                }
+              >
+                <Plus size={15} />
+                Add another
+              </button>
+              <button
+                type="submit"
+                className="btn-primary youtube-playlist-add-button"
+                disabled={
+                  disabled ||
+                  saving ||
+                  items.length >= 50 ||
+                  urls.every((value) => value.trim().length === 0)
+                }
+              >
+                Save
+              </button>
+            </div>
           </form>
         </>
       ) : (
         <>
-          <div className="youtube-playlist-count">
-            <strong>Saved videos</strong>
-            <span>{items.length} / 50</span>
-          </div>
           <div className="youtube-playlist-content">
             {loading ? (
               <p className="youtube-playlist-empty">Loading playlist…</p>
@@ -567,7 +731,10 @@ export function YouTubePlaylistPicker({
             ) : (
               <div className="youtube-playlist-grid">
                 {items.map((item, index) => (
-                  <article className="youtube-playlist-card" key={item.videoId}>
+                  <article
+                    className={`youtube-playlist-card${openMenuId === item.videoId ? ' menu-open' : ''}`}
+                    key={item.videoId}
+                  >
                     {editingVideoId === item.videoId ? (
                       <form
                         className="youtube-playlist-edit-form"
@@ -629,7 +796,14 @@ export function YouTubePlaylistPicker({
                           decoding="async"
                         />
                         <span className="youtube-playlist-copy">
-                          <strong>{item.displayName}</strong>
+                          <strong className="youtube-playlist-record-title">
+                            {playlistScope === 'main-lounge' ? (
+                              <Music2 size={15} />
+                            ) : (
+                              <Star size={15} />
+                            )}
+                            <span>{item.displayName}</span>
+                          </strong>
                           <small>{item.channelTitle}</small>
                         </span>
                       </button>
@@ -639,11 +813,37 @@ export function YouTubePlaylistPicker({
                         <button
                           type="button"
                           className="mini-action-btn youtube-playlist-menu-trigger"
-                          onClick={() =>
-                            setOpenMenuId((openId) =>
-                              openId === item.videoId ? null : item.videoId,
-                            )
-                          }
+                          onClick={(event) => {
+                            const triggerRect =
+                              event.currentTarget.getBoundingClientRect();
+                            if (openMenuId === item.videoId) {
+                              setOpenMenuId(null);
+                              setMenuAboveId(null);
+                              setMenuPosition(null);
+                            } else {
+                              const menuWidth = 132;
+                              const menuHeight = 128;
+                              const openAbove =
+                                triggerRect.top > window.innerHeight / 2;
+                              setOpenMenuId(item.videoId);
+                              setMenuAboveId(openAbove ? item.videoId : null);
+                              setMenuPosition({
+                                left: Math.max(
+                                  8,
+                                  Math.min(
+                                    triggerRect.right - menuWidth,
+                                    window.innerWidth - menuWidth - 8,
+                                  ),
+                                ),
+                                top: openAbove
+                                  ? Math.max(8, triggerRect.top - menuHeight - 4)
+                                  : Math.min(
+                                      window.innerHeight - menuHeight - 8,
+                                      triggerRect.bottom + 4,
+                                    ),
+                              });
+                            }
+                          }}
                           aria-label={`Actions for ${item.displayName}`}
                           aria-expanded={openMenuId === item.videoId}
                           disabled={saving}
@@ -651,7 +851,18 @@ export function YouTubePlaylistPicker({
                           <MoreVertical size={15} />
                         </button>
                         {openMenuId === item.videoId && (
-                          <div className="youtube-playlist-menu">
+                          createPortal(
+                          <div
+                            className={`youtube-playlist-menu${menuAboveId === item.videoId ? ' menu-above' : ''}`}
+                            style={
+                              menuPosition
+                                ? {
+                                    left: menuPosition.left,
+                                    top: menuPosition.top,
+                                  }
+                                : undefined
+                            }
+                          >
                             <button
                               type="button"
                               onClick={() =>
@@ -685,7 +896,9 @@ export function YouTubePlaylistPicker({
                               <Trash2 size={14} />
                               Remove
                             </button>
-                          </div>
+                          </div>,
+                          document.body,
+                          )
                         )}
                       </div>
                     )}
@@ -697,13 +910,15 @@ export function YouTubePlaylistPicker({
         </>
       )}
 
-      <p className="youtube-playlist-status" role="status" aria-live="polite">
-        {searching
-          ? 'Searching YouTube…'
-          : saving
-            ? 'Saving…'
-            : error || status}
-      </p>
+      {!addOpen && (error || status) && (
+        <p className="youtube-playlist-status" role="status" aria-live="polite">
+          {searching
+            ? 'Searching YouTube…'
+            : saving
+              ? 'Saving…'
+              : error || status}
+        </p>
+      )}
     </div>
   );
 }

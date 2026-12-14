@@ -1957,8 +1957,7 @@ export function PublicChatView({
               <YouTubePlaylistPicker
                 token={session.token}
                 disabled={isMuted}
-                initialScope="main-lounge"
-                searchSelectionScope="main-lounge"
+                initialScope="personal-favorites"
                 canManageMainLounge={['OWNER', 'ADMIN'].includes(
                   session.user.role,
                 )}
@@ -2249,11 +2248,7 @@ export function PublicChatView({
                   <button
                     type="button"
                     className={`tool-pill composer-icon-btn ${activePopover === 'youtube' ? 'active' : ''}`}
-                    onClick={() =>
-                      setActivePopover((prev) =>
-                        prev === 'youtube' ? null : 'youtube',
-                      )
-                    }
+                    onClick={() => toggleComposerPopover('youtube')}
                     disabled={isMuted}
                     title="Your YouTube playlist"
                     aria-label="Open YouTube playlist"
