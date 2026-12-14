@@ -583,7 +583,9 @@ export function PrivateMessagesView({
       if (['emoji', 'sticker', 'gif'].includes(activePopover)) return;
       if (
         event.target instanceof Node &&
-        !composerRef.current?.contains(event.target)
+        !composerRef.current?.contains(event.target) &&
+        !(event.target instanceof Element &&
+          event.target.closest('.youtube-playlist-menu'))
       ) {
         setActivePopover(null);
       }

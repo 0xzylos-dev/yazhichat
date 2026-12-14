@@ -854,6 +854,8 @@ export function YouTubePlaylistPicker({
                           createPortal(
                           <div
                             className={`youtube-playlist-menu${menuAboveId === item.videoId ? ' menu-above' : ''}`}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => event.stopPropagation()}
                             style={
                               menuPosition
                                 ? {
