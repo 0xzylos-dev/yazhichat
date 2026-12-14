@@ -3500,6 +3500,42 @@ describe('YazhiChat API architecture & permissions', () => {
         .send({ url: 'https://youtu.be/playlist002' });
       expect(secondVideoAdd.status).toBe(200);
 
+      const mainLoungeAdd = await request(app)
+        .post('/api/chat/youtube-playlist?scope=main-lounge')
+        .set('Authorization', `Bearer ${miraToken}`)
+        .send({ url: 'https://youtu.be/mainlist001' });
+      expect(mainLoungeAdd.status).toBe(200);
+      expect(mainLoungeAdd.body.added).toBe(true);
+
+      const sharedPlaylist = await request(app)
+        .get('/api/chat/youtube-playlist?scope=main-lounge')
+        .set('Authorization', `Bearer ${miraToken}`);
+      expect(sharedPlaylist.status).toBe(200);
+      expect(sharedPlaylist.body.items).toEqual([
+        expect.objectContaining({
+          videoId: 'mainlist001',
+          displayName: 'Song mainlist001',
+        }),
+      ]);
+
+      const unauthorizedEdit = await request(app)
+        .patch('/api/chat/youtube-playlist/mainlist001?scope=main-lounge')
+        .set('Authorization', `Bearer ${miraToken}`)
+        .send({ displayName: 'Changed by member' });
+      expect(unauthorizedEdit.status).toBe(403);
+
+      const ownerEdit = await request(app)
+        .patch('/api/chat/youtube-playlist/mainlist001?scope=main-lounge')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ displayName: 'Lounge favorite' });
+      expect(ownerEdit.status).toBe(200);
+      expect(ownerEdit.body.items[0].displayName).toBe('Lounge favorite');
+
+      const ownerRemove = await request(app)
+        .delete('/api/chat/youtube-playlist/mainlist001?scope=main-lounge')
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(ownerRemove.status).toBe(200);
+
       const reorder = await request(app)
         .patch('/api/chat/youtube-playlist/order')
         .set('Authorization', `Bearer ${miraToken}`)
@@ -3521,8 +3557,9 @@ describe('YazhiChat API architecture & permissions', () => {
         .set('Authorization', `Bearer ${miraToken}`)
         .send({ url: 'https://youtu.be/playlist003' });
       expect(fullPlaylistAdd.status).toBe(409);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     } finally {
+      await dataStore.removeMainLoungeYouTubePlaylistEntry('mainlist001');
       await dataStore.updateUser(mira.id, (user) => {
         user.youtubePlaylist = originalMiraPlaylist;
       });

@@ -530,6 +530,7 @@ export class DataStore {
   private users = new Map<string, UserRecord>();
   private youtubeVideos = new Map<string, YouTubeVideoRecord>();
   private youtubeSearchCache = new Map<string, YouTubeSearchResult[]>();
+  private mainLoungeYouTubePlaylist: YouTubePlaylistEntry[] = [];
   private usersByUsernameLower = new Map<string, UserRecord>();
   private userIdsByInitial = new Map<string, Set<string>>();
   private usersByEmailLower = new Map<string, UserRecord>();
@@ -608,6 +609,7 @@ export class DataStore {
   async init(useMongo: boolean): Promise<void> {
     this.youtubeVideos.clear();
     this.youtubeSearchCache.clear();
+    this.mainLoungeYouTubePlaylist = [];
     this.mode =
       useMongo && mongoose.connection.readyState === 1 ? 'mongodb' : 'memory';
 
@@ -1292,6 +1294,13 @@ export class DataStore {
       singletonDocs.map((doc) => [String(doc._id), doc.payload]),
     );
     const singletonWrites: Array<Promise<void>> = [];
+
+    const mainLoungeYouTubePlaylist = singletonsById.get(
+      'mainLoungeYouTubePlaylist',
+    );
+    this.mainLoungeYouTubePlaylist = Array.isArray(mainLoungeYouTubePlaylist)
+      ? (mainLoungeYouTubePlaylist as YouTubePlaylistEntry[])
+      : [];
 
     const rcPayload = singletonsById.get('rewardConfig');
     if (rcPayload) this.rewardConfig = rcPayload as RewardConfigData;
@@ -2126,6 +2135,116 @@ export class DataStore {
       (entry) => entry.videoId !== videoId,
     );
     await this.persistUser(user);
+    return true;
+  }
+
+  async getMainLoungeYouTubePlaylist(): Promise<YouTubePlaylistEntry[]> {
+    if (this.mode === 'mongodb') {
+      const doc = await ConfigSingletonModel.findById(
+        'mainLoungeYouTubePlaylist',
+      ).lean();
+      this.mainLoungeYouTubePlaylist = Array.isArray(doc?.payload)
+        ? (doc.payload as YouTubePlaylistEntry[])
+        : [];
+    }
+    return structuredClone(this.mainLoungeYouTubePlaylist);
+  }
+
+  async addMainLoungeYouTubePlaylistEntry(
+    entry: YouTubePlaylistEntry,
+  ): Promise<'added' | 'exists' | 'full'> {
+    const playlist = await this.getMainLoungeYouTubePlaylist();
+    if (playlist.some((item) => item.videoId === entry.videoId))
+      return 'exists';
+    if (playlist.length >= 50) return 'full';
+    playlist.push(entry);
+    this.mainLoungeYouTubePlaylist = playlist;
+    await this.persistSingleton(
+      'mainLoungeYouTubePlaylist',
+      this.mainLoungeYouTubePlaylist,
+    );
+    return 'added';
+  }
+
+  async updateMainLoungeYouTubePlaylistEntry(
+    videoId: string,
+    entry: YouTubePlaylistEntry,
+  ): Promise<'updated' | 'exists' | 'missing'> {
+    const playlist = await this.getMainLoungeYouTubePlaylist();
+    const index = playlist.findIndex((item) => item.videoId === videoId);
+    if (index < 0) return 'missing';
+    if (
+      entry.videoId !== videoId &&
+      playlist.some((item) => item.videoId === entry.videoId)
+    ) {
+      return 'exists';
+    }
+    playlist[index] = entry;
+    this.mainLoungeYouTubePlaylist = playlist;
+    await this.persistSingleton(
+      'mainLoungeYouTubePlaylist',
+      this.mainLoungeYouTubePlaylist,
+    );
+    return 'updated';
+  }
+
+  async updateYouTubePlaylistEntry(
+    userId: string,
+    videoId: string,
+    entry: YouTubePlaylistEntry,
+  ): Promise<'updated' | 'exists' | 'missing'> {
+    const user = this.users.get(userId);
+    if (!user) return 'missing';
+    const playlist = user.youtubePlaylist ?? [];
+    const index = playlist.findIndex((item) => item.videoId === videoId);
+    if (index < 0) return 'missing';
+    if (
+      entry.videoId !== videoId &&
+      playlist.some((item) => item.videoId === entry.videoId)
+    ) {
+      return 'exists';
+    }
+    playlist[index] = entry;
+    user.youtubePlaylist = playlist;
+    await this.persistUser(user);
+    return 'updated';
+  }
+
+  async reorderMainLoungeYouTubePlaylist(videoIds: string[]): Promise<boolean> {
+    const playlist = await this.getMainLoungeYouTubePlaylist();
+    if (
+      videoIds.length !== playlist.length ||
+      new Set(videoIds).size !== playlist.length
+    ) {
+      return false;
+    }
+    const entries = new Map(playlist.map((entry) => [entry.videoId, entry]));
+    const orderedEntries: YouTubePlaylistEntry[] = [];
+    for (const videoId of videoIds) {
+      const entry = entries.get(videoId);
+      if (!entry) return false;
+      orderedEntries.push(entry);
+    }
+    this.mainLoungeYouTubePlaylist = orderedEntries;
+    await this.persistSingleton(
+      'mainLoungeYouTubePlaylist',
+      this.mainLoungeYouTubePlaylist,
+    );
+    return true;
+  }
+
+  async removeMainLoungeYouTubePlaylistEntry(
+    videoId: string,
+  ): Promise<boolean> {
+    const playlist = await this.getMainLoungeYouTubePlaylist();
+    if (!playlist.some((entry) => entry.videoId === videoId)) return false;
+    this.mainLoungeYouTubePlaylist = playlist.filter(
+      (entry) => entry.videoId !== videoId,
+    );
+    await this.persistSingleton(
+      'mainLoungeYouTubePlaylist',
+      this.mainLoungeYouTubePlaylist,
+    );
     return true;
   }
 

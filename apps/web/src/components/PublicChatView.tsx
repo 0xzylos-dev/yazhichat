@@ -25,7 +25,6 @@ import {
   Play,
   Radio,
   Reply,
-  Search,
   Send,
   ShieldAlert,
   Smile,
@@ -1958,6 +1957,11 @@ export function PublicChatView({
               <YouTubePlaylistPicker
                 token={session.token}
                 disabled={isMuted}
+                initialScope="main-lounge"
+                searchSelectionScope="main-lounge"
+                canManageMainLounge={['OWNER', 'ADMIN'].includes(
+                  session.user.role,
+                )}
                 onSelect={selectYouTubeVideo}
                 onClose={() => setActivePopover(null)}
               />

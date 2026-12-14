@@ -6518,6 +6518,25 @@ button.community-feed-profile-link {
   color: var(--text-primary);
 }
 
+.youtube-playlist-scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.youtube-playlist-scope-select {
+  width: auto;
+  min-width: 164px;
+  min-height: 34px;
+  padding: 0 28px 0 10px;
+  border-radius: 11px;
+  font-size: 11px;
+}
+
 .youtube-playlist-heading {
   display: flex;
   align-items: center;
@@ -6673,6 +6692,31 @@ button.community-feed-profile-link {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.youtube-playlist-search-results-full {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 0;
+  border-bottom: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.youtube-playlist-search-empty {
+  display: grid;
+  flex: 1;
+  min-height: 180px;
+  place-items: center;
+  margin: 0;
+  padding: 24px;
+  border: 1px dashed rgb(71 118 181 / 24%);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 55%);
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
 .youtube-playlist-search-result {
   display: flex;
   align-items: center;
@@ -6684,7 +6728,26 @@ button.community-feed-profile-link {
   background: rgb(255 255 255 / 72%);
 }
 
-.youtube-playlist-search-result > img {
+.youtube-playlist-search-select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.youtube-playlist-search-select:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.youtube-playlist-search-select > img {
   width: 92px;
   flex: 0 0 92px;
   aspect-ratio: 16 / 9;
@@ -6696,9 +6759,16 @@ button.community-feed-profile-link {
   flex: 1;
 }
 
-.youtube-playlist-search-result .mini-action-btn {
+.youtube-playlist-result-add {
+  display: inline-flex;
   flex: 0 0 auto;
-  color: #c8203b;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 10px;
+  font-size: 10px;
 }
 
 .youtube-playlist-empty {
@@ -6756,7 +6826,7 @@ button.community-feed-profile-link {
 }
 
 .youtube-playlist-select > img,
-.youtube-playlist-search-result > img {
+.youtube-playlist-search-select > img {
   aspect-ratio: 16 / 9;
   border-radius: 8px;
   background: var(--accent-soft);
@@ -6766,6 +6836,34 @@ button.community-feed-profile-link {
 .youtube-playlist-select > img {
   width: 92px;
   flex: 0 0 92px;
+}
+
+.youtube-playlist-edit-form {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  min-width: 0;
+  padding: 7px;
+}
+
+.youtube-playlist-edit-form .input {
+  min-width: 0;
+  min-height: 36px;
+  font-size: 11px;
+}
+
+.youtube-playlist-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.youtube-playlist-edit-actions .btn-primary {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 11px;
 }
 
 .youtube-playlist-copy {

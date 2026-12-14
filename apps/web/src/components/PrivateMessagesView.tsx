@@ -20,7 +20,6 @@ import {
   Minus,
   MoreHorizontal,
   Music2,
-  Play,
   Plus,
   Radio,
   Reply,
@@ -2163,6 +2162,11 @@ export function PrivateMessagesView({
                   <YouTubePlaylistPicker
                     token={session.token}
                     disabled={isMuted}
+                    initialScope="personal-favorites"
+                    searchSelectionScope="main-lounge"
+                    canManageMainLounge={['OWNER', 'ADMIN'].includes(
+                      session.user.role,
+                    )}
                     onSelect={selectYouTubeVideo}
                     onClose={() => setActivePopover(null)}
                   />
