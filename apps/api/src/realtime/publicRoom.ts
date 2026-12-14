@@ -8,6 +8,7 @@ import type {
   UserRecord,
 } from '../domain/types.js';
 import { createSeedPublicMessages } from '../store/seedData.js';
+import { config } from '../config.js';
 
 export const MAX_PUBLIC_MESSAGES = 500;
 
@@ -77,6 +78,7 @@ export class PublicRoomState {
       likes: 0,
       likedBy: [],
       createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + config.CHAT_HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString(),
     };
   }
 

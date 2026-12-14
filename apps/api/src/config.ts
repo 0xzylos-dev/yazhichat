@@ -30,6 +30,8 @@ const configSchema = z
       .int()
       .positive()
       .default(10 * 1024 * 1024 * 1024), // 10 GB application BGM pool
+    CHAT_HISTORY_RETENTION_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+    CHAT_UNREAD_MAX_RETENTION_DAYS: z.coerce.number().int().min(7).max(90).default(30),
   })
   .superRefine((value, context) => {
     const r2Settings = [

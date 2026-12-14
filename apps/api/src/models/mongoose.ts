@@ -280,11 +280,17 @@ const PrivateMessageSchema = new Schema(
     replyTo: { type: Schema.Types.Mixed },
     createdAt: { type: String, required: true },
     readAt: { type: String },
+    expiresAt: { type: String, required: true },
+    maximumExpiresAt: { type: String, required: true },
+    clientMessageId: { type: String },
   },
   { versionKey: false },
 );
 PrivateMessageSchema.index({ conversationId: 1, createdAt: -1, _id: -1 });
 PrivateMessageSchema.index({ conversationId: 1, recipientId: 1 });
+PrivateMessageSchema.index({ recipientId: 1, createdAt: 1, readAt: 1 });
+PrivateMessageSchema.index({ expiresAt: 1, readAt: 1, maximumExpiresAt: 1 });
+PrivateMessageSchema.index({ senderId: 1, clientMessageId: 1 }, { unique: true, sparse: true });
 
 const PublicMessageSchema = new Schema(
   {
@@ -322,6 +328,7 @@ const PublicMessageSchema = new Schema(
     likes: { type: Number, default: 0 },
     likedBy: { type: [String], default: [] },
     createdAt: { type: String, required: true },
+    expiresAt: { type: String, required: true },
   },
   { versionKey: false },
 );
@@ -331,6 +338,7 @@ PublicMessageSchema.pre('validate', function validateMessageContent() {
   }
 });
 PublicMessageSchema.index({ loungeDate: 1, createdAt: -1 });
+PublicMessageSchema.index({ expiresAt: 1 });
 
 const FriendRequestSchema = new Schema(
   {

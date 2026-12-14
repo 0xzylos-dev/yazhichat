@@ -808,7 +808,7 @@ export class DataStore {
     loungeDate: string,
   ): Promise<PublicMessage[]> {
     if (this.mode !== 'mongodb') return [];
-    const docs = await PublicMessageModel.find({ loungeDate })
+    const docs = await PublicMessageModel.find({ loungeDate, $or: [{ expiresAt: { $gt: new Date().toISOString() } }, { expiresAt: { $exists: false } }] })
       .sort({ createdAt: -1 })
       .limit(500)
       .lean();
@@ -828,6 +828,17 @@ export class DataStore {
       _id: message.id,
       loungeDate: getPublicLoungeDateKey(new Date(message.createdAt)),
     });
+  }
+
+  async cleanupExpiredConversationMessages(now = new Date()): Promise<{ privateDeleted: number; publicDeleted: number }> {
+    if (this.mode !== 'mongodb') return { privateDeleted: 0, publicDeleted: 0 };
+    const timestamp = now.toISOString();
+    const [read, maximum, lounge] = await Promise.all([
+      PrivateMessageModel.deleteMany({ readAt: { $exists: true, $ne: null }, $or: [{ expiresAt: { $lte: timestamp } }, { expiresAt: { $exists: false }, createdAt: { $lte: new Date(now.getTime() - config.CHAT_HISTORY_RETENTION_DAYS * UTC_DAY_MS).toISOString() } }] }),
+      PrivateMessageModel.deleteMany({ $or: [{ readAt: { $exists: false } }, { readAt: null }], $and: [{ $or: [{ maximumExpiresAt: { $lte: timestamp } }, { maximumExpiresAt: { $exists: false }, createdAt: { $lte: new Date(now.getTime() - config.CHAT_UNREAD_MAX_RETENTION_DAYS * UTC_DAY_MS).toISOString() } }] }] }),
+      PublicMessageModel.deleteMany({ $or: [{ expiresAt: { $lte: timestamp } }, { expiresAt: { $exists: false }, createdAt: { $lte: new Date(now.getTime() - config.CHAT_HISTORY_RETENTION_DAYS * UTC_DAY_MS).toISOString() } }] }),
+    ]);
+    return { privateDeleted: read.deletedCount + maximum.deletedCount, publicDeleted: lounge.deletedCount };
   }
 
   async ensurePublicMessageSeeds(messages: PublicMessage[]): Promise<void> {
@@ -3832,6 +3843,7 @@ export class DataStore {
     return all
       .filter(
         (m) =>
+          (!m.expiresAt || m.expiresAt > new Date().toISOString()) &&
           (!clearedAt || m.createdAt > clearedAt) &&
           (!after || m.createdAt >= after),
       )
@@ -3857,6 +3869,7 @@ export class DataStore {
     const doc = await PrivateMessageModel.findOne({
       _id: messageId,
       conversationId,
+      $or: [{ expiresAt: { $gt: new Date().toISOString() } }, { expiresAt: { $exists: false } }],
       ...(clearedAt ? { createdAt: { $gt: clearedAt } } : {}),
     }).lean();
     return doc
@@ -3881,6 +3894,7 @@ export class DataStore {
     if (after) createdAt.$gte = after;
     const docs = await PrivateMessageModel.find({
       conversationId: convId,
+      $or: [{ expiresAt: { $gt: new Date().toISOString() } }, { expiresAt: { $exists: false } }],
       ...(Object.keys(createdAt).length ? { createdAt } : {}),
     })
       .sort({ createdAt: -1, _id: -1 })
@@ -3909,6 +3923,13 @@ export class DataStore {
     const idempotencyKey = clientMessageId
       ? `${senderId}:${clientMessageId}`
       : '';
+    if (idempotencyKey && this.mode === 'mongodb') {
+      const existing = await PrivateMessageModel.findOne({ senderId, clientMessageId }).lean();
+      if (existing) {
+        const conversation = this.conversations.get(convId);
+        if (conversation) return { conversation, message: { ...existing, id: String(existing._id) } as unknown as PrivateMessageItem };
+      }
+    }
     if (idempotencyKey) {
       const existingMessage = this.pmClientMessageIds.get(idempotencyKey);
       const existingConversation = this.conversations.get(convId);
@@ -3943,6 +3964,9 @@ export class DataStore {
       attachments,
       ...(replyTo ? { replyTo } : {}),
       createdAt: now,
+      expiresAt: new Date(Date.parse(now) + config.CHAT_HISTORY_RETENTION_DAYS * UTC_DAY_MS).toISOString(),
+      maximumExpiresAt: new Date(Date.parse(now) + config.CHAT_UNREAD_MAX_RETENTION_DAYS * UTC_DAY_MS).toISOString(),
+      ...(clientMessageId ? { clientMessageId } : {}),
     };
 
     if (this.mode !== 'mongodb') {

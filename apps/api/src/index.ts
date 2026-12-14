@@ -30,6 +30,8 @@ const io = new Server(httpServer, {
 
 const app = createApp(io);
 let deletionWorker: NodeJS.Timeout | undefined;
+let conversationCleanupWorker: NodeJS.Timeout | undefined;
+let conversationCleanupRunning = false;
 let loungeResetWorker: NodeJS.Timeout | undefined;
 let deletionSweepRunning = false;
 httpServer.on('request', (request, response) => {
@@ -150,6 +152,20 @@ async function start(): Promise<void> {
   deletionWorker = setInterval(() => {
     void sweepScheduledDeletions();
   }, 60_000);
+  const cleanupConversationHistory = async () => {
+    if (conversationCleanupRunning) return;
+    conversationCleanupRunning = true;
+    try {
+      const result = await dataStore.cleanupExpiredConversationMessages();
+      if (result.privateDeleted || result.publicDeleted) console.info('Expired conversation history cleaned up', result);
+    } catch (error) {
+      console.error('Conversation history cleanup failed:', error);
+    } finally {
+      conversationCleanupRunning = false;
+    }
+  };
+  await cleanupConversationHistory();
+  conversationCleanupWorker = setInterval(() => void cleanupConversationHistory(), 60 * 60 * 1000);
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);
@@ -167,6 +183,7 @@ async function start(): Promise<void> {
 async function shutdown(signal: string): Promise<void> {
   console.info(`Received ${signal}; shutting down`);
   if (deletionWorker) clearInterval(deletionWorker);
+  if (conversationCleanupWorker) clearInterval(conversationCleanupWorker);
   if (loungeResetWorker) clearTimeout(loungeResetWorker);
   io.close();
   await dataStore.flushPendingWrites();

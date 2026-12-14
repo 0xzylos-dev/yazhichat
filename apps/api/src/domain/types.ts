@@ -249,6 +249,7 @@ export interface PublicMessage {
   likes: number;
   likedBy: string[];
   createdAt: string;
+  expiresAt?: string;
 }
 
 export interface PrivateMessageItem {
@@ -261,6 +262,9 @@ export interface PrivateMessageItem {
   replyTo?: ReplyRef;
   createdAt: string;
   readAt?: string;
+  expiresAt?: string;
+  maximumExpiresAt?: string;
+  clientMessageId?: string;
 }
 
 export interface PrivateConversationRecord {
