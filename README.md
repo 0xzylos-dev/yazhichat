@@ -11,6 +11,17 @@ YazhiChat is a TypeScript pnpm workspace based on the architecture in
 - Cloudflare R2: production object storage for chat uploads; local development uses disk
 - Public chat history, presence and typing state: in-memory state in the single API process
 
+Private messages use Socket.IO delivery first when the recipient has an authenticated live
+connection. The API emits `pm:receive` and confirms `pm:sent` before a bounded in-memory worker
+writes the message to MongoDB in batches of 25 (150 ms flush interval, 2,000 item capacity).
+The recipient acknowledges receipt with `pm:delivered`; this receipt is idempotent across devices.
+If no recipient connection is active, the API persists the message before confirming it. On the
+first authenticated reconnect, undelivered persisted messages are emitted in creation order.
+Online history writes are best effort across process restarts; a full queue is logged and the
+message remains delivered even when its history write is dropped. Read receipts are emitted before
+their database updates complete. Message expiry is controlled by `CHAT_HISTORY_RETENTION_DAYS`
+(default 7) and `CHAT_UNREAD_MAX_RETENTION_DAYS` (default 30).
+
 Public and private chat uploads support JPEG, PNG, GIF, WebP, or AVIF images up to 1.5 MB,
 MP3, M4A, OGG, WAV, FLAC, AAC, or WebM audio up to 3.5 MB, and MP4, MOV, or WebM video up to
 5 MB. Public messages allow up to four uploaded media files. Profile pictures are limited to

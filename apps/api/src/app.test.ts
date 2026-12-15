@@ -4036,7 +4036,7 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(siteSettings.status).toBe(403);
   });
 
-  it('enforces 100-message cap on durable private conversations', async () => {
+  it('preserves unread private messages beyond the visible 100-message window', async () => {
     const login = await request(app)
       .post('/api/auth/login')
       .send({ username: 'kaito', password: 'YazhiDemo!2026' });
@@ -4051,8 +4051,40 @@ describe('YazhiChat API architecture & permissions', () => {
       );
     }
     const msgs = dataStore.getConversationMessages('usr_ranked', 'usr_reg_1');
-    expect(msgs.length).toBe(100);
+    expect(msgs.filter((message) => message.text.startsWith('PM #'))).toHaveLength(105);
     expect(msgs[msgs.length - 1]?.text).toBe('PM #104');
+  });
+
+  it('deduplicates realtime private sends and delivery acknowledgements', () => {
+    const unreadBefore = dataStore.getTotalUnreadPmCount('usr_reg_1');
+    const first = dataStore.createRealtimePrivateMessage(
+      'usr_ranked', 'usr_reg_1', 'Realtime delivery', [], undefined, 'test-client-message-id',
+    );
+    const retry = dataStore.createRealtimePrivateMessage(
+      'usr_ranked', 'usr_reg_1', 'Realtime delivery', [], undefined, 'test-client-message-id',
+    );
+    expect(retry.message.id).toBe(first.message.id);
+    expect(dataStore.getTotalUnreadPmCount('usr_reg_1')).toBe(unreadBefore + 1);
+    expect(dataStore.acknowledgePrivateMessageDelivery(first.message.id, 'usr_reg_1'))
+      .toMatchObject({ senderId: 'usr_ranked' });
+    expect(dataStore.acknowledgePrivateMessageDelivery(first.message.id, 'usr_reg_1')).toBeNull();
+  });
+
+  it('queues online PM persistence without waiting for MongoDB', () => {
+    const isolatedStore = new DataStore();
+    (isolatedStore as unknown as { mode: 'mongodb' }).mode = 'mongodb';
+    const scheduleFlush = vi.spyOn(
+      isolatedStore as unknown as { schedulePrivateMessageFlush: () => void },
+      'schedulePrivateMessageFlush',
+    ).mockImplementation(() => {});
+
+    const result = isolatedStore.createRealtimePrivateMessage(
+      'sender', 'recipient', 'Deliver before persistence', [], undefined, 'online-client-id',
+    );
+
+    expect(result.queued).toBe(true);
+    expect(isolatedStore.getPrivateMessagePersistenceQueueLength()).toBe(1);
+    expect(scheduleFlush).toHaveBeenCalledOnce();
   });
 
   it('marks private messages seen with a shared read timestamp', async () => {

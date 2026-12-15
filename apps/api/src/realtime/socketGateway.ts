@@ -1,4 +1,5 @@
 import type { Server, Socket } from 'socket.io';
+import { randomUUID } from 'node:crypto';
 import { config } from '../config.js';
 import {
   canActOnTarget,
@@ -180,6 +181,27 @@ export function attachSocketGateway(io: Server): void {
         if (!wasOnline) {
           io.to('public').emit('presence:joined', presence);
           broadcastPublicJoinNotice(io, socket, presence.username);
+          void (async () => {
+            await socket.join(`user:${session.sub}`);
+            let after: { createdAt: string; id: string } | undefined;
+            while (socket.connected) {
+              const pendingMessages = await dataStore.listPendingPrivateMessages(session.sub, 100, after);
+              if (pendingMessages.length === 0) break;
+              for (const message of pendingMessages) {
+                dataStore.registerPrivateMessageForDelivery(message);
+                const messageSender = dataStore.getPublicUserSummaryById(message.senderId);
+                socket.emit('pm:receive', {
+                  message,
+                  ...(messageSender ? { sender: messageSender } : {}),
+                  ...(message.clientMessageId ? { clientMessageId: message.clientMessageId } : {}),
+                  totalUnread: dataStore.getTotalUnreadPmCount(session.sub),
+                });
+              }
+              const last = pendingMessages[pendingMessages.length - 1]!;
+              after = { createdAt: last.createdAt, id: last.id };
+              if (pendingMessages.length < 100) break;
+            }
+          })().catch((error) => console.error('Unable to recover pending private messages:', error));
         }
       }
 
@@ -564,6 +586,7 @@ export function attachSocketGateway(io: Server): void {
           ack?.({ ok: false, error: 'Recipient unavailable' });
           return;
         }
+        const peerIsOnline = publicRoom.isUserOnline(peer.id);
         const senderAccount = dataStore.getUserById(session.sub);
         const sender = senderAccount
           ? toPublicUser(senderAccount)
@@ -648,11 +671,9 @@ export function attachSocketGateway(io: Server): void {
             ? raw.replyToId
             : '';
         if (replyToId) {
-          const targetMessage = await dataStore.getPrivateMessageById(
-            sender.id,
-            peer.id,
-            replyToId,
-          );
+          const targetMessage = peerIsOnline
+            ? dataStore.getCachedPrivateMessageById(sender.id, peer.id, replyToId)
+            : await dataStore.getPrivateMessageById(sender.id, peer.id, replyToId);
           if (!targetMessage) {
             ack?.({ ok: false, error: 'Reply target is unavailable' });
             return;
@@ -672,7 +693,28 @@ export function attachSocketGateway(io: Server): void {
             raw.clientMessageId,
           )
             ? raw.clientMessageId
-            : undefined;
+            : randomUUID();
+        if (peerIsOnline) {
+          const realtime = dataStore.createRealtimePrivateMessage(
+            sender.id, peer.id, text, attachments, replyTo,
+            clientMessageId,
+          );
+          const payload = { message: realtime.message, sender, clientMessageId };
+          const deliveryStartedAt = performance.now();
+          io.to(`user:${peer.id}`).emit('pm:receive', {
+            ...payload,
+            totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
+          });
+          io.to(`user:${sender.id}`).emit('pm:sent', payload);
+          ack?.({ ok: true, message: realtime.message, clientMessageId });
+          console.info('Private message realtime delivery', {
+            messageId: realtime.message.id,
+            deliveryEmitMs: Number((performance.now() - deliveryStartedAt).toFixed(2)),
+            persistenceQueueLength: dataStore.getPrivateMessagePersistenceQueueLength(),
+            persistenceQueued: realtime.queued,
+          });
+          return;
+        }
         const { message } = await dataStore.addPrivateMessage(
           sender.id,
           peer.id,
@@ -701,6 +743,12 @@ export function attachSocketGateway(io: Server): void {
         }
       },
     );
+
+    socket.on('pm:delivered', (raw: { messageId?: string }) => {
+      if (!session || typeof raw?.messageId !== 'string') return;
+      const delivery = dataStore.acknowledgePrivateMessageDelivery(raw.messageId, session.sub);
+      if (delivery) io.to(`user:${delivery.senderId}`).emit('pm:delivered', { messageId: raw.messageId, deliveredAt: delivery.deliveredAt });
+    });
 
     socket.on('disconnect', () => {
       const removed = publicRoom.unregisterSocket(socket.id);

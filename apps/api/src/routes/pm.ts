@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
 import { isUserMuted, isUserRestricted } from '../domain/permissions.js';
@@ -8,6 +9,7 @@ import {
   parseSafeAttachmentsFromText,
 } from '../domain/security.js';
 import { consumePrivateMessageRateLimit } from '../domain/privateMessageRateLimit.js';
+import { publicRoom } from '../realtime/publicRoom.js';
 import type { MessageAttachment, ReplyRef } from '../domain/types.js';
 import {
   requireAuth,
@@ -226,16 +228,16 @@ export function createPmRouter(io: Server): Router {
         Number.isFinite(Date.parse(req.query.after))
           ? req.query.after
           : undefined;
-      const [readAt, messages] = await Promise.all([
-        dataStore.markConversationRead(auth.sub, peerId),
-        dataStore.listConversationMessages(auth.sub, peerId, after),
-      ]);
+      const readAtPromise = dataStore.markConversationRead(auth.sub, peerId);
+      const messagesPromise = dataStore.listConversationMessages(auth.sub, peerId, after);
+      const readAt = await readAtPromise;
       if (readAt) {
         io.to(`user:${peerId}`).emit('pm:read', {
           readerId: auth.sub,
           readAt,
         });
       }
+      const messages = await messagesPromise;
       if (readAt) {
         for (const message of messages) {
           if (message.recipientId === auth.sub && !message.readAt) {
@@ -378,6 +380,7 @@ export function createPmRouter(io: Server): Router {
         res.status(404).json({ error: 'Recipient unavailable' });
         return;
       }
+      const peerIsOnline = publicRoom.isUserOnline(peer.id);
       if (dataStore.areUsersIgnoring(sender.id, peer.id)) {
         res.status(404).json({ error: 'Recipient unavailable' });
         return;
@@ -438,11 +441,9 @@ export function createPmRouter(io: Server): Router {
 
       let replyTo: ReplyRef | undefined;
       if (parsed.data.replyToId) {
-        const targetMessage = await dataStore.getPrivateMessageById(
-          sender.id,
-          peer.id,
-          parsed.data.replyToId,
-        );
+        const targetMessage = peerIsOnline
+          ? dataStore.getCachedPrivateMessageById(sender.id, peer.id, parsed.data.replyToId)
+          : await dataStore.getPrivateMessageById(sender.id, peer.id, parsed.data.replyToId);
         if (!targetMessage) {
           res.status(400).json({ error: 'Reply target is unavailable' });
           return;
@@ -457,6 +458,28 @@ export function createPmRouter(io: Server): Router {
         };
       }
 
+      const clientMessageId = parsed.data.clientMessageId ?? randomUUID();
+      if (peerIsOnline) {
+        const deliveryStartedAt = performance.now();
+        const realtime = dataStore.createRealtimePrivateMessage(
+          sender.id,
+          peer.id,
+          parsed.data.text,
+          attachments,
+          replyTo,
+          clientMessageId,
+        );
+        const payload = { message: realtime.message, sender, clientMessageId };
+        io.to(`user:${peer.id}`).emit('pm:receive', {
+          ...payload,
+          totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
+        });
+        io.to(`user:${sender.id}`).emit('pm:sent', payload);
+        res.setHeader('Server-Timing', `pm_delivery;dur=${(performance.now() - deliveryStartedAt).toFixed(1)}`);
+        res.status(201).json({ message: realtime.message, clientMessageId });
+        return;
+      }
+
       const storeStartedAt = performance.now();
       const { message } = await dataStore.addPrivateMessage(
         sender.id,
@@ -464,7 +487,7 @@ export function createPmRouter(io: Server): Router {
         parsed.data.text,
         attachments,
         replyTo,
-        parsed.data.clientMessageId,
+        clientMessageId,
       );
       const storeDurationMs = performance.now() - storeStartedAt;
       res.setHeader(
@@ -475,9 +498,7 @@ export function createPmRouter(io: Server): Router {
       const payload = {
         message,
         sender,
-        ...(parsed.data.clientMessageId
-          ? { clientMessageId: parsed.data.clientMessageId }
-          : {}),
+        clientMessageId,
       };
 
       io.to(`user:${peer.id}`).emit('pm:receive', {
@@ -488,9 +509,7 @@ export function createPmRouter(io: Server): Router {
 
       res.status(201).json({
         message,
-        ...(parsed.data.clientMessageId
-          ? { clientMessageId: parsed.data.clientMessageId }
-          : {}),
+        clientMessageId,
       });
     },
   );

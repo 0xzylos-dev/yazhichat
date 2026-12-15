@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { config } from '../config.js';
 import { getLevelProgress } from '../domain/levels.js';
@@ -104,6 +104,9 @@ const DATASTORE_SCHEMA_VERSION = 2;
 const LEADERBOARD_CACHE_TTL_MS = 15_000;
 const WRITE_BEHIND_FLUSH_MS = 1_000;
 const WRITE_BEHIND_MAX_BATCH = 50;
+const PM_PERSISTENCE_MAX_QUEUE = 2_000;
+const PM_PERSISTENCE_BATCH_SIZE = 25;
+const PM_PERSISTENCE_FLUSH_MS = 150;
 const RANKED_MEDAL_CATEGORIES: LeaderboardCategory[] = [
   'gold',
   'chatters',
@@ -542,6 +545,10 @@ export class DataStore {
   >();
   private overallRankByUser = new Map<string, number>();
   private pendingPublicMessages: PublicMessage[] = [];
+  private pendingPrivateMessages: Array<{ message: PrivateMessageItem; conversation: PrivateConversationRecord; attempt: number }> = [];
+  private privateMessageFlushTimer: NodeJS.Timeout | null = null;
+  private privateMessageFlushPromise: Promise<void> | null = null;
+  private privateMessageDeliveryAcks = new Set<string>();
   private pendingUserIds = new Set<string>();
   private pendingRankedUpdates = new Map<
     string,
@@ -570,6 +577,7 @@ export class DataStore {
   private conversations = new Map<string, PrivateConversationRecord>();
   private conversationIdsByUser = new Map<string, Set<string>>();
   private pmMessages = new Map<string, PrivateMessageItem[]>();
+  private pmMessagesById = new Map<string, PrivateMessageItem>();
   private pmClientMessageIds = new Map<string, PrivateMessageItem>();
   private reports: ReportItem[] = [];
   private auditEvents: AuditEventItem[] = [];
@@ -1722,6 +1730,13 @@ export class DataStore {
   }
 
   async flushPendingWrites(): Promise<void> {
+    while (this.mode === 'mongodb' && this.pendingPrivateMessages.length > 0) {
+      if (this.privateMessageFlushTimer) {
+        clearTimeout(this.privateMessageFlushTimer);
+        this.privateMessageFlushTimer = null;
+      }
+      await this.flushPrivateMessagePersistence();
+    }
     if (this.writeFlushTimer) {
       clearTimeout(this.writeFlushTimer);
       this.writeFlushTimer = null;
@@ -3840,14 +3855,51 @@ export class DataStore {
     const conv = this.conversations.get(convId);
     const all = this.pmMessages.get(convId) ?? [];
     const clearedAt = conv?.clearedBefore[userId];
-    return all
+    const visible = all
       .filter(
         (m) =>
-          (!m.expiresAt || m.expiresAt > new Date().toISOString()) &&
+          (m.readAt
+            ? (!m.expiresAt || m.expiresAt > new Date().toISOString())
+            : (!m.maximumExpiresAt || m.maximumExpiresAt > new Date().toISOString())) &&
           (!clearedAt || m.createdAt > clearedAt) &&
           (!after || m.createdAt >= after),
-      )
-      .slice(after ? 0 : -MAX_PM_MESSAGES_PER_CONVERSATION);
+      );
+    if (after) return visible;
+    const recent = visible.slice(-MAX_PM_MESSAGES_PER_CONVERSATION);
+    const unread = visible.filter((message) => !message.readAt);
+    const ids = new Set(recent.map((message) => message.id));
+    return [...recent, ...unread.filter((message) => !ids.has(message.id))]
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  }
+
+  getCachedPrivateMessageById(
+    userId: string,
+    peerId: string,
+    messageId: string,
+  ): PrivateMessageItem | null {
+    const conversationId = makeConversationId(userId, peerId);
+    const message = this.pmMessagesById.get(messageId) ??
+      this.pmMessages.get(conversationId)?.find((item) => item.id === messageId);
+    const clearedAt = this.conversations.get(conversationId)?.clearedBefore[userId];
+    const now = new Date().toISOString();
+    if (
+      !message ||
+      message.conversationId !== conversationId ||
+      (clearedAt && message.createdAt <= clearedAt) ||
+      (message.readAt
+        ? Boolean(message.expiresAt && message.expiresAt <= now)
+        : Boolean(message.maximumExpiresAt && message.maximumExpiresAt <= now))
+    ) return null;
+    return message;
+  }
+
+  private cachePrivateMessages(messages: PrivateMessageItem[]): void {
+    for (const message of messages) this.pmMessagesById.set(message.id, message);
+    while (this.pmMessagesById.size > 2_000) {
+      const oldest = this.pmMessagesById.keys().next().value;
+      if (!oldest) break;
+      this.pmMessagesById.delete(oldest);
+    }
   }
 
   async getPrivateMessageById(
@@ -3869,12 +3921,17 @@ export class DataStore {
     const doc = await PrivateMessageModel.findOne({
       _id: messageId,
       conversationId,
-      $or: [{ expiresAt: { $gt: new Date().toISOString() } }, { expiresAt: { $exists: false } }],
+      $or: [
+        { readAt: { $exists: true, $ne: null }, expiresAt: { $gt: new Date().toISOString() } },
+        { $or: [{ readAt: { $exists: false } }, { readAt: null }], maximumExpiresAt: { $gt: new Date().toISOString() } },
+        { expiresAt: { $exists: false }, maximumExpiresAt: { $exists: false } },
+      ],
       ...(clearedAt ? { createdAt: { $gt: clearedAt } } : {}),
     }).lean();
-    return doc
-      ? ({ ...doc, id: String(doc._id) } as unknown as PrivateMessageItem)
-      : null;
+    if (!doc) return null;
+    const message = { ...doc, id: String(doc._id) } as unknown as PrivateMessageItem;
+    this.cachePrivateMessages([message]);
+    return message;
   }
 
   async listConversationMessages(
@@ -3892,20 +3949,203 @@ export class DataStore {
     const clearedAt = conv?.clearedBefore[userId];
     if (clearedAt) createdAt.$gt = clearedAt;
     if (after) createdAt.$gte = after;
-    const docs = await PrivateMessageModel.find({
+    const visibleFilter = {
       conversationId: convId,
-      $or: [{ expiresAt: { $gt: new Date().toISOString() } }, { expiresAt: { $exists: false } }],
+      $or: [
+        { readAt: { $exists: true, $ne: null }, expiresAt: { $gt: new Date().toISOString() } },
+        { $or: [{ readAt: { $exists: false } }, { readAt: null }], maximumExpiresAt: { $gt: new Date().toISOString() } },
+        { expiresAt: { $exists: false }, maximumExpiresAt: { $exists: false } },
+      ],
       ...(Object.keys(createdAt).length ? { createdAt } : {}),
+    };
+    const [recentDocs, unreadDocs] = await Promise.all([
+      PrivateMessageModel.find(visibleFilter).sort({ createdAt: -1, _id: -1 }).limit(MAX_PM_MESSAGES_PER_CONVERSATION).lean(),
+      after ? Promise.resolve([]) : PrivateMessageModel.find({ ...visibleFilter, $and: [
+        { $or: [
+          { readAt: { $exists: true, $ne: null }, expiresAt: { $gt: new Date().toISOString() } },
+          { $or: [{ readAt: { $exists: false } }, { readAt: null }], maximumExpiresAt: { $gt: new Date().toISOString() } },
+          { expiresAt: { $exists: false }, maximumExpiresAt: { $exists: false } },
+        ] },
+        { $or: [{ readAt: { $exists: false } }, { readAt: null }] },
+      ] }).sort({ createdAt: 1, _id: 1 }).lean(),
+    ]);
+    const docsById = new Map([...recentDocs, ...unreadDocs].map((doc) => [String(doc._id), doc]));
+    const messages = Array.from(docsById.values()).sort((left, right) => left.createdAt.localeCompare(right.createdAt)).map(
+      (doc) => ({ ...doc, id: String(doc._id) }) as unknown as PrivateMessageItem,
+    );
+    this.cachePrivateMessages(messages);
+    return messages;
+  }
+
+  createRealtimePrivateMessage(
+    senderId: string,
+    recipientId: string,
+    text: string,
+    attachments: PrivateMessageItem['attachments'],
+    replyTo: ReplyRef | undefined,
+    clientMessageId: string,
+  ): { message: PrivateMessageItem; conversation: PrivateConversationRecord; queued: boolean } {
+    const convId = makeConversationId(senderId, recipientId);
+    const idempotencyKey = `${senderId}:${clientMessageId}`;
+    const prior = this.pmClientMessageIds.get(idempotencyKey);
+    if (prior) {
+      const conversation = this.conversations.get(convId);
+      if (conversation) return { message: prior, conversation, queued: true };
+    }
+    const now = new Date().toISOString();
+    const message: PrivateMessageItem = {
+      id: `pm_${createHash('sha256').update(`${senderId}:${clientMessageId}`).digest('hex')}`, conversationId: convId, senderId, recipientId,
+      text, attachments, ...(replyTo ? { replyTo } : {}), createdAt: now,
+      expiresAt: new Date(Date.parse(now) + config.CHAT_HISTORY_RETENTION_DAYS * UTC_DAY_MS).toISOString(),
+      maximumExpiresAt: new Date(Date.parse(now) + config.CHAT_UNREAD_MAX_RETENTION_DAYS * UTC_DAY_MS).toISOString(),
+      clientMessageId,
+    };
+    let conversation = this.conversations.get(convId);
+    if (!conversation) {
+      conversation = { id: convId, participants: [senderId, recipientId].sort() as [string, string], unreadCounts: { [senderId]: 0, [recipientId]: 0 }, clearedBefore: {}, lastMessageText: '', lastMessageAt: now, updatedAt: now };
+    }
+    conversation.unreadCounts[recipientId] = (conversation.unreadCounts[recipientId] ?? 0) + 1;
+    conversation.lastMessageText = text || `[${attachments[0]?.kind ?? 'media'}]`;
+    conversation.lastMessageAt = now;
+    conversation.updatedAt = now;
+    this.conversations.set(convId, conversation);
+    this.indexConversation(conversation);
+    if (this.mode !== 'mongodb') {
+      const messages = this.pmMessages.get(convId) ?? [];
+      messages.push(message);
+      while (messages.length > MAX_PM_MESSAGES_PER_CONVERSATION) {
+        const oldestRead = messages.findIndex((item) => Boolean(item.readAt));
+        if (oldestRead < 0) break;
+        messages.splice(oldestRead, 1);
+      }
+      this.pmMessages.set(convId, messages);
+    }
+    this.pmClientMessageIds.set(idempotencyKey, message);
+    this.cachePrivateMessages([message]);
+    while (this.pmClientMessageIds.size > 2_000) {
+      const oldest = this.pmClientMessageIds.keys().next().value;
+      if (!oldest) break;
+      this.pmClientMessageIds.delete(oldest);
+    }
+    const sender = this.users.get(senderId);
+    if (sender) {
+      void this.updateUser(senderId, (user) => {
+        user.experiencePoints = (user.experiencePoints ?? user.validMessages) + 1;
+        user.lastActiveAt = now;
+      }).catch((error) => console.error('Unable to persist private-message activity:', error));
+    }
+    let queued = true;
+    if (this.mode === 'mongodb') {
+      if (this.pendingPrivateMessages.length >= PM_PERSISTENCE_MAX_QUEUE) {
+        queued = false;
+        console.error('Private-message persistence queue full; online message history may be lost', { queueLength: this.pendingPrivateMessages.length });
+      } else {
+        this.pendingPrivateMessages.push({ message, conversation: structuredClone(conversation), attempt: 0 });
+        this.schedulePrivateMessageFlush();
+      }
+    }
+    return { message, conversation, queued };
+  }
+
+  private schedulePrivateMessageFlush(delay = PM_PERSISTENCE_FLUSH_MS): void {
+    if (this.privateMessageFlushTimer || this.pendingPrivateMessages.length === 0) return;
+    this.privateMessageFlushTimer = setTimeout(() => {
+      this.privateMessageFlushTimer = null;
+      void this.flushPrivateMessagePersistence();
+    }, delay);
+    this.privateMessageFlushTimer.unref?.();
+  }
+
+  getPrivateMessagePersistenceQueueLength(): number {
+    return this.pendingPrivateMessages.length;
+  }
+
+  async listPendingPrivateMessages(
+    userId: string,
+    limit = 100,
+    after?: { createdAt: string; id: string },
+  ): Promise<PrivateMessageItem[]> {
+    const now = new Date().toISOString();
+    if (this.mode !== 'mongodb') {
+      return Array.from(this.pmMessages.values()).flat()
+        .filter((message) => message.recipientId === userId && !message.deliveredAt && !message.readAt && (!message.expiresAt || message.expiresAt > now) && (!message.maximumExpiresAt || message.maximumExpiresAt > now))
+        .filter((message) => !after || message.createdAt > after.createdAt || (message.createdAt === after.createdAt && message.id > after.id))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).slice(0, limit);
+    }
+    const docs = await PrivateMessageModel.find({
+      recipientId: userId,
+      deliveredAt: { $exists: false },
+      readAt: { $exists: false },
+      $or: [{ maximumExpiresAt: { $gt: now } }, { maximumExpiresAt: { $exists: false } }],
+      ...(after ? { $and: [{ $or: [
+        { createdAt: { $gt: after.createdAt } },
+        { createdAt: after.createdAt, _id: { $gt: after.id } },
+      ] }] } : {}),
     })
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(MAX_PM_MESSAGES_PER_CONVERSATION)
-      .lean();
-    return docs
-      .reverse()
-      .map(
-        (doc) =>
-          ({ ...doc, id: String(doc._id) }) as unknown as PrivateMessageItem,
-      );
+      .sort({ createdAt: 1, _id: 1 }).limit(limit).lean();
+    return docs.map((doc) => ({ ...doc, id: String(doc._id) }) as unknown as PrivateMessageItem);
+  }
+
+  registerPrivateMessageForDelivery(message: PrivateMessageItem): void {
+    this.pmClientMessageIds.set(`${message.senderId}:${message.clientMessageId ?? message.id}`, message);
+  }
+
+  private async flushPrivateMessagePersistence(): Promise<void> {
+    if (this.privateMessageFlushPromise) return this.privateMessageFlushPromise;
+    const batch = this.pendingPrivateMessages.splice(0, PM_PERSISTENCE_BATCH_SIZE);
+    if (!batch.length) return;
+    this.privateMessageFlushPromise = (async () => {
+      const persistenceStartedAt = performance.now();
+      try {
+        await PrivateMessageModel.bulkWrite(batch.map(({ message }) => ({ updateOne: { filter: { _id: message.id }, update: { $setOnInsert: { ...message, _id: message.id } }, upsert: true } })), { ordered: false });
+        const readBeforeInsert = batch.filter(({ message }) => message.readAt);
+        if (readBeforeInsert.length) {
+          await PrivateMessageModel.bulkWrite(readBeforeInsert.map(({ message }) => ({
+            updateOne: { filter: { _id: message.id }, update: { $set: { readAt: message.readAt } } },
+          })), { ordered: false });
+        }
+        const newest = new Map<string, typeof batch[number]>();
+        for (const item of batch) {
+          const current = newest.get(item.conversation.id);
+          if (!current || current.message.createdAt < item.message.createdAt) newest.set(item.conversation.id, item);
+        }
+        await PrivateConversationModel.bulkWrite(Array.from(newest.values(), ({ message, conversation }) => ({ updateOne: {
+          filter: { _id: conversation.id },
+          update: { $set: { participants: conversation.participants, [`unreadCounts.${message.recipientId}`]: conversation.unreadCounts[message.recipientId], lastMessageText: conversation.lastMessageText, lastMessageAt: conversation.lastMessageAt, updatedAt: conversation.updatedAt }, $setOnInsert: { clearedBefore: {} } },
+          upsert: true,
+        } })), { ordered: false });
+        console.info('Private-message persistence batch completed', {
+          batchSize: batch.length,
+          persistenceMs: Number((performance.now() - persistenceStartedAt).toFixed(2)),
+          queueLength: this.pendingPrivateMessages.length,
+        });
+      } catch (error) {
+        console.error('Private-message background persistence failed', { batchSize: batch.length, error });
+        for (const item of batch) {
+          item.attempt += 1;
+          if (item.attempt < 4 && this.pendingPrivateMessages.length < PM_PERSISTENCE_MAX_QUEUE) this.pendingPrivateMessages.push(item);
+          else console.error('Private-message persistence retry limit reached', { messageId: item.message.id });
+        }
+      } finally {
+        this.privateMessageFlushPromise = null;
+        this.schedulePrivateMessageFlush(this.pendingPrivateMessages[0]?.attempt ? Math.min(5_000, 250 * 2 ** this.pendingPrivateMessages[0].attempt) : PM_PERSISTENCE_FLUSH_MS);
+      }
+    })();
+    return this.privateMessageFlushPromise;
+  }
+
+  acknowledgePrivateMessageDelivery(messageId: string, recipientId: string): { senderId: string; deliveredAt: string } | null {
+    const entry = Array.from(this.pmClientMessageIds.values()).find((message) => message.id === messageId && message.recipientId === recipientId);
+    if (!entry || this.privateMessageDeliveryAcks.has(messageId)) return null;
+    this.privateMessageDeliveryAcks.add(messageId);
+    if (this.privateMessageDeliveryAcks.size > 4_000) this.privateMessageDeliveryAcks.delete(this.privateMessageDeliveryAcks.values().next().value!);
+    const deliveredAt = new Date().toISOString();
+    entry.deliveredAt = deliveredAt;
+    if (this.mode === 'mongodb') {
+      void PrivateMessageModel.updateOne({ _id: messageId, recipientId, deliveredAt: { $exists: false } }, { $set: { deliveredAt } })
+        .catch((error) => console.error('Unable to persist private-message delivery receipt:', error));
+    }
+    return { senderId: entry.senderId, deliveredAt };
   }
 
   async addPrivateMessage(
@@ -3972,9 +4212,10 @@ export class DataStore {
     if (this.mode !== 'mongodb') {
       const list = this.pmMessages.get(convId) ?? [];
       list.push(message);
-      if (list.length > MAX_PM_MESSAGES_PER_CONVERSATION) {
-        const overflow = list.length - MAX_PM_MESSAGES_PER_CONVERSATION;
-        list.splice(0, overflow);
+      while (list.length > MAX_PM_MESSAGES_PER_CONVERSATION) {
+        const oldestRead = list.findIndex((item) => Boolean(item.readAt));
+        if (oldestRead < 0) break;
+        list.splice(oldestRead, 1);
       }
       this.pmMessages.set(convId, list);
     }
@@ -3996,7 +4237,7 @@ export class DataStore {
           { upsert: true },
         ),
       ]);
-      void PrivateMessageModel.find({ conversationId: convId })
+      void PrivateMessageModel.find({ conversationId: convId, readAt: { $exists: true, $ne: null } })
         .sort({ createdAt: -1, _id: -1 })
         .skip(MAX_PM_MESSAGES_PER_CONVERSATION)
         .select('_id')
@@ -4032,6 +4273,7 @@ export class DataStore {
         this.pmClientMessageIds.delete(oldestKey);
       }
     }
+    this.cachePrivateMessages([message]);
 
     return { conversation: conv, message };
   }
@@ -4058,7 +4300,13 @@ export class DataStore {
       }
     }
     if (this.mode === 'mongodb') {
-      await Promise.all([
+      for (const pending of this.pendingPrivateMessages) {
+        if (pending.message.recipientId === userId && !pending.message.readAt) {
+          pending.message.readAt = now;
+          pending.conversation.unreadCounts[userId] = 0;
+        }
+      }
+      void Promise.all([
         PrivateConversationModel.updateOne(
           { _id: convId },
           { $set: { [`unreadCounts.${userId}`]: 0 } },
@@ -4071,7 +4319,7 @@ export class DataStore {
           },
           { $set: { readAt: now } },
         ),
-      ]);
+      ]).catch((error) => console.error('Unable to persist private-message read state:', error));
     }
     return now;
   }

@@ -262,6 +262,7 @@ export interface PrivateMessageItem {
   replyTo?: ReplyRef;
   createdAt: string;
   readAt?: string;
+  deliveredAt?: string;
   expiresAt?: string;
   maximumExpiresAt?: string;
   clientMessageId?: string;

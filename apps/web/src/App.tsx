@@ -2186,7 +2186,14 @@ export function App() {
 
     nextSocket.on(
       'pm:receive',
-      (payload: { sender?: PublicUserSummary; totalUnread?: number }) => {
+      (payload: {
+        sender?: PublicUserSummary;
+        totalUnread?: number;
+        message?: { id: string; recipientId: string };
+      }) => {
+        if (payload.message?.recipientId === session.user.id) {
+          nextSocket.emit('pm:delivered', { messageId: payload.message.id });
+        }
         if (soundPreferencesRef.current?.privateSounds !== false) {
           playPmChime();
         }

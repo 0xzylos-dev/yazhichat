@@ -378,13 +378,15 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
         </span>
         {isMe && (
           <span
-            title={isSending ? 'Sending' : m.readAt ? 'Seen' : 'Sent'}
-            aria-label={isSending ? 'Sending' : m.readAt ? 'Seen' : 'Sent'}
+            title={isSending ? 'Sending' : m.readAt ? 'Seen' : m.deliveredAt ? 'Delivered' : 'Sent'}
+            aria-label={isSending ? 'Sending' : m.readAt ? 'Seen' : m.deliveredAt ? 'Delivered' : 'Sent'}
           >
             {isSending ? (
               <span aria-hidden="true">…</span>
             ) : m.readAt ? (
               <CheckCheck size={12} color="#60d4a0" />
+            ) : m.deliveredAt ? (
+              <CheckCheck size={12} color="var(--text-muted)" />
             ) : (
               <Check size={12} color="var(--text-muted)" />
             )}
@@ -863,7 +865,8 @@ export function PrivateMessagesView({
       const withoutPending = pendingId
         ? cached.filter((existing) => existing.id !== pendingId)
         : cached;
-      if (!withoutPending.some((existing) => existing.id === msg.id)) {
+      const wasAlreadyKnown = withoutPending.some((existing) => existing.id === msg.id);
+      if (!wasAlreadyKnown) {
         cachePmThread(cacheKey, [...withoutPending.slice(-99), msg]);
       } else if (pendingId) {
         cachePmThread(cacheKey, withoutPending);
@@ -909,7 +912,7 @@ export function PrivateMessagesView({
         }
       }
       const unreadDelta =
-        msg.recipientId === session.user.id && selectedPeer?.id !== peerId
+        !wasAlreadyKnown && msg.recipientId === session.user.id && selectedPeer?.id !== peerId
           ? 1
           : 0;
       if (msg.recipientId === session.user.id) {
@@ -998,16 +1001,32 @@ export function PrivateMessagesView({
       if (cached) cachePmThread(cacheKey, updateReadState(cached));
     };
 
+    const handleDelivered = (payload: { messageId: string; deliveredAt: string }) => {
+      const updateDelivered = (items: PrivateMessageItem[]) => items.map((message) =>
+        message.id === payload.messageId
+          ? { ...message, deliveredAt: message.deliveredAt ?? payload.deliveredAt }
+          : message,
+      );
+      setMessages(updateDelivered);
+      if (selectedPeer) {
+        const key = `${session.user.id}:${selectedPeer.id}`;
+        const cached = pmThreadCache.get(key);
+        if (cached) cachePmThread(key, updateDelivered(cached));
+      }
+    };
+
     socket.on('pm:receive', handleReceive);
     socket.on('pm:sent', handleReceive);
     socket.on('pm:conversation_deleted', handleConversationDeleted);
     socket.on('pm:read', handleRead);
+    socket.on('pm:delivered', handleDelivered);
     socket.on('pm:typing', handleTyping);
     return () => {
       socket.off('pm:receive', handleReceive);
       socket.off('pm:sent', handleReceive);
       socket.off('pm:conversation_deleted', handleConversationDeleted);
       socket.off('pm:read', handleRead);
+      socket.off('pm:delivered', handleDelivered);
       socket.off('pm:typing', handleTyping);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
