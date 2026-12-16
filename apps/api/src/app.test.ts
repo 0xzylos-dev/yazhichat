@@ -27,6 +27,7 @@ import {
   dataStore,
   createUserPersistenceUpdate,
   mergeAchievementsWithDefaults,
+  toPublicUser,
 } from './store/dataStore.js';
 import {
   createSeedPublicMessages,
@@ -40,6 +41,46 @@ describe('YazhiChat API architecture & permissions', () => {
   beforeAll(async () => {
     await dataStore.init(false);
     publicRoom.seed(dataStore.listUsers());
+  });
+
+  it('ignores legacy last-seen privacy settings on normal accounts', () => {
+    const target = dataStore.getUserById('usr_reg_1');
+    const viewer = dataStore.getUserById('usr_reg_2');
+    if (!target || !viewer) {
+      throw new Error('Expected seeded registered users');
+    }
+
+    const legacyPrivateTarget = {
+      ...target,
+      profilePrivacy: {
+        showAge: target.profilePrivacy?.showAge ?? true,
+        showGender: target.profilePrivacy?.showGender ?? true,
+        showLocation: target.profilePrivacy?.showLocation ?? true,
+        showFriends: target.profilePrivacy?.showFriends ?? true,
+        showGifts: target.profilePrivacy?.showGifts ?? true,
+        showLastSeen: false,
+      },
+    };
+
+    expect(
+      toPublicUser(legacyPrivateTarget, viewer.id, viewer.role).lastActiveAt,
+    ).toBe(target.lastActiveAt);
+    expect(
+      toPublicUser(legacyPrivateTarget, viewer.id, 'OWNER').lastActiveAt,
+    ).toBe(target.lastActiveAt);
+    const privateStaffTarget = {
+      ...legacyPrivateTarget,
+      role: 'ADMIN' as const,
+    };
+    expect(
+      toPublicUser(privateStaffTarget, viewer.id, viewer.role).lastActiveAt,
+    ).toBe('');
+    expect(
+      toPublicUser(privateStaffTarget, viewer.id, 'OWNER').lastActiveAt,
+    ).toBe(target.lastActiveAt);
+    expect(
+      toPublicUser(legacyPrivateTarget, viewer.id, 'GUEST').lastActiveAt,
+    ).toBe('');
   });
 
   it('keeps an initial gold deposit from granting earned-gold achievements', async () => {
@@ -1354,6 +1395,8 @@ describe('YazhiChat API architecture & permissions', () => {
       });
     expect(privateProfile.status).toBe(200);
     expect(privateProfile.body.user.bio).toHaveLength(1000);
+    expect(typeof privateProfile.body.user.lastActiveAt).toBe('string');
+    expect(privateProfile.body.user.lastActiveAt).not.toBe('');
 
     const publicProfile = await request(app)
       .get(`/api/users/${ownerId}`)
@@ -1363,6 +1406,7 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(publicProfile.body.user.country).toBeUndefined();
     expect(publicProfile.body.user.language).toBeUndefined();
     expect(publicProfile.body.user.relationship).toBe('ENGAGED');
+    expect(publicProfile.body.user.lastActiveAt).toBe('');
 
     const hiddenFriends = await request(app)
       .get(`/api/users/${ownerId}/friends`)

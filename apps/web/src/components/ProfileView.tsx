@@ -2210,7 +2210,7 @@ export function ProfileView({
     ['Current room', profile.currentRoom || 'Offline'],
     [
       'Last seen',
-      canUseLastSeenPrivacy && (isOwn || profilePrivacy.showLastSeen)
+      !session.isGuest && (isOwn || profile.lastActiveAt)
         ? Number.isNaN(lastActive.getTime())
           ? 'Unknown'
           : lastActive.toLocaleString()
@@ -4889,6 +4889,11 @@ export function ProfileView({
                   ['showLocation', 'Location'],
                   ['showFriends', 'Friend list'],
                   ['showGifts', 'Gift list'],
+                  ...(canUseLastSeenPrivacy
+                    ? ([['showLastSeen', 'Last seen']] as Array<
+                        [keyof typeof PROFILE_PRIVACY_DEFAULTS, string]
+                      >)
+                    : []),
                 ] as Array<[keyof typeof PROFILE_PRIVACY_DEFAULTS, string]>
               ).map(([key, title]) => (
                 <label className="profile-preference-row" key={key}>

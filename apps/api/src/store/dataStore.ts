@@ -4,7 +4,6 @@ import { config } from '../config.js';
 import { getLevelProgress } from '../domain/levels.js';
 import {
   DEFAULT_PERMISSION_MATRIX,
-  hasPermission,
   isUserKicked,
   isUserMuted,
   isUserRestricted,
@@ -244,6 +243,35 @@ const DEFAULT_PROFILE_PRIVACY: ProfilePrivacySettings = {
   showLastSeen: true,
 };
 
+const STAFF_ROLES: ReadonlySet<Role> = new Set([
+  'ADMIN',
+  'MODERATOR',
+  'PATROL',
+  'RJ',
+  'DJ',
+]);
+
+function isStaffRole(role: Role | undefined): boolean {
+  return role !== undefined && STAFF_ROLES.has(role);
+}
+
+function canViewerSeeLastSeen(
+  target: UserRecord,
+  privacy: ProfilePrivacySettings,
+  viewerId?: string,
+  viewerRole?: Role,
+): boolean {
+  if (!viewerRole || viewerRole === 'GUEST') return false;
+  if (target.role === 'GUEST') return false;
+  if (viewerId === target.id) return true;
+  if (target.role === 'OWNER') {
+    return isStaffRole(viewerRole) && privacy.showLastSeen;
+  }
+  if (viewerRole === 'OWNER') return true;
+  if (isStaffRole(viewerRole)) return privacy.showLastSeen;
+  return !isStaffRole(target.role);
+}
+
 function getProfilePrivacy(user: UserRecord): ProfilePrivacySettings {
   return {
     ...DEFAULT_PROFILE_PRIVACY,
@@ -400,7 +428,6 @@ export function toPublicUser(
   user: UserRecord,
   viewerId?: string,
   viewerRole?: Role,
-  permissionMatrix: PermissionMatrixEntry[] = DEFAULT_PERMISSION_MATRIX,
 ): PublicUserSummary {
   const isOwner = viewerId === user.id;
   const isMuted = isUserMuted(user);
@@ -461,9 +488,7 @@ export function toPublicUser(
     unlockedAchievements: user.unlockedAchievements,
     createdAt: user.createdAt,
     lastActiveAt:
-      viewerRole &&
-      hasPermission(viewerRole, 'privacy:last_seen', permissionMatrix) &&
-      privacy.showLastSeen
+      canViewerSeeLastSeen(user, privacy, viewerId, viewerRole)
         ? user.lastActiveAt
         : '',
   };

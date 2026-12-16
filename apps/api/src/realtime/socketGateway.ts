@@ -753,8 +753,16 @@ export function attachSocketGateway(io: Server): void {
     socket.on('disconnect', () => {
       const removed = publicRoom.unregisterSocket(socket.id);
       if (removed) {
-        if (!publicRoom.isUserOnline(removed.userId)) {
+        const isOffline = !publicRoom.isUserOnline(removed.userId);
+        if (isOffline) {
           io.to('public').emit('presence:left', { userId: removed.userId });
+          if (!session?.isGuest) {
+            void dataStore.updateUser(removed.userId, (user) => {
+              user.lastActiveAt = new Date().toISOString();
+            }).catch((error: unknown) => {
+              console.error('Could not update last-seen activity.', error);
+            });
+          }
         }
         io.to('public').emit('typing:update', publicRoom.listTypingUsers());
       }

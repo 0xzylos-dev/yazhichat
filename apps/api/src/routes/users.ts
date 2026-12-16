@@ -842,7 +842,6 @@ export function createUsersRouter(io: Server): Router {
       user,
       req.auth?.sub === user.id ? user.id : undefined,
       req.auth?.role,
-      dataStore.getPermissionMatrix(),
     );
     summary.currentRoom = isOnline ? 'Main room' : undefined;
     res.json({
@@ -1066,7 +1065,11 @@ export function createUsersRouter(io: Server): Router {
       }
 
       res.json({
-        user: toPublicUser(updated, updated.id),
+        user: toPublicUser(
+          updated,
+          updated.id,
+          auth.role,
+        ),
         preferences: updated.preferences,
       });
     },

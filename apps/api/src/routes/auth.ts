@@ -350,7 +350,6 @@ export function createAuthRouter(io: Server): Router {
             user,
             user.id,
             user.role,
-            dataStore.getPermissionMatrix(),
           ),
           false,
           token,
@@ -451,7 +450,7 @@ export function createAuthRouter(io: Server): Router {
 
     res.json(
       buildSessionPayload(
-        toPublicUser(user, user.id, user.role, dataStore.getPermissionMatrix()),
+        toPublicUser(user, user.id, user.role),
         false,
         token,
       ),
@@ -562,7 +561,7 @@ export function createAuthRouter(io: Server): Router {
     });
     res.json(
       buildSessionPayload(
-        toPublicUser(user, user.id, user.role, dataStore.getPermissionMatrix()),
+        toPublicUser(user, user.id, user.role),
         false,
         token,
         true,
@@ -833,7 +832,6 @@ export function createAuthRouter(io: Server): Router {
             user,
             user.id,
             user.role,
-            dataStore.getPermissionMatrix(),
           ),
           email: user.email,
         },
