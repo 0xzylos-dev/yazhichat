@@ -258,18 +258,17 @@ function isStaffRole(role: Role | undefined): boolean {
 function canViewerSeeLastSeen(
   target: UserRecord,
   privacy: ProfilePrivacySettings,
-  viewerId?: string,
   viewerRole?: Role,
 ): boolean {
   if (!viewerRole || viewerRole === 'GUEST') return false;
   if (target.role === 'GUEST') return false;
-  if (viewerId === target.id) return true;
   if (target.role === 'OWNER') {
-    return isStaffRole(viewerRole) && privacy.showLastSeen;
+    return privacy.showLastSeen;
   }
-  if (viewerRole === 'OWNER') return true;
-  if (isStaffRole(viewerRole)) return privacy.showLastSeen;
-  return !isStaffRole(target.role);
+  if (isStaffRole(target.role)) {
+    return privacy.showLastSeen || viewerRole === 'OWNER';
+  }
+  return true;
 }
 
 function getProfilePrivacy(user: UserRecord): ProfilePrivacySettings {
@@ -488,7 +487,7 @@ export function toPublicUser(
     unlockedAchievements: user.unlockedAchievements,
     createdAt: user.createdAt,
     lastActiveAt:
-      canViewerSeeLastSeen(user, privacy, viewerId, viewerRole)
+      canViewerSeeLastSeen(user, privacy, viewerRole)
         ? user.lastActiveAt
         : '',
   };

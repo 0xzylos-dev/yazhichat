@@ -43,7 +43,7 @@ describe('YazhiChat API architecture & permissions', () => {
     publicRoom.seed(dataStore.listUsers());
   });
 
-  it('ignores legacy last-seen privacy settings on normal accounts', () => {
+  it('applies last-seen privacy only to owner and staff accounts', () => {
     const target = dataStore.getUserById('usr_reg_1');
     const viewer = dataStore.getUserById('usr_reg_2');
     if (!target || !viewer) {
@@ -77,6 +77,32 @@ describe('YazhiChat API architecture & permissions', () => {
     ).toBe('');
     expect(
       toPublicUser(privateStaffTarget, viewer.id, 'OWNER').lastActiveAt,
+    ).toBe(target.lastActiveAt);
+    const visibleStaffTarget = {
+      ...privateStaffTarget,
+      profilePrivacy: { ...privateStaffTarget.profilePrivacy, showLastSeen: true },
+    };
+    expect(
+      toPublicUser(visibleStaffTarget, viewer.id, viewer.role).lastActiveAt,
+    ).toBe(target.lastActiveAt);
+
+    const privateOwnerTarget = {
+      ...legacyPrivateTarget,
+      role: 'OWNER' as const,
+    };
+    expect(
+      toPublicUser(privateOwnerTarget, viewer.id, viewer.role).lastActiveAt,
+    ).toBe('');
+    expect(
+      toPublicUser(privateOwnerTarget, privateOwnerTarget.id, 'OWNER')
+        .lastActiveAt,
+    ).toBe('');
+    const visibleOwnerTarget = {
+      ...privateOwnerTarget,
+      profilePrivacy: { ...privateOwnerTarget.profilePrivacy, showLastSeen: true },
+    };
+    expect(
+      toPublicUser(visibleOwnerTarget, viewer.id, viewer.role).lastActiveAt,
     ).toBe(target.lastActiveAt);
     expect(
       toPublicUser(legacyPrivateTarget, viewer.id, 'GUEST').lastActiveAt,
@@ -1396,7 +1422,7 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(privateProfile.status).toBe(200);
     expect(privateProfile.body.user.bio).toHaveLength(1000);
     expect(typeof privateProfile.body.user.lastActiveAt).toBe('string');
-    expect(privateProfile.body.user.lastActiveAt).not.toBe('');
+    expect(privateProfile.body.user.lastActiveAt).toBe('');
 
     const publicProfile = await request(app)
       .get(`/api/users/${ownerId}`)
