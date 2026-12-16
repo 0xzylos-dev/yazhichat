@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Radio, Save, X } from 'lucide-react';
+import { ArrowLeft, Pause, Play, Radio, Save, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type { FmRadioResponse, FmRadioStation, SessionState } from '../types';
+import { ProfileMusicWave } from './ProfileMusicWave';
 
 interface FmRadioPanelProps {
   session: SessionState;
@@ -33,6 +34,8 @@ export function FmRadioPanel({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [playbackError, setPlaybackError] = useState('');
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [editingStation, setEditingStation] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
 
@@ -42,6 +45,7 @@ export function FmRadioPanel({
     let active = true;
     setLoading(true);
     setError('');
+    setEditingStation(false);
     void apiRequest<FmRadioResponse>('/api/fm', { token: session.token })
       .then((response) => {
         if (!active) return;
@@ -85,6 +89,7 @@ export function FmRadioPanel({
     setError('');
     setPlaybackError('');
     audioRef.current?.pause();
+    setIsPlaying(false);
     try {
       const response = await apiRequest<FmRadioResponse>('/api/fm', {
         method: 'PUT',
@@ -95,6 +100,7 @@ export function FmRadioPanel({
       setStreamUrl(response.station.streamUrl);
       setTitle(response.station.title);
       setArtist(response.station.artist);
+      setEditingStation(false);
       onNotify(
         response.station.streamUrl
           ? 'FM station updated. Members can open FM and listen.'
@@ -128,8 +134,19 @@ export function FmRadioPanel({
         <header className="sheet-header">
           <h3>
             <Radio size={18} aria-hidden="true" />
-            FM Radio
+            {editingStation ? 'Manage station' : 'FM Radio'}
           </h3>
+          {canControl && editingStation && (
+            <button
+              type="button"
+              className="mini-action-btn"
+              onClick={() => setEditingStation(false)}
+              aria-label="Back to FM player"
+              title="Back to player"
+            >
+              <ArrowLeft size={18} />
+            </button>
+          )}
           <button
             ref={closeButtonRef}
             type="button"
@@ -143,45 +160,33 @@ export function FmRadioPanel({
         </header>
 
         <div className="sheet-body fm-radio-body">
-          <section className="fm-radio-now-playing" aria-live="polite">
-            <span className="fm-radio-eyebrow">ON AIR</span>
-            {station.streamUrl ? (
-              <>
-                <strong>{station.title || 'Live radio stream'}</strong>
-                {station.artist && <span>{station.artist}</span>}
-                <audio
-                  ref={audioRef}
-                  controls
-                  preload="none"
-                  src={station.streamUrl}
-                  aria-label={`Listen to ${station.title || 'the FM radio station'}`}
-                  onError={() =>
-                    setPlaybackError(
-                      'This stream could not be played. The station must use a direct HTTPS audio stream URL.',
-                    )
-                  }
-                  onPlay={() => setPlaybackError('')}
-                />
-                <small>Playback is local to your device.</small>
-              </>
-            ) : (
-              <strong>Radio is off air</strong>
-            )}
-          </section>
-
+          {station.streamUrl && (
+            <audio
+              ref={audioRef}
+              preload="none"
+              src={station.streamUrl}
+              aria-label={`FM stream: ${station.title || 'Yazhi FM'}`}
+              onPlay={() => {
+                setIsPlaying(true);
+                setPlaybackError('');
+              }}
+              onPause={() => setIsPlaying(false)}
+              onError={() => {
+                setIsPlaying(false);
+                setPlaybackError(
+                  'This stream could not be played. The station must use a direct HTTPS audio stream URL.',
+                );
+              }}
+            />
+          )}
           {loading && <p role="status">Loading the current station…</p>}
           {error && (
             <p className="fm-radio-error" role="alert">
               {error}
             </p>
           )}
-          {playbackError && (
-            <p className="fm-radio-error" role="alert">
-              {playbackError}
-            </p>
-          )}
 
-          {canControl ? (
+          {editingStation && canControl ? (
             <form
               className="fm-radio-controls"
               onSubmit={(event) => {
@@ -249,10 +254,62 @@ export function FmRadioPanel({
               </div>
             </form>
           ) : (
-            <p className="fm-radio-listener-note">
-              Radio Jacky manages the station. Use the player controls above to
-              listen.
-            </p>
+            <section className="fm-radio-now-playing" aria-live="polite">
+              <span className="fm-radio-eyebrow">
+                {station.streamUrl ? 'ON AIR' : 'OFF AIR'}
+              </span>
+              <strong>{station.title || 'Yazhi FM'}</strong>
+              <span>{station.artist || 'Radio Jacky'}</span>
+              {station.streamUrl && (
+                <div className="fm-radio-listener-controls">
+                  <button
+                    type="button"
+                    className={`profile-music-control fm-radio-play-button${isPlaying ? ' playing' : ''}`}
+                    aria-label={isPlaying ? 'Pause FM radio' : 'Play FM radio'}
+                    title={isPlaying ? 'Pause' : 'Play'}
+                    onClick={() => {
+                      const audio = audioRef.current;
+                      if (!audio) return;
+                      if (audio.paused) {
+                        void audio.play().catch(() => {
+                          setPlaybackError(
+                            'This stream could not be played. Check the station stream URL and try again.',
+                          );
+                        });
+                      } else {
+                        audio.pause();
+                      }
+                    }}
+                  >
+                    {isPlaying ? (
+                      <Pause size={16} aria-hidden="true" />
+                    ) : (
+                      <Play size={16} aria-hidden="true" />
+                    )}
+                  </button>
+                  {isPlaying && (
+                    <ProfileMusicWave
+                      className="fm-radio-wave"
+                      variant="single"
+                    />
+                  )}
+                </div>
+              )}
+              {playbackError && (
+                <p className="fm-radio-error" role="alert">
+                  {playbackError}
+                </p>
+              )}
+              {canControl && !editingStation && (
+                <button
+                  type="button"
+                  className="fm-radio-manage"
+                  onClick={() => setEditingStation(true)}
+                >
+                  Manage
+                </button>
+              )}
+            </section>
           )}
         </div>
       </section>

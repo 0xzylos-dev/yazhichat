@@ -1,0 +1,221 @@
+.sound-gallery {
+  position: relative;
+  min-height: 100dvh;
+  overflow: hidden;
+  padding: 28px 24px 56px;
+  background:
+    radial-gradient(ellipse at 18% 0%, rgb(77 118 188 / 18%), transparent 42%),
+    radial-gradient(ellipse at 92% 18%, rgb(32 184 154 / 10%), transparent 36%),
+    #f3f7fc;
+}
+
+.sound-gallery__glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(rgb(71 118 181 / 9%) 0.7px, transparent 0.7px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(to bottom, black, transparent 55%);
+}
+
+.sound-gallery__content {
+  position: relative;
+  width: min(1120px, 100%);
+  margin: 0 auto;
+}
+
+.sound-gallery__back,
+.sound-gallery__footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #536782;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.sound-gallery__back:hover,
+.sound-gallery__footer a:hover {
+  color: #315f9c;
+}
+
+.sound-gallery__header {
+  max-width: 700px;
+  margin: 54px auto 38px;
+  text-align: center;
+}
+
+.sound-gallery__eyebrow,
+.sound-gallery__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.sound-gallery__eyebrow {
+  color: #377c9b;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+}
+
+.sound-gallery__header h1 {
+  margin: 14px 0 10px;
+  color: #182b43;
+  font-family: var(--font-display);
+  font-size: clamp(36px, 6vw, 58px);
+  font-weight: 800;
+  letter-spacing: -0.055em;
+  line-height: 1.08;
+}
+
+.sound-gallery__header p {
+  max-width: 560px;
+  margin: 0 auto;
+  color: #61738b;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.sound-gallery__count {
+  margin-top: 20px;
+  padding: 9px 13px;
+  border: 1px solid rgb(71 118 181 / 14%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 70%);
+  color: #536782;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.sound-gallery__grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sound-gallery__card {
+  display: grid;
+  min-height: 102px;
+  grid-template-columns: 1fr auto;
+  align-content: space-between;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid rgb(71 118 181 / 13%);
+  border-radius: 17px;
+  background: rgb(255 255 255 / 82%);
+  box-shadow: 0 6px 20px rgb(48 82 130 / 4%);
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sound-gallery__card:hover {
+  transform: translateY(-2px);
+  border-color: rgb(71 118 181 / 30%);
+  box-shadow: 0 10px 24px rgb(48 82 130 / 9%);
+}
+
+.sound-gallery__card.is-playing {
+  border-color: rgb(18 184 154 / 58%);
+  background: #f0fffb;
+  box-shadow: 0 0 0 3px rgb(18 184 154 / 9%);
+}
+
+.sound-gallery__number {
+  align-self: start;
+  color: #7990aa;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.sound-gallery__name {
+  grid-column: 1 / -1;
+  color: #273e59;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sound-gallery__play {
+  display: inline-flex;
+  min-width: 72px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid rgb(71 118 181 / 17%);
+  border-radius: 9px;
+  background: #f5f8fc;
+  color: #456b9c;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 750;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.sound-gallery__play:hover,
+.sound-gallery__card.is-playing .sound-gallery__play {
+  border-color: #377c9b;
+  background: #377c9b;
+  color: white;
+}
+
+.sound-gallery__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid rgb(71 118 181 / 13%);
+  color: #71849c;
+  font-size: 12px;
+}
+
+.sound-gallery__footer a {
+  flex-shrink: 0;
+  color: #456b9c;
+}
+
+.sound-gallery__footer a svg {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 900px) {
+  .sound-gallery__grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .sound-gallery {
+    padding: 22px 16px 38px;
+  }
+
+  .sound-gallery__header {
+    margin: 42px auto 28px;
+  }
+
+  .sound-gallery__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+
+  .sound-gallery__card {
+    min-height: 96px;
+    padding: 12px;
+  }
+
+  .sound-gallery__footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

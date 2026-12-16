@@ -8,11 +8,9 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Ban,
   Check,
   ChevronDown,
   Flag,
-  Info,
   Lock,
   Palette,
   Pencil,
@@ -47,7 +45,6 @@ import {
   type PublicUserSummary,
   type ReportItem,
   type ReportProfile,
-  type RewardTier,
   type RewardConfigData,
   type Role,
   type SessionState,
@@ -58,9 +55,20 @@ import {
 import type { StaffTab } from './StaffConsoleActionMenu';
 import { roleDisplayName, RoleBadge, TierBadge, UserAvatar } from './RoleBadge';
 import { ChatDisplayPreferencesSheet } from './ChatDisplayPreferencesSheet';
-import { UserRankBadge } from './UserRankBadge';
+import {
+  getDefaultModerationDuration,
+  getModerationDurationMinutes,
+  ModerationActionControls,
+  type ModerationAction,
+  type ModerationDurationState,
+} from './ModerationActionControls';
+import {
+  STAFF_USER_REWARD_TIERS,
+  StaffBadgeLegend,
+  UserRankBadge,
+} from './UserRankBadge';
 
-type StaffKickUnit = 'minutes' | 'hours' | 'days';
+type StaffUserModerationAction = Exclude<ModerationAction, 'warn'>;
 
 const PERMISSION_MATRIX_ROLES: Role[] = [
   'ADMIN',
@@ -75,19 +83,6 @@ const PERMISSION_MATRIX_ROLES: Role[] = [
   'RANKED',
   'REGISTERED',
   'GUEST',
-];
-
-const STAFF_KICK_PRESETS = [
-  { minutes: 2, label: '2 min' },
-  { minutes: 5, label: '5 min' },
-  { minutes: 10, label: '10 min' },
-  { minutes: 30, label: '30 min' },
-];
-
-const STAFF_KICK_UNITS: Array<{ value: StaffKickUnit; label: string }> = [
-  { value: 'minutes', label: 'Min' },
-  { value: 'hours', label: 'Hours' },
-  { value: 'days', label: 'Days' },
 ];
 
 const REVERTABLE_STAFF_ROLES: ReadonlySet<Role> = new Set([
@@ -120,134 +115,6 @@ const EMPTY_STAFF_USER_FILTERS: StaffUserFilters = {
   rewardTier: '',
   onlineOnly: false,
 };
-
-const STAFF_USER_REWARD_TIERS: RewardTier[] = [
-  'BRONZE',
-  'SILVER',
-  'GOLD',
-  'PLATINUM',
-  'DIAMOND',
-];
-
-const STAFF_USER_ROLE_BADGE_ORDER: Role[] = [
-  'OWNER',
-  'ADMIN',
-  'MODERATOR',
-  'PATROL',
-  'RJ',
-  'DJ',
-  'PREMIUM',
-  'YAZHI_SHARKS',
-  'YAZHI_QUEENS',
-  'VIP',
-  'REGISTERED',
-  'GUEST',
-];
-
-function getRoleBadgeLegendLabel(role: Role): string {
-  switch (role) {
-    case 'REGISTERED':
-      return 'Verified User';
-    case 'RJ':
-      return 'RJ (Radio Jacky)';
-    case 'DJ':
-      return 'DJ (Disc Jockey)';
-    case 'YAZHI_SHARKS':
-      return 'Yazhi Sharks';
-    case 'YAZHI_QUEENS':
-      return 'Yazhi Queens';
-    default:
-      return role.charAt(0) + role.slice(1).toLowerCase();
-  }
-}
-
-function StaffBadgeLegend({ kind }: { kind: 'role' | 'tier' }) {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !triggerRef.current?.contains(event.target) &&
-        !dialogRef.current?.contains(event.target)
-      ) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
-
-  const title = kind === 'role' ? 'Role badge key' : 'Reward tier key';
-  const items =
-    kind === 'role' ? STAFF_USER_ROLE_BADGE_ORDER : STAFF_USER_REWARD_TIERS;
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="staff-badge-legend-trigger"
-        aria-label={`Show ${title.toLowerCase()}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <Info size={13} aria-hidden="true" />
-      </button>
-      {open &&
-        createPortal(
-          <div
-            ref={dialogRef}
-            className={`staff-badge-legend ${kind === 'role' ? 'staff-badge-legend-roles' : ''}`}
-            role="dialog"
-            aria-label={title}
-          >
-            <div className="staff-badge-legend-heading">{title}</div>
-            <div className="staff-badge-legend-items">
-              {items.map((item) => {
-                if (kind === 'role') {
-                  const role = item as Role;
-                  const label = getRoleBadgeLegendLabel(role);
-                  return (
-                    <div className="staff-badge-legend-item" key={role}>
-                      <UserRankBadge
-                        role={role}
-                        size={24}
-                        className="staff-badge-legend-rank"
-                      />
-                      <span>{label}</span>
-                    </div>
-                  );
-                }
-                const tier = item as RewardTier;
-                return (
-                  <div className="staff-badge-legend-item" key={tier}>
-                    <TierBadge tier={tier} iconOnly />
-                    <span>{tier} tier</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>,
-          document.body,
-        )}
-    </>
-  );
-}
 
 function StaffRoleDropdown({
   userId,
@@ -448,6 +315,13 @@ export function StaffConsoleView({
   const [expandedUserActionsId, setExpandedUserActionsId] = useState<
     string | null
   >(null);
+  const [selectedStaffUserAction, setSelectedStaffUserAction] = useState<
+    StaffUserModerationAction | ''
+  >('');
+  const [selectedStaffUserDuration, setSelectedStaffUserDuration] =
+    useState<ModerationDurationState>(() =>
+      getDefaultModerationDuration('mute'),
+    );
   const userTableHeadingsRef = useRef<HTMLDivElement>(null);
   const staffPageScrollRef = useRef<HTMLDivElement>(null);
   const userTableScrollRef = useRef<HTMLDivElement>(null);
@@ -463,13 +337,6 @@ export function StaffConsoleView({
   const [draftUserFilters, setDraftUserFilters] = useState<StaffUserFilters>(
     EMPTY_STAFF_USER_FILTERS,
   );
-  const [kickOptionsUserId, setKickOptionsUserId] = useState<string | null>(
-    null,
-  );
-  const [kickCustomUserId, setKickCustomUserId] = useState<string | null>(null);
-  const [kickCustomAmount, setKickCustomAmount] = useState('');
-  const [kickCustomUnit, setKickCustomUnit] =
-    useState<StaffKickUnit>('minutes');
   const [data, setData] = useState<ModerationOverview | null>(null);
   const [siteDraft, setSiteDraft] = useState<SiteSettingsData | null>(null);
   const [staffRoomSecretDraft, setStaffRoomSecretDraft] = useState('');
@@ -736,9 +603,12 @@ export function StaffConsoleView({
       await apiRequest(`/api/moderation/users/${userId}/mute`, {
         method: 'POST',
         token: session.token,
-        body: { minutes, reason: `Moderator ${minutes}m lounge cooldown` },
+        body: {
+          minutes,
+          reason: `Moderator ${minutes}-minute lounge cooldown`,
+        },
       });
-      onNotify(`User muted for ${minutes}m`);
+      onNotify(`User muted for ${minutes} minutes`);
       void loadOverview();
     } catch (err) {
       onNotify(
@@ -767,14 +637,17 @@ export function StaffConsoleView({
     }
   }
 
-  async function handleRestrict(userId: string) {
+  async function handleRestrict(userId: string, hours: number) {
     try {
       await apiRequest(`/api/moderation/users/${userId}/restrict`, {
         method: 'POST',
         token: session.token,
-        body: { hours: 24, reason: 'Temporary 24h media & PM restriction' },
+        body: {
+          hours,
+          reason: `Temporary ${hours}-hour media & PM restriction`,
+        },
       });
-      onNotify('24h restriction applied');
+      onNotify(`Restriction applied for ${hours} hours`);
       void loadOverview();
     } catch (err) {
       onNotify(
@@ -807,9 +680,7 @@ export function StaffConsoleView({
         },
       );
       onNotify(`User kicked for ${durationMinutes} minutes`);
-      setKickOptionsUserId(null);
-      setKickCustomUserId(null);
-      setKickCustomAmount('');
+      setSelectedStaffUserAction('');
       void loadOverview();
     } catch (err) {
       onNotify(
@@ -1073,15 +944,6 @@ export function StaffConsoleView({
       ['OWNER', 'ADMIN', 'MODERATOR'].includes(user.role),
   );
 
-  const getStaffKickDurationMinutes = (): number | null => {
-    const amount = Number(kickCustomAmount);
-    if (!Number.isInteger(amount) || amount < 1) return null;
-    const multiplier =
-      kickCustomUnit === 'days' ? 1_440 : kickCustomUnit === 'hours' ? 60 : 1;
-    const minutes = amount * multiplier;
-    return minutes <= 525_600 ? minutes : null;
-  };
-
   const renderUserAuthorityActions = (
     user: PublicUserSummary & { previousNonStaffRole?: Role },
     canAct: boolean,
@@ -1110,7 +972,29 @@ export function StaffConsoleView({
       ['OWNER', 'ADMIN', 'MODERATOR'].includes(session.user.role) &&
       session.permissions.includes('moderation:kick');
     const canBanUser = ['OWNER', 'ADMIN'].includes(session.user.role) && canBan;
-    const kickDuration = getStaffKickDurationMinutes();
+    const moderationOptions: Array<{
+      value: StaffUserModerationAction;
+      label: string;
+    }> = [];
+    if (canMute && !hasMute && !isBanned) {
+      moderationOptions.push({ value: 'mute', label: 'Mute' });
+    }
+    if (canRestrict && !hasRestriction && !isBanned) {
+      moderationOptions.push({ value: 'restrict', label: 'Restrict' });
+    }
+    if (canKick && !isBanned && !hasKick) {
+      moderationOptions.push({ value: 'kick', label: 'Kick' });
+    }
+    if (canBanUser && !isBanned) {
+      moderationOptions.push({ value: 'ban', label: 'Ban' });
+    }
+
+    const durationMinutes = selectedStaffUserAction
+      ? getModerationDurationMinutes(
+          selectedStaffUserAction,
+          selectedStaffUserDuration,
+        )
+      : null;
 
     return (
       <div className="staff-user-action-panel">
@@ -1129,166 +1013,103 @@ export function StaffConsoleView({
             className={`staff-user-moderation-actions ${isBanned ? 'is-banned' : ''}`}
             aria-label={`Moderation actions for ${user.username}`}
           >
-            {canMute && (
-              <button
-                type="button"
-                className="btn-secondary staff-user-kick-control"
-                disabled={isBanned}
-                title={hasMute ? 'Restore the temporary mute' : undefined}
-                onClick={() =>
-                  void (hasMute
-                    ? handleRestoreAction(user.id, 'mute')
-                    : handleMute(user.id, 30))
-                }
-              >
-                {hasMute ? 'Unmute' : 'Mute 30m'}
-              </button>
-            )}
-            {canRestrict && (
+            {hasMute && canMute && !isBanned && (
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={isBanned}
-                title={
-                  hasRestriction
-                    ? 'Restore the temporary restriction'
-                    : undefined
-                }
-                onClick={() =>
-                  void (hasRestriction
-                    ? handleRestoreAction(user.id, 'restrict')
-                    : handleRestrict(user.id))
-                }
+                onClick={() => void handleRestoreAction(user.id, 'mute')}
               >
-                {hasRestriction ? 'Restore restriction' : 'Restrict'}
+                Restore mute
               </button>
             )}
-            {canKick && (
+            {hasRestriction && canRestrict && !isBanned && (
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={isBanned}
-                aria-expanded={kickOptionsUserId === user.id}
-                onClick={() => {
-                  if (hasKick) {
-                    void handleRestoreAction(user.id, 'kick');
-                    return;
-                  }
-                  setKickCustomUserId(null);
-                  setKickCustomAmount('');
-                  setKickOptionsUserId((current) =>
-                    current === user.id ? null : user.id,
-                  );
-                }}
+                onClick={() => void handleRestoreAction(user.id, 'restrict')}
               >
-                {hasKick ? 'Restore kick' : 'Kick'}
+                Restore restriction
               </button>
             )}
-            {canBanUser && (
+            {hasKick && canKick && !isBanned && (
               <button
                 type="button"
-                className={`staff-user-ban-control ${isBanned ? 'btn-secondary is-unban' : 'btn-danger'}`}
-                onClick={() =>
-                  void (isBanned
-                    ? handleRestoreAction(user.id, 'ban')
-                    : handleBan(user.id))
-                }
+                className="btn-secondary"
+                onClick={() => void handleRestoreAction(user.id, 'kick')}
               >
-                {isBanned ? (
-                  <>
-                    <UserCheck size={12} /> Unban
-                  </>
-                ) : (
-                  <>
-                    <Ban size={12} /> Ban
-                  </>
-                )}
+                Restore kick
               </button>
             )}
-          </div>
-        </div>
-        {!isBanned && canKick && !hasKick && kickOptionsUserId === user.id && (
-          <div className="staff-user-kick-config">
-            <div
-              className="staff-user-kick-options"
-              role="group"
-              aria-label={`Kick duration for ${user.username}`}
-            >
-              {STAFF_KICK_PRESETS.map(({ minutes, label }) => (
-                <button
-                  key={minutes}
-                  type="button"
-                  className="reports-duration-option"
-                  onClick={() => void handleKick(user.id, minutes)}
-                >
-                  {label}
-                </button>
-              ))}
+            {isBanned && canBanUser && (
               <button
                 type="button"
-                className={`reports-duration-option ${kickCustomUserId === user.id ? 'selected' : ''}`}
-                aria-pressed={kickCustomUserId === user.id}
-                onClick={() =>
-                  setKickCustomUserId((current) =>
-                    current === user.id ? null : user.id,
-                  )
-                }
+                className="btn-secondary staff-user-ban-control is-unban"
+                onClick={() => void handleRestoreAction(user.id, 'ban')}
               >
-                Custom
+                <UserCheck size={12} /> Unban
               </button>
-            </div>
-            {kickCustomUserId === user.id && (
-              <div className="staff-user-kick-custom">
-                <input
-                  type="number"
-                  className="input"
-                  aria-label="Custom kick duration"
-                  placeholder="Duration"
-                  min="1"
-                  max={
-                    kickCustomUnit === 'days'
-                      ? '365'
-                      : kickCustomUnit === 'hours'
-                        ? '8760'
-                        : '525600'
+            )}
+            {moderationOptions.length > 0 && (
+              <div className="staff-user-moderation-form">
+                <ModerationActionControls
+                  id={`staff-user-moderation-${user.id}`}
+                  actions={moderationOptions}
+                  action={selectedStaffUserAction}
+                  duration={selectedStaffUserDuration}
+                  disabled={false}
+                  onActionChange={(action) => {
+                    setSelectedStaffUserAction(action);
+                    setSelectedStaffUserDuration(
+                      getDefaultModerationDuration(action),
+                    );
+                  }}
+                  onDurationChange={(updates) =>
+                    setSelectedStaffUserDuration((current) => ({
+                      ...current,
+                      ...updates,
+                    }))
                   }
-                  step="1"
-                  value={kickCustomAmount}
-                  onChange={(event) => setKickCustomAmount(event.target.value)}
                 />
-                <div
-                  className="reports-kick-units"
-                  role="group"
-                  aria-label="Custom kick duration unit"
-                >
-                  {STAFF_KICK_UNITS.map(({ value, label }) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={`reports-duration-option ${kickCustomUnit === value ? 'selected' : ''}`}
-                      aria-pressed={kickCustomUnit === value}
-                      onClick={() => setKickCustomUnit(value)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
                 <button
                   type="button"
-                  className="btn-secondary staff-user-kick-apply"
-                  disabled={kickDuration === null}
+                  className={`staff-user-moderation-apply ${
+                    selectedStaffUserAction === 'ban'
+                      ? 'btn-danger'
+                      : 'btn-secondary'
+                  }`}
+                  disabled={
+                    !selectedStaffUserAction ||
+                    (selectedStaffUserAction !== 'ban' &&
+                      durationMinutes === null)
+                  }
                   onClick={() => {
-                    if (kickDuration !== null) {
-                      void handleKick(user.id, kickDuration);
+                    if (selectedStaffUserAction === 'mute') {
+                      setSelectedStaffUserAction('');
+                      if (durationMinutes !== null) {
+                        void handleMute(user.id, durationMinutes);
+                      }
+                    } else if (selectedStaffUserAction === 'restrict') {
+                      setSelectedStaffUserAction('');
+                      if (durationMinutes !== null) {
+                        void handleRestrict(user.id, durationMinutes / 60);
+                      }
+                    } else if (selectedStaffUserAction === 'kick') {
+                      setSelectedStaffUserAction('');
+                      if (durationMinutes !== null) {
+                        void handleKick(user.id, durationMinutes);
+                      }
+                    } else if (selectedStaffUserAction === 'ban') {
+                      setSelectedStaffUserAction('');
+                      void handleBan(user.id);
                     }
                   }}
                 >
-                  Apply
+                  Apply action
                 </button>
               </div>
             )}
           </div>
-        )}
+        </div>
       </div>
     );
   };
@@ -2007,8 +1828,10 @@ export function StaffConsoleView({
                             setDraftUserFilters(EMPTY_STAFF_USER_FILTERS);
                             setAppliedUserFilters(EMPTY_STAFF_USER_FILTERS);
                             setExpandedUserActionsId(null);
-                            setKickOptionsUserId(null);
-                            setKickCustomUserId(null);
+                            setSelectedStaffUserAction('');
+                            setSelectedStaffUserDuration(
+                              getDefaultModerationDuration('mute'),
+                            );
                             setUserFiltersOpen(false);
                           }}
                         >
@@ -2028,8 +1851,10 @@ export function StaffConsoleView({
                             onClick={() => {
                               setAppliedUserFilters(draftUserFilters);
                               setExpandedUserActionsId(null);
-                              setKickOptionsUserId(null);
-                              setKickCustomUserId(null);
+                              setSelectedStaffUserAction('');
+                              setSelectedStaffUserDuration(
+                                getDefaultModerationDuration('mute'),
+                              );
                               setUserFiltersOpen(false);
                             }}
                           >
@@ -2118,9 +1943,10 @@ export function StaffConsoleView({
                                     setExpandedUserActionsId((current) =>
                                       current === u.id ? null : u.id,
                                     );
-                                    setKickOptionsUserId(null);
-                                    setKickCustomUserId(null);
-                                    setKickCustomAmount('');
+                                    setSelectedStaffUserAction('');
+                                    setSelectedStaffUserDuration(
+                                      getDefaultModerationDuration('mute'),
+                                    );
                                   }}
                                 >
                                   <ChevronDown size={16} aria-hidden="true" />

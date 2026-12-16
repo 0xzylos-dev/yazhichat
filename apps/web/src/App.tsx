@@ -242,6 +242,7 @@ type NotificationCategory =
   | 'role_change'
   | 'owner_message'
   | 'gold_received'
+  | 'level_up'
   | 'mute'
   | 'warning';
 
@@ -252,6 +253,7 @@ const NOTIFICATION_CENTER_CATEGORIES = new Set<NotificationCategory>([
   'owner_message',
   'friend',
   'gold_received',
+  'level_up',
   'mute',
   'warning',
 ]);
@@ -277,6 +279,7 @@ function isNotificationItem(value: unknown): value is NotificationItem {
     'role_change',
     'owner_message',
     'gold_received',
+    'level_up',
     'mute',
     'warning',
   ];
@@ -316,7 +319,8 @@ function pruneExpiredNotifications(
     if (
       seenOwnerMessages.some(
         (seen) =>
-          seen.text === item.text && Math.abs(seen.createdAt - createdAt) <= 1500,
+          seen.text === item.text &&
+          Math.abs(seen.createdAt - createdAt) <= 1500,
       )
     ) {
       return false;
@@ -402,6 +406,20 @@ interface RewardNotificationCounts {
   unclaimedCount: number;
 }
 
+interface NavigationNotificationCounts {
+  rewards: number;
+  friendsWall: number;
+  news: number;
+  queries: number;
+}
+
+const EMPTY_NAVIGATION_NOTIFICATION_COUNTS: NavigationNotificationCounts = {
+  rewards: 0,
+  friendsWall: 0,
+  news: 0,
+  queries: 0,
+};
+
 const DEFAULT_SITE_SETTINGS: SiteSettingsData = {
   roomName: 'Yazhi Main Lounge',
   roomTopic: 'Realtime community lounge · Latest 500 messages live in memory',
@@ -414,23 +432,17 @@ const DEFAULT_SITE_SETTINGS: SiteSettingsData = {
 };
 
 type HeaderSolidIconName =
-  | 'refresh'
-  | 'reports'
-  | 'messages'
-  | 'friends'
-  | 'bell';
+  'refresh' | 'reports' | 'messages' | 'friends' | 'bell';
 
 const HEADER_SOLID_ICON_PATHS: Record<HeaderSolidIconName, string> = {
   refresh:
     'M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35Z',
   reports:
     'M4 3h2v18H4zM6 4c2.6-2 5.2 2 7.8 0S19 6 21 4v10c-2.2 2-4.4-2-7.2 0S8.6 12 6 14z',
-  messages:
-    'M20 2H4a2 2 0 0 0-2 2v17l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Z',
+  messages: 'M20 2H4a2 2 0 0 0-2 2v17l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Z',
   friends:
     'M15 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM15 14c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4ZM5 7v3H2v2h3v3h2v-3h3v-2H7V7z',
-  bell:
-    'M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6v-5a7 7 0 0 0-5-6.71V4a2 2 0 1 0-4 0v.29A7 7 0 0 0 5 11v5l-2 2v1h18v-1z',
+  bell: 'M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6v-5a7 7 0 0 0-5-6.71V4a2 2 0 1 0-4 0v.29A7 7 0 0 0 5 11v5l-2 2v1h18v-1z',
 };
 
 function HeaderSolidIcon({ name }: { name: HeaderSolidIconName }) {
@@ -480,7 +492,9 @@ export function App() {
     try {
       const rawSession = localStorage.getItem(STORAGE_KEY);
       if (!rawSession) return [];
-      const parsedSession = JSON.parse(rawSession) as { user?: { id?: string } };
+      const parsedSession = JSON.parse(rawSession) as {
+        user?: { id?: string };
+      };
       const uid = parsedSession?.user?.id;
       if (!uid) return [];
       const cached = sessionStorage.getItem(`${PUBLIC_CACHE_PREFIX}${uid}`);
@@ -607,11 +621,25 @@ export function App() {
   });
   const notificationSummaryErrorShown = useRef(false);
   const notificationSummaryInFlight = useRef(false);
+  const notificationSummaryInitializedRef = useRef(false);
   const [rewardNotificationCounts, setRewardNotificationCounts] =
     useState<RewardNotificationCounts>({
       unseenCount: 0,
       unclaimedCount: 0,
     });
+  const [navNotificationBaseline, setNavNotificationBaseline] =
+    useState<NavigationNotificationCounts>(
+      EMPTY_NAVIGATION_NOTIFICATION_COUNTS,
+    );
+  const navNotificationCountsRef = useRef<NavigationNotificationCounts>(
+    EMPTY_NAVIGATION_NOTIFICATION_COUNTS,
+  );
+  navNotificationCountsRef.current = {
+    rewards: rewardNotificationCounts.unclaimedCount,
+    friendsWall: communityUnread.friends_wall,
+    news: communityUnread.news,
+    queries: queryUnreadCount,
+  };
   const feedUnreadErrorShown = useRef(false);
   const rewardNotificationErrorShown = useRef(false);
   const friendRequestErrorShown = useRef(false);
@@ -648,18 +676,16 @@ export function App() {
           canRestoreStreak: boolean;
           user: PublicUserSummary;
           rewardConfig: { goldPerCheckin: number };
-        }>(
-          `/api/rewards/overview?timeZone=${encodeURIComponent(timeZone)}`,
-          { token: session.token },
-        );
+        }>(`/api/rewards/overview?timeZone=${encodeURIComponent(timeZone)}`, {
+          token: session.token,
+        });
         if (disposed) return;
         setDailyStreakData({
           streakDays: overview.user.streakDays,
           gold: overview.user.gold,
           reward: overview.rewardConfig.goldPerCheckin,
           isInterrupted: overview.isStreakInterrupted,
-          canRestore:
-            overview.canRestoreStreak && overview.user.gold >= 2500,
+          canRestore: overview.canRestoreStreak && overview.user.gold >= 2500,
         });
         if (overview.checkedInToday) {
           setDailyStreakPreviewOpen(false);
@@ -683,9 +709,12 @@ export function App() {
         0,
         50,
       );
-      midnightTimer = window.setTimeout(() => {
-        void checkStreak('midnight').finally(scheduleMidnightCheck);
-      }, Math.max(1000, nextMidnight.getTime() - now.getTime()));
+      midnightTimer = window.setTimeout(
+        () => {
+          void checkStreak('midnight').finally(scheduleMidnightCheck);
+        },
+        Math.max(1000, nextMidnight.getTime() - now.getTime()),
+      );
     };
     const handleVisibility = () => {
       if (
@@ -817,6 +846,10 @@ export function App() {
     setFriendRequestsOpen(false);
   };
 
+  function recordNavigationExpansion() {
+    setNavNotificationBaseline({ ...navNotificationCountsRef.current });
+  }
+
   const openNotification = (notification: NotificationItem) => {
     const openedAt = new Date().toISOString();
     setNotifications((current) =>
@@ -842,6 +875,7 @@ export function App() {
         notification.targetPage === 'friends_wall' ||
         notification.targetPage === 'news'
       ) {
+        if (!navExpanded) recordNavigationExpansion();
         setNavDrawerPage(notification.targetPage);
         setNavExpanded(true);
       } else {
@@ -1118,6 +1152,15 @@ export function App() {
         rewardNotifications: RewardNotificationCounts;
         queryUnreadCount: number;
       }>('/api/notifications/summary', { token: sessionToken });
+      if (!notificationSummaryInitializedRef.current) {
+        setNavNotificationBaseline({
+          rewards: summary.rewardNotifications.unclaimedCount,
+          friendsWall: summary.communityUnread.friends_wall,
+          news: summary.communityUnread.news,
+          queries: summary.queryUnreadCount,
+        });
+        notificationSummaryInitializedRef.current = true;
+      }
       setCommunityUnread(summary.communityUnread);
       setRewardNotificationCounts(summary.rewardNotifications);
       setQueryUnreadCount(summary.queryUnreadCount);
@@ -1145,6 +1188,8 @@ export function App() {
       setCommunityUnread({ friends_wall: 0, news: 0 });
       setRewardNotificationCounts({ unseenCount: 0, unclaimedCount: 0 });
       setQueryUnreadCount(0);
+      setNavNotificationBaseline(EMPTY_NAVIGATION_NOTIFICATION_COUNTS);
+      notificationSummaryInitializedRef.current = false;
       return;
     }
     void refreshNotificationSummary();
@@ -1164,6 +1209,25 @@ export function App() {
       window.clearInterval(intervalId);
     };
   }, [refreshNotificationSummary, sessionToken]);
+
+  useEffect(() => {
+    if (!navExpanded) return;
+    setNavNotificationBaseline((baseline) => ({
+      rewards: Math.min(
+        baseline.rewards,
+        rewardNotificationCounts.unclaimedCount,
+      ),
+      friendsWall: Math.min(baseline.friendsWall, communityUnread.friends_wall),
+      news: Math.min(baseline.news, communityUnread.news),
+      queries: Math.min(baseline.queries, queryUnreadCount),
+    }));
+  }, [
+    navExpanded,
+    rewardNotificationCounts.unclaimedCount,
+    communityUnread.friends_wall,
+    communityUnread.news,
+    queryUnreadCount,
+  ]);
 
   useEffect(() => {
     if (!giftNotification) return;
@@ -1455,8 +1519,7 @@ export function App() {
       const remoteItems = response.notifications.filter(isNotificationItem);
       const merged = mergeNotificationHistory(currentItems, remoteItems);
       if (
-        JSON.stringify(merged) !==
-        JSON.stringify(notificationItemsRef.current)
+        JSON.stringify(merged) !== JSON.stringify(notificationItemsRef.current)
       ) {
         skipNextNotificationSyncRef.current = true;
         notificationItemsRef.current = merged;
@@ -1680,7 +1743,8 @@ export function App() {
     let active = true;
     void import('./components/PrivateMessagesView')
       .then(({ prefetchPmConversations }) => {
-        if (active) void prefetchPmConversations(session.user.id, session.token);
+        if (active)
+          void prefetchPmConversations(session.user.id, session.token);
       })
       .catch(() => undefined);
     return () => {
@@ -2078,9 +2142,7 @@ export function App() {
         if (session.permissions.includes('moderation:reports')) {
           nextSocket.emit('staff-room:join');
         }
-        void apiRequest<{ users: PublicUserSummary[] }>(
-          '/api/users?limit=500',
-        )
+        void apiRequest<{ users: PublicUserSummary[] }>('/api/users?limit=500')
           .then((response) => setAllUsers(response.users))
           .catch(() => undefined);
       }
@@ -2095,10 +2157,9 @@ export function App() {
     });
     nextSocket.on('permissions:updated', async () => {
       try {
-        const updatedSession = await apiRequest<SessionState>(
-          '/api/auth/me',
-          { token: session.token },
-        );
+        const updatedSession = await apiRequest<SessionState>('/api/auth/me', {
+          token: session.token,
+        });
         setSession((current) => {
           if (!current || current.token !== session.token) return current;
           const next = {
@@ -2153,10 +2214,9 @@ export function App() {
         category: 'role_change',
       });
       try {
-        const updatedSession = await apiRequest<SessionState>(
-          '/api/auth/me',
-          { token: session.token },
-        );
+        const updatedSession = await apiRequest<SessionState>('/api/auth/me', {
+          token: session.token,
+        });
         setSession((current) => {
           if (!current || current.token !== session.token) return current;
           const next = {
@@ -2172,6 +2232,16 @@ export function App() {
           error,
         );
       }
+    });
+    nextSocket.on('account:level_up', (payload: { level: number }) => {
+      if (!Number.isInteger(payload.level) || payload.level < 1) return;
+      if (soundPreferencesRef.current?.notificationSounds !== false) {
+        playNotificationChime();
+      }
+      notify(`You have reached level ${payload.level}!`, 'info', undefined, {
+        category: 'level_up',
+        id: `level-up-${payload.level}`,
+      });
     });
 
     nextSocket.on('mention:notify', () => {
@@ -2403,9 +2473,7 @@ export function App() {
     setPage('staff-room');
   }
 
-  async function handleDailyStreakClaim(
-    action: 'claim' | 'restore' | 'reset',
-  ) {
+  async function handleDailyStreakClaim(action: 'claim' | 'restore' | 'reset') {
     if (!session?.token || dailyStreakClaiming) return;
     setDailyStreakClaiming(true);
     setDailyStreakError('');
@@ -2690,6 +2758,28 @@ export function App() {
   const queryUnreadDescription = isQueryStaff
     ? `${queryUnreadCount} unanswered quer${queryUnreadCount === 1 ? 'y' : 'ies'}`
     : `${queryUnreadCount} new repl${queryUnreadCount === 1 ? 'y' : 'ies'}`;
+  const navCurrentCounts = navNotificationCountsRef.current;
+  const navHasPendingNotifications =
+    rewardNotificationCounts.unclaimedCount > 0 ||
+    communityUnread.friends_wall > 0 ||
+    communityUnread.news > 0 ||
+    queryUnreadCount > 0;
+  const navHasNewNotifications =
+    navCurrentCounts.rewards > navNotificationBaseline.rewards ||
+    navCurrentCounts.friendsWall > navNotificationBaseline.friendsWall ||
+    navCurrentCounts.news > navNotificationBaseline.news ||
+    navCurrentCounts.queries > navNotificationBaseline.queries;
+  const navNotificationTone = !navHasPendingNotifications
+    ? null
+    : navHasNewNotifications
+      ? 'new'
+      : 'unseen';
+  const navNotificationDescription =
+    navNotificationTone === 'new'
+      ? 'new notifications available'
+      : navNotificationTone === 'unseen'
+        ? 'unseen notifications in navigation'
+        : '';
 
   if (siteSettings.maintenanceMode && !(isStaff && session?.staffRoomAccess)) {
     return (
@@ -2862,7 +2952,9 @@ export function App() {
                 {navDrawerPage === 'rewards' && (
                   <RewardsView
                     session={session}
-                    onUserUpdated={(user, tier) => handleUserUpdated(user, tier)}
+                    onUserUpdated={(user, tier) =>
+                      handleUserUpdated(user, tier)
+                    }
                     onRewardsViewed={() => void markRewardNotificationsViewed()}
                     onNotify={notify}
                   />
@@ -2916,22 +3008,22 @@ export function App() {
                     inDrawer
                   />
                 )}
-              {navDrawerPage === 'premium' && (
-                <section className="page-scroll">
-                  <div className="page-container">
-                    <div className="card-elevated premium-preview-card">
-                      <Sparkles size={22} aria-hidden="true" />
-                      <div>
-                        <h2>Explore Premium</h2>
-                        <p>
-                          Premium features are being prepared. Check back soon
-                          for details.
-                        </p>
+                {navDrawerPage === 'premium' && (
+                  <section className="page-scroll">
+                    <div className="page-container">
+                      <div className="card-elevated premium-preview-card">
+                        <Sparkles size={22} aria-hidden="true" />
+                        <div>
+                          <h2>Explore Premium</h2>
+                          <p>
+                            Premium features are being prepared. Check back soon
+                            for details.
+                          </p>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </section>
-              )}
+                  </section>
+                )}
               </Suspense>
             </div>
           </div>
@@ -3147,15 +3239,24 @@ export function App() {
                   collapseNavShortcuts();
                 } else {
                   setNavDrawerPage(null);
+                  recordNavigationExpansion();
                   setNavExpanded(true);
                 }
               }}
-              title={navExpanded ? 'Close navigation' : 'Open navigation'}
-              aria-label={navExpanded ? 'Close navigation' : 'Open navigation'}
+              title={`${navExpanded ? 'Close navigation' : 'Open navigation'}${navNotificationDescription ? `, ${navNotificationDescription}` : ''}`}
+              aria-label={`${navExpanded ? 'Close navigation' : 'Open navigation'}${navNotificationDescription ? `, ${navNotificationDescription}` : ''}`}
               aria-expanded={navExpanded}
               aria-controls="primary-navigation"
             >
               {navExpanded ? <CircleArrowLeft size={18} /> : <Menu size={18} />}
+              {navNotificationTone && (
+                <span
+                  className={`topbar-nav-notification-chip is-${navNotificationTone}`}
+                  aria-hidden="true"
+                >
+                  <span />
+                </span>
+              )}
             </button>
             <button
               ref={rulesLogoButtonRef}
@@ -3488,128 +3589,129 @@ export function App() {
             </div>
           }
         >
-        {page === 'chat' && (
-          <PublicChatView
-            session={session}
-            onOpenFm={openFmRadio}
-            socket={socket}
-            messages={messages}
-            joinNotices={publicJoinNotices}
-            onlineUsers={onlineUsers}
-            allUsers={allUsers}
-            siteSettings={siteSettings}
-            stickers={stickers}
-            showOnlineUsers={onlineUsersOpen}
-            onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
-            minimizedPmPeer={minimizedPmPeer}
-            minimizedPmHasUnread={minimizedPmHasUnread}
-            onResumeMinimizedPmChat={resumeMinimizedPmChat}
-            onToggleOnlineUsers={toggleOnlineUsersSheet}
-            onOpenProfile={(uid) => {
-              setProfileTargetId(uid);
-              setPage('profile');
-            }}
-            onOpenPm={(uid) => {
-              setPmInitialPeerId(uid);
-              setPage('pm');
-            }}
-            onMessageDelivered={(msg) =>
-              setMessages((prev) =>
-                prev.some((m) => m.id === msg.id)
-                  ? prev
-                  : [...prev.slice(-499), msg],
-              )
-            }
-            onReportMessage={(msg) => setReportTargetMsg(msg)}
-            onNotify={notify}
-          />
-        )}
+          {page === 'chat' && (
+            <PublicChatView
+              session={session}
+              onOpenFm={openFmRadio}
+              socket={socket}
+              messages={messages}
+              joinNotices={publicJoinNotices}
+              onlineUsers={onlineUsers}
+              allUsers={allUsers}
+              siteSettings={siteSettings}
+              stickers={stickers}
+              showOnlineUsers={onlineUsersOpen}
+              onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
+              minimizedPmPeer={minimizedPmPeer}
+              minimizedPmHasUnread={minimizedPmHasUnread}
+              onResumeMinimizedPmChat={resumeMinimizedPmChat}
+              onToggleOnlineUsers={toggleOnlineUsersSheet}
+              onOpenProfile={(uid) => {
+                setProfileTargetId(uid);
+                setPage('profile');
+              }}
+              onOpenPm={(uid) => {
+                setPmInitialPeerId(uid);
+                setPage('pm');
+              }}
+              onMessageDelivered={(msg) =>
+                setMessages((prev) =>
+                  prev.some((m) => m.id === msg.id)
+                    ? prev
+                    : [...prev.slice(-499), msg],
+                )
+              }
+              onReportMessage={(msg) => setReportTargetMsg(msg)}
+              onNotify={notify}
+            />
+          )}
 
-        {page === 'staff-room' && (
-          <StaffLoungeView
-            session={session}
-            socket={socket}
-            onLeave={() => setPage('chat')}
-            leaveLabel="Main Lounge"
-            onDisableMaintenance={
-              session.user.role === 'OWNER' && siteSettings.maintenanceMode
-                ? () => void disableMaintenanceMode()
-                : undefined
-            }
-          />
-        )}
+          {page === 'staff-room' && (
+            <StaffLoungeView
+              session={session}
+              socket={socket}
+              onLeave={() => setPage('chat')}
+              leaveLabel="Main Lounge"
+              onDisableMaintenance={
+                session.user.role === 'OWNER' && siteSettings.maintenanceMode
+                  ? () => void disableMaintenanceMode()
+                  : undefined
+              }
+            />
+          )}
 
-        {page === 'pm' && renderPrivateMessagesView(false)}
+          {page === 'pm' && renderPrivateMessagesView(false)}
 
-        {page === 'leaderboards' && (
-          <LeaderboardsView
-            session={session}
-            onClose={() => setPage('chat')}
-            onOpenProfile={(uid) => {
-              setProfileTargetId(uid);
-              setPage('profile');
-            }}
-          />
-        )}
+          {page === 'leaderboards' && (
+            <LeaderboardsView
+              session={session}
+              onClose={() => setPage('chat')}
+              onOpenProfile={(uid) => {
+                setProfileTargetId(uid);
+                setPage('profile');
+              }}
+            />
+          )}
 
-        {page === 'queries' && (
-          <QueryCenterView
-            mode="sender"
-            session={session}
-            onNotify={notify}
-            onSenderQueriesRead={handleSenderQueriesRead}
-            socket={socket}
-          />
-        )}
+          {page === 'queries' && (
+            <QueryCenterView
+              mode="sender"
+              session={session}
+              onNotify={notify}
+              onSenderQueriesRead={handleSenderQueriesRead}
+              socket={socket}
+            />
+          )}
 
-        {(page === 'profile' || profileQuickAction !== null) && (
-          <ProfileView
-            session={session}
-            targetUserId={
-              profileQuickAction
-                ? session.user.id
-                : profileTargetId || session.user.id
-            }
-            quickActionOnly={
-              profileQuickAction !== null &&
-              (page !== 'profile' ||
-                (profileTargetId !== '' && profileTargetId !== session.user.id))
-            }
-            onlineUsers={onlineUsers}
-            onCloseProfile={() => {
-              setProfileTargetId(session.user.id);
-              setPage('chat');
-            }}
-            onOpenProfile={(uid) => {
-              setProfileTargetId(uid);
-              setPage('profile');
-            }}
-            onOpenPm={(uid) => {
-              setPmInitialPeerId(uid);
-              setPage('pm');
-            }}
-            onUserUpdated={(user, prefs) => handleUserUpdated(user, prefs)}
-            onSwitchAccount={handleLogout}
-            onNotify={notify}
-            quickAction={profileQuickAction}
-            onQuickActionDismissed={handleProfileQuickActionDismissed}
-          />
-        )}
+          {(page === 'profile' || profileQuickAction !== null) && (
+            <ProfileView
+              session={session}
+              targetUserId={
+                profileQuickAction
+                  ? session.user.id
+                  : profileTargetId || session.user.id
+              }
+              quickActionOnly={
+                profileQuickAction !== null &&
+                (page !== 'profile' ||
+                  (profileTargetId !== '' &&
+                    profileTargetId !== session.user.id))
+              }
+              onlineUsers={onlineUsers}
+              onCloseProfile={() => {
+                setProfileTargetId(session.user.id);
+                setPage('chat');
+              }}
+              onOpenProfile={(uid) => {
+                setProfileTargetId(uid);
+                setPage('profile');
+              }}
+              onOpenPm={(uid) => {
+                setPmInitialPeerId(uid);
+                setPage('pm');
+              }}
+              onUserUpdated={(user, prefs) => handleUserUpdated(user, prefs)}
+              onSwitchAccount={handleLogout}
+              onNotify={notify}
+              quickAction={profileQuickAction}
+              onQuickActionDismissed={handleProfileQuickActionDismissed}
+            />
+          )}
 
-        {page === 'staff' && (
-          <StaffConsoleView
-            session={session}
-            socket={socket}
-            selectedTab={staffConsoleTab}
-            hideOverview={staffActionSelected}
-            onNotify={notify}
-            onOpenReports={openReportsSheet}
-            onOpenProfile={(userId) => {
-              setProfileTargetId(userId);
-              setPage('profile');
-            }}
-          />
-        )}
+          {page === 'staff' && (
+            <StaffConsoleView
+              session={session}
+              socket={socket}
+              selectedTab={staffConsoleTab}
+              hideOverview={staffActionSelected}
+              onNotify={notify}
+              onOpenReports={openReportsSheet}
+              onOpenProfile={(userId) => {
+                setProfileTargetId(userId);
+                setPage('profile');
+              }}
+            />
+          )}
         </Suspense>
       </main>
 
@@ -3722,7 +3824,11 @@ export function App() {
                   alt="YazhiChat welcome illustration"
                   className="welcome-rules-illustration-img"
                   decoding="async"
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'contain',
+                  }}
                 />
               </div>
               {welcomeRulesMode === 'login' && (
@@ -4003,7 +4109,9 @@ export function App() {
         !session.isGuest &&
         !welcomeRulesMode && (
           <DailyStreakPreviewDialog
-            currentStreakDays={dailyStreakData?.streakDays ?? session.user.streakDays}
+            currentStreakDays={
+              dailyStreakData?.streakDays ?? session.user.streakDays
+            }
             goldBalance={dailyStreakData?.gold ?? session.user.gold}
             dailyReward={dailyStreakData?.reward ?? 25}
             isInterrupted={dailyStreakData?.isInterrupted ?? false}

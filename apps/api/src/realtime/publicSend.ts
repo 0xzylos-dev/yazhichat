@@ -455,7 +455,9 @@ export async function processPublicMessageSend(
         messageId: targetMsg.id,
         senderUsername: targetMsg.senderUsername,
         excerpt: targetMsg.text.slice(0, 80) || '[Media]',
-        attachments: targetMsg.attachments.map((attachment) => ({ ...attachment })),
+        attachments: targetMsg.attachments.map((attachment) => ({
+          ...attachment,
+        })),
       };
     }
   }
@@ -492,11 +494,7 @@ export async function processPublicMessageSend(
     publicRoom.appendCreatedMessage(msg);
   }
 
-  publicRoom.setTyping(
-    sender.userId,
-    sender.username,
-    false,
-  );
+  publicRoom.setTyping(sender.userId, sender.username, false);
   io.to('public').emit('typing:update', publicRoom.listTypingUsers());
   io.to('public').emit('public:message', msg);
 
@@ -539,11 +537,19 @@ export async function processPublicMessageSend(
     const goldAward = isValidMessage
       ? dataStore.getRewardConfig().goldPerValidMessage
       : 0;
-    await dataStore.recordPublicMessageStats(durableUser.id, {
-      isValidMessage,
-      goldAward,
-      deferFlush: deferWrites,
-    });
+    const reachedLevel = await dataStore.recordPublicMessageStats(
+      durableUser.id,
+      {
+        isValidMessage,
+        goldAward,
+        deferFlush: deferWrites,
+      },
+    );
+    if (reachedLevel !== null) {
+      io.to(`user:${durableUser.id}`).emit('account:level_up', {
+        level: reachedLevel,
+      });
+    }
   }
 
   return { ok: true, status: 201, message: msg };

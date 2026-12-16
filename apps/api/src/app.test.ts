@@ -80,7 +80,10 @@ describe('YazhiChat API architecture & permissions', () => {
     ).toBe(target.lastActiveAt);
     const visibleStaffTarget = {
       ...privateStaffTarget,
-      profilePrivacy: { ...privateStaffTarget.profilePrivacy, showLastSeen: true },
+      profilePrivacy: {
+        ...privateStaffTarget.profilePrivacy,
+        showLastSeen: true,
+      },
     };
     expect(
       toPublicUser(visibleStaffTarget, viewer.id, viewer.role).lastActiveAt,
@@ -99,7 +102,10 @@ describe('YazhiChat API architecture & permissions', () => {
     ).toBe('');
     const visibleOwnerTarget = {
       ...privateOwnerTarget,
-      profilePrivacy: { ...privateOwnerTarget.profilePrivacy, showLastSeen: true },
+      profilePrivacy: {
+        ...privateOwnerTarget.profilePrivacy,
+        showLastSeen: true,
+      },
     };
     expect(
       toPublicUser(visibleOwnerTarget, viewer.id, viewer.role).lastActiveAt,
@@ -2474,6 +2480,50 @@ describe('YazhiChat API architecture & permissions', () => {
     }
   });
 
+  it('reports newly reached levels for public and private message XP', async () => {
+    const isolatedStore = new DataStore();
+    await isolatedStore.init(false);
+    await isolatedStore.updateUser('usr_owner', (user) => {
+      user.experiencePoints = 9;
+    });
+
+    await expect(
+      isolatedStore.recordPublicMessageStats('usr_owner', {
+        isValidMessage: false,
+        goldAward: 0,
+      }),
+    ).resolves.toBe(1);
+    await expect(
+      isolatedStore.recordPublicMessageStats('usr_owner', {
+        isValidMessage: false,
+        goldAward: 0,
+      }),
+    ).resolves.toBeNull();
+
+    await isolatedStore.updateUser('usr_owner', (user) => {
+      user.experiencePoints = 9;
+    });
+    const privateMessage = isolatedStore.createRealtimePrivateMessage(
+      'usr_owner',
+      'usr_reg_1',
+      'Level up test',
+      [],
+      undefined,
+      '4cf8d51a-2d2a-4f41-a599-1b8c0ce0d671',
+    );
+    expect(privateMessage.reachedLevel).toBe(1);
+    expect(
+      isolatedStore.createRealtimePrivateMessage(
+        'usr_owner',
+        'usr_reg_1',
+        'Level up test',
+        [],
+        undefined,
+        '4cf8d51a-2d2a-4f41-a599-1b8c0ce0d671',
+      ).reachedLevel,
+    ).toBeNull();
+  });
+
   it('tracks lifetime Gold and enforces the daily valid-message Gold cap', async () => {
     const user = dataStore.getUserById('usr_reg_1')!;
     const original = structuredClone(user);
@@ -4165,35 +4215,63 @@ describe('YazhiChat API architecture & permissions', () => {
       );
     }
     const msgs = dataStore.getConversationMessages('usr_ranked', 'usr_reg_1');
-    expect(msgs.filter((message) => message.text.startsWith('PM #'))).toHaveLength(105);
+    expect(
+      msgs.filter((message) => message.text.startsWith('PM #')),
+    ).toHaveLength(105);
     expect(msgs[msgs.length - 1]?.text).toBe('PM #104');
   });
 
   it('deduplicates realtime private sends and delivery acknowledgements', () => {
     const unreadBefore = dataStore.getTotalUnreadPmCount('usr_reg_1');
     const first = dataStore.createRealtimePrivateMessage(
-      'usr_ranked', 'usr_reg_1', 'Realtime delivery', [], undefined, 'test-client-message-id',
+      'usr_ranked',
+      'usr_reg_1',
+      'Realtime delivery',
+      [],
+      undefined,
+      'test-client-message-id',
     );
     const retry = dataStore.createRealtimePrivateMessage(
-      'usr_ranked', 'usr_reg_1', 'Realtime delivery', [], undefined, 'test-client-message-id',
+      'usr_ranked',
+      'usr_reg_1',
+      'Realtime delivery',
+      [],
+      undefined,
+      'test-client-message-id',
     );
     expect(retry.message.id).toBe(first.message.id);
     expect(dataStore.getTotalUnreadPmCount('usr_reg_1')).toBe(unreadBefore + 1);
-    expect(dataStore.acknowledgePrivateMessageDelivery(first.message.id, 'usr_reg_1'))
-      .toMatchObject({ senderId: 'usr_ranked' });
-    expect(dataStore.acknowledgePrivateMessageDelivery(first.message.id, 'usr_reg_1')).toBeNull();
+    expect(
+      dataStore.acknowledgePrivateMessageDelivery(
+        first.message.id,
+        'usr_reg_1',
+      ),
+    ).toMatchObject({ senderId: 'usr_ranked' });
+    expect(
+      dataStore.acknowledgePrivateMessageDelivery(
+        first.message.id,
+        'usr_reg_1',
+      ),
+    ).toBeNull();
   });
 
   it('queues online PM persistence without waiting for MongoDB', () => {
     const isolatedStore = new DataStore();
     (isolatedStore as unknown as { mode: 'mongodb' }).mode = 'mongodb';
-    const scheduleFlush = vi.spyOn(
-      isolatedStore as unknown as { schedulePrivateMessageFlush: () => void },
-      'schedulePrivateMessageFlush',
-    ).mockImplementation(() => {});
+    const scheduleFlush = vi
+      .spyOn(
+        isolatedStore as unknown as { schedulePrivateMessageFlush: () => void },
+        'schedulePrivateMessageFlush',
+      )
+      .mockImplementation(() => {});
 
     const result = isolatedStore.createRealtimePrivateMessage(
-      'sender', 'recipient', 'Deliver before persistence', [], undefined, 'online-client-id',
+      'sender',
+      'recipient',
+      'Deliver before persistence',
+      [],
+      undefined,
+      'online-client-id',
     );
 
     expect(result.queued).toBe(true);

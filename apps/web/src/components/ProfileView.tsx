@@ -39,7 +39,6 @@ import {
 import { apiRequest, resolveAssetUrl } from '../lib/api';
 import { uploadUserMediaWithPresign } from '../lib/chatMediaUpload';
 import { getLevelProgress } from '../lib/levels';
-import profileMusicWaveAnimation from '../assets/profile-music-wave.json';
 import {
   playCallChime,
   playChatChime,
@@ -72,8 +71,16 @@ import type {
 import { AUTHORITY_LEVEL, MODERATION_WARNING_CATEGORIES } from '../types';
 import { ChatDisplayPreferencesSheet } from './ChatDisplayPreferencesSheet';
 import { MemberDirectoryFilter } from './MemberDirectoryPanel';
+import {
+  getDefaultModerationDuration,
+  getModerationDurationMinutes,
+  ModerationActionControls,
+  type ModerationAction,
+  type ModerationDurationState,
+} from './ModerationActionControls';
 import { UserAvatar } from './RoleBadge';
 import { UserRankBadge } from './UserRankBadge';
+import { ProfileMusicWave } from './ProfileMusicWave';
 
 export interface ProfileQuickAction {
   action: 'view' | 'sounds' | 'chat-preferences' | 'settings';
@@ -249,9 +256,7 @@ type SettingsSheet =
   | 'logout'
   | null;
 
-type ProfileModerationAction = 'mute' | 'restrict' | 'kick' | 'ban' | 'warn';
-type ProfileKickUnit = 'minutes' | 'hours' | 'days';
-type ProfileKickChoice = '' | '2' | '5' | '10' | '30' | 'custom';
+type ProfileModerationAction = ModerationAction;
 
 type BooleanPreferenceKey = {
   [Key in keyof UserPreferences]-?: UserPreferences[Key] extends
@@ -273,20 +278,18 @@ function createChatDisplayDraft(
     usernameAppearance:
       preferences?.loungeUsernameAppearance ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameAppearance,
-    usernameGradientScale:
-      normalizeChatGradientRotationValue(
-        preferences?.loungeUsernameGradientScale ??
-          DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientScale,
+    usernameGradientScale: normalizeChatGradientRotationValue(
+      preferences?.loungeUsernameGradientScale ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientScale,
+    ),
+    usernameGradientColorSpacing: Math.max(
+      100,
+      Math.min(
+        250,
+        preferences?.loungeUsernameGradientColorSpacing ??
+          DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientColorSpacing,
       ),
-    usernameGradientColorSpacing:
-      Math.max(
-        100,
-        Math.min(
-          250,
-          preferences?.loungeUsernameGradientColorSpacing ??
-            DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientColorSpacing,
-        ),
-      ),
+    ),
     messageColor:
       preferences?.loungeMessageColor ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
@@ -296,20 +299,18 @@ function createChatDisplayDraft(
     messageAppearance:
       preferences?.loungeMessageAppearance ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.messageAppearance,
-    messageGradientScale:
-      normalizeChatGradientRotationValue(
-        preferences?.loungeMessageGradientScale ??
-          DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientScale,
+    messageGradientScale: normalizeChatGradientRotationValue(
+      preferences?.loungeMessageGradientScale ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientScale,
+    ),
+    messageGradientColorSpacing: Math.max(
+      100,
+      Math.min(
+        250,
+        preferences?.loungeMessageGradientColorSpacing ??
+          DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientColorSpacing,
       ),
-    messageGradientColorSpacing:
-      Math.max(
-        100,
-        Math.min(
-          250,
-          preferences?.loungeMessageGradientColorSpacing ??
-            DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientColorSpacing,
-        ),
-      ),
+    ),
   };
 }
 
@@ -368,19 +369,6 @@ const PROFILE_WARNING_LABELS: Record<ModerationWarningCategory, string> = {
   disruptive_behavior: 'Disruptive or abusive behavior',
   other: 'Other community guideline violation',
 };
-
-const PROFILE_KICK_PRESETS = [
-  { choice: '2', label: '2 min' },
-  { choice: '5', label: '5 min' },
-  { choice: '10', label: '10 min' },
-  { choice: '30', label: '30 min' },
-] as const;
-
-const PROFILE_KICK_UNITS: Array<{ value: ProfileKickUnit; label: string }> = [
-  { value: 'minutes', label: 'Minutes' },
-  { value: 'hours', label: 'Hours' },
-  { value: 'days', label: 'Days' },
-];
 
 const PROFILE_PRIVACY_DEFAULTS = {
   showAge: true,
@@ -512,10 +500,10 @@ export function ProfileView({
   const moderationCategoryPickerRef = useRef<HTMLDetailsElement>(null);
   const [moderationNote, setModerationNote] = useState('');
   const [moderationBusy, setModerationBusy] = useState(false);
-  const [kickChoice, setKickChoice] = useState<ProfileKickChoice>('');
-  const [kickCustomAmount, setKickCustomAmount] = useState('');
-  const [kickCustomUnit, setKickCustomUnit] =
-    useState<ProfileKickUnit>('minutes');
+  const [moderationDuration, setModerationDuration] =
+    useState<ModerationDurationState>(() =>
+      getDefaultModerationDuration('mute'),
+    );
   const [goldShareOpen, setGoldShareOpen] = useState(false);
   const [goldShareError, setGoldShareError] = useState('');
   const [goldShareBusy, setGoldShareBusy] = useState(false);
@@ -640,6 +628,25 @@ export function ProfileView({
             : moderationAction === 'ban'
               ? canBanProfile
               : false;
+  const profileModerationOptions: Array<{
+    value: ProfileModerationAction;
+    label: string;
+  }> = [];
+  if (canMuteProfile) {
+    profileModerationOptions.push({ value: 'mute', label: 'Mute' });
+  }
+  if (canRestrictProfile) {
+    profileModerationOptions.push({ value: 'restrict', label: 'Restrict' });
+  }
+  if (canKickProfile) {
+    profileModerationOptions.push({ value: 'kick', label: 'Kick' });
+  }
+  if (canBanProfile) {
+    profileModerationOptions.push({ value: 'ban', label: 'Ban' });
+  }
+  if (canWarnProfile) {
+    profileModerationOptions.push({ value: 'warn', label: 'Warn' });
+  }
   const currentPreferences: UserPreferences = {
     soundEnabled: true,
     mentionAlerts: true,
@@ -818,10 +825,7 @@ export function ProfileView({
   }, [isOwn, session.user.profileLikesReceived]);
 
   useEffect(() => {
-    if (
-      session.isGuest ||
-      (activeTab !== 'friends' && activeTab !== 'gifts')
-    ) {
+    if (session.isGuest || (activeTab !== 'friends' && activeTab !== 'gifts')) {
       return;
     }
     let active = true;
@@ -988,12 +992,7 @@ export function ProfileView({
   ]);
 
   useEffect(() => {
-    if (
-      !giftPickerOpen ||
-      giftCatalogLoaded ||
-      giftError
-    )
-      return;
+    if (!giftPickerOpen || giftCatalogLoaded || giftError) return;
     setGiftCatalogLoading(true);
     void apiRequest<{ catalog: GiftCatalogItem[] }>('/api/gifts/catalog', {
       token: session.token,
@@ -1010,12 +1009,7 @@ export function ProfileView({
       .finally(() => {
         setGiftCatalogLoading(false);
       });
-  }, [
-    giftPickerOpen,
-    giftCatalogLoaded,
-    giftError,
-    session.token,
-  ]);
+  }, [giftPickerOpen, giftCatalogLoaded, giftError, session.token]);
 
   useEffect(() => {
     if (quickAction) {
@@ -1924,24 +1918,11 @@ export function ProfileView({
     }
   }
 
-  function getProfileKickDurationMinutes(): number | null {
-    if (!kickChoice) return null;
-    if (kickChoice !== 'custom') return Number(kickChoice);
-    const amount = Number(kickCustomAmount);
-    if (!Number.isInteger(amount) || amount < 1) return null;
-    const multiplier =
-      kickCustomUnit === 'days' ? 1_440 : kickCustomUnit === 'hours' ? 60 : 1;
-    const minutes = amount * multiplier;
-    return minutes <= 525_600 ? minutes : null;
-  }
-
   function openModerationPanel() {
     setModerationAction(null);
     setModerationCategory('');
     setModerationNote('');
-    setKickChoice('');
-    setKickCustomAmount('');
-    setKickCustomUnit('minutes');
+    setModerationDuration(getDefaultModerationDuration('mute'));
     setModerationPanelOpen(true);
   }
 
@@ -1950,19 +1931,27 @@ export function ProfileView({
     const categoryLabel = PROFILE_WARNING_LABELS[moderationCategory];
     const note = moderationNote.trim();
     const reason = note ? `${categoryLabel}: ${note}` : categoryLabel;
-    const kickDurationMinutes =
-      moderationAction === 'kick' ? getProfileKickDurationMinutes() : null;
-    if (moderationAction === 'kick' && kickDurationMinutes === null) return;
+    const durationMinutes = getModerationDurationMinutes(
+      moderationAction,
+      moderationDuration,
+    );
+    if (
+      moderationAction !== 'warn' &&
+      moderationAction !== 'ban' &&
+      durationMinutes === null
+    ) {
+      return;
+    }
 
     const body =
       moderationAction === 'warn'
         ? { category: moderationCategory, note }
         : moderationAction === 'mute'
-          ? { minutes: 30, reason }
+          ? { minutes: durationMinutes!, reason }
           : moderationAction === 'restrict'
-            ? { hours: 24, reason }
+            ? { hours: durationMinutes! / 60, reason }
             : moderationAction === 'kick'
-              ? { durationMinutes: kickDurationMinutes, reason }
+              ? { durationMinutes: durationMinutes!, reason }
               : { reason };
 
     setModerationBusy(true);
@@ -1990,11 +1979,11 @@ export function ProfileView({
         moderationAction === 'warn'
           ? `Warned ${profile.username} for ${categoryLabel}`
           : moderationAction === 'mute'
-            ? `Muted ${profile.username} for 30 minutes`
+            ? `Muted ${profile.username} for ${formatProfileKickDuration(durationMinutes!)}`
             : moderationAction === 'restrict'
-              ? `Restricted ${profile.username} for 24 hours`
+              ? `Restricted ${profile.username} for ${formatProfileKickDuration(durationMinutes!)}`
               : moderationAction === 'kick'
-                ? `Kicked ${profile.username} for ${formatProfileKickDuration(kickDurationMinutes!)}`
+                ? `Kicked ${profile.username} for ${formatProfileKickDuration(durationMinutes!)}`
                 : `Banned ${profile.username}`,
       );
       setModerationPanelOpen(false);
@@ -2730,47 +2719,7 @@ export function ProfileView({
                 </div>
               </div>
             </div>
-            {profile.bgm && bgmPlaying && (
-              <div className="profile-hero-music-wave" aria-hidden="true">
-                <div className="profile-hero-music-wave-side profile-hero-music-wave-side--left">
-                  {(['outer', 'middle', 'inner'] as const).map((size) => (
-                    <LottieLight
-                      key={size}
-                      className={`profile-hero-music-wave-item profile-hero-music-wave-item--${size}`}
-                      src={profileMusicWaveAnimation}
-                      loop
-                      autoplay
-                      rendererSettings={{
-                        preserveAspectRatio: 'xMidYMid meet',
-                      }}
-                    />
-                  ))}
-                </div>
-                <LottieLight
-                  className="profile-hero-music-wave-center"
-                  src={profileMusicWaveAnimation}
-                  loop
-                  autoplay
-                  rendererSettings={{
-                    preserveAspectRatio: 'xMidYMid meet',
-                  }}
-                />
-                <div className="profile-hero-music-wave-side profile-hero-music-wave-side--right">
-                  {(['inner', 'middle', 'outer'] as const).map((size) => (
-                    <LottieLight
-                      key={size}
-                      className={`profile-hero-music-wave-item profile-hero-music-wave-item--${size}`}
-                      src={profileMusicWaveAnimation}
-                      loop
-                      autoplay
-                      rendererSettings={{
-                        preserveAspectRatio: 'xMidYMid meet',
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
+            {profile.bgm && bgmPlaying && <ProfileMusicWave />}
             {heroEditMode && canBgm ? (
               <div
                 className="profile-media-control-pill profile-hero-music-edit-controls"
@@ -3577,66 +3526,26 @@ export function ProfileView({
                       )}
                     </div>
                   )}
-                  <div
-                    className="profile-moderation-action-grid"
-                    role="group"
-                    aria-label="Available staff actions"
-                  >
-                    {canMuteProfile && (
-                      <button
-                        type="button"
-                        className={`reports-action-btn ${moderationAction === 'mute' ? 'selected' : ''}`}
-                        aria-pressed={moderationAction === 'mute'}
-                        onClick={() => setModerationAction('mute')}
-                        disabled={moderationBusy}
-                      >
-                        Mute 30m
-                      </button>
-                    )}
-                    {canRestrictProfile && (
-                      <button
-                        type="button"
-                        className={`reports-action-btn ${moderationAction === 'restrict' ? 'selected' : ''}`}
-                        aria-pressed={moderationAction === 'restrict'}
-                        onClick={() => setModerationAction('restrict')}
-                        disabled={moderationBusy}
-                      >
-                        Restrict 24h
-                      </button>
-                    )}
-                    {canKickProfile && (
-                      <button
-                        type="button"
-                        className={`reports-action-btn ${moderationAction === 'kick' ? 'selected' : ''}`}
-                        aria-pressed={moderationAction === 'kick'}
-                        onClick={() => setModerationAction('kick')}
-                        disabled={moderationBusy}
-                      >
-                        Kick
-                      </button>
-                    )}
-                    {canBanProfile && (
-                      <button
-                        type="button"
-                        className={`reports-action-btn danger ${moderationAction === 'ban' ? 'selected' : ''}`}
-                        aria-pressed={moderationAction === 'ban'}
-                        onClick={() => setModerationAction('ban')}
-                        disabled={moderationBusy}
-                      >
-                        Ban
-                      </button>
-                    )}
-                    {canWarnProfile && (
-                      <button
-                        type="button"
-                        className={`reports-action-btn ${moderationAction === 'warn' ? 'selected' : ''}`}
-                        aria-pressed={moderationAction === 'warn'}
-                        onClick={() => setModerationAction('warn')}
-                        disabled={moderationBusy}
-                      >
-                        Warn
-                      </button>
-                    )}
+                  <div className="field-group profile-moderation-controls">
+                    <ModerationActionControls
+                      id={`profile-moderation-action-${profile.id}`}
+                      actions={profileModerationOptions}
+                      action={moderationAction ?? ''}
+                      duration={moderationDuration}
+                      disabled={moderationBusy}
+                      onActionChange={(action) => {
+                        setModerationAction(action);
+                        setModerationDuration(
+                          getDefaultModerationDuration(action),
+                        );
+                      }}
+                      onDurationChange={(updates) =>
+                        setModerationDuration((current) => ({
+                          ...current,
+                          ...updates,
+                        }))
+                      }
+                    />
                   </div>
 
                   {moderationAction && (
@@ -3710,81 +3619,6 @@ export function ProfileView({
                       </div>
                     </>
                   )}
-
-                  {moderationAction === 'kick' && (
-                    <div className="reports-kick-config">
-                      <span className="reports-kick-label">Kick duration</span>
-                      <div
-                        className="reports-kick-options"
-                        role="group"
-                        aria-label="Kick duration"
-                      >
-                        {PROFILE_KICK_PRESETS.map(({ choice, label }) => (
-                          <button
-                            key={choice}
-                            type="button"
-                            className={`reports-duration-option ${kickChoice === choice ? 'selected' : ''}`}
-                            aria-pressed={kickChoice === choice}
-                            onClick={() => setKickChoice(choice)}
-                            disabled={moderationBusy}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          className={`reports-duration-option ${kickChoice === 'custom' ? 'selected' : ''}`}
-                          aria-pressed={kickChoice === 'custom'}
-                          onClick={() => setKickChoice('custom')}
-                          disabled={moderationBusy}
-                        >
-                          Custom
-                        </button>
-                      </div>
-                      {kickChoice === 'custom' && (
-                        <div className="reports-kick-custom">
-                          <input
-                            type="number"
-                            className="input"
-                            aria-label="Custom kick duration"
-                            placeholder="Up to 365 days"
-                            min="1"
-                            max={
-                              kickCustomUnit === 'days'
-                                ? '365'
-                                : kickCustomUnit === 'hours'
-                                  ? '8760'
-                                  : '525600'
-                            }
-                            step="1"
-                            value={kickCustomAmount}
-                            onChange={(event) =>
-                              setKickCustomAmount(event.target.value)
-                            }
-                            disabled={moderationBusy}
-                          />
-                          <div
-                            className="reports-kick-units"
-                            role="group"
-                            aria-label="Custom kick duration unit"
-                          >
-                            {PROFILE_KICK_UNITS.map(({ value, label }) => (
-                              <button
-                                key={value}
-                                type="button"
-                                className={`reports-duration-option ${kickCustomUnit === value ? 'selected' : ''}`}
-                                aria-pressed={kickCustomUnit === value}
-                                onClick={() => setKickCustomUnit(value)}
-                                disabled={moderationBusy}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </>
               )}
             </div>
@@ -3808,8 +3642,12 @@ export function ProfileView({
                     !moderationAction ||
                     !canApplyModerationAction ||
                     !moderationCategory ||
-                    (moderationAction === 'kick' &&
-                      getProfileKickDurationMinutes() === null)
+                    (moderationAction !== 'warn' &&
+                      moderationAction !== 'ban' &&
+                      getModerationDurationMinutes(
+                        moderationAction,
+                        moderationDuration,
+                      ) === null)
                   }
                 >
                   {moderationBusy

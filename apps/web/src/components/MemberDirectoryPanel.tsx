@@ -25,9 +25,17 @@ import {
   type SessionState,
 } from '../types';
 import { roleDisplayName, UserAvatar } from './RoleBadge';
-import { UserRankBadge } from './UserRankBadge';
+import {
+  getDefaultModerationDuration,
+  getModerationDurationMinutes,
+  ModerationActionControls,
+  type ModerationAction,
+  type ModerationDurationState,
+} from './ModerationActionControls';
+import { StaffBadgeLegend, UserRankBadge } from './UserRankBadge';
 
 type DirectoryTab = 'online' | 'friends' | 'staff' | 'search';
+type MemberModerationAction = Exclude<ModerationAction, 'warn'>;
 
 export interface MemberDirectoryUser {
   id: string;
@@ -293,9 +301,15 @@ export function MemberDirectoryPanel({
   const [staffActionMenuPlacement, setStaffActionMenuPlacement] = useState<
     'above' | 'below'
   >('below');
+  const [staffActionSelection, setStaffActionSelection] = useState<
+    MemberModerationAction | ''
+  >('');
+  const [staffActionDuration, setStaffActionDuration] =
+    useState<ModerationDurationState>(() =>
+      getDefaultModerationDuration('mute'),
+    );
   const staffActionContainerRef = useRef<HTMLDivElement>(null);
   const staffActionTriggerRef = useRef<HTMLButtonElement>(null);
-
   useEffect(() => {
     const normalizedQuery = query.trim();
     if (activeTab !== 'search' || normalizedQuery.length < 2) {
@@ -493,7 +507,8 @@ export function MemberDirectoryPanel({
 
   async function runStaffAction(
     member: MemberDirectoryUser,
-    action: 'mute' | 'restore' | 'restrict' | 'ban',
+    action: 'mute' | 'restore' | 'restrict' | 'kick' | 'ban',
+    durationMinutes?: number,
   ) {
     const canActOnTarget =
       !session.isGuest &&
@@ -502,8 +517,12 @@ export function MemberDirectoryPanel({
       AUTHORITY_LEVEL[session.user.role] > AUTHORITY_LEVEL[member.role];
     const permissionByAction = {
       mute: 'moderation:mute',
-      restore: 'moderation:mute',
+      restore:
+        member.status === 'restricted'
+          ? 'moderation:restrict'
+          : 'moderation:mute',
       restrict: 'moderation:restrict',
+      kick: 'moderation:kick',
       ban: 'moderation:ban',
     } as const;
     if (
@@ -528,21 +547,44 @@ export function MemberDirectoryPanel({
     let successMessage: string;
     switch (action) {
       case 'mute':
+        if (!durationMinutes) {
+          onNotify('Choose a valid mute duration', 'error');
+          return;
+        }
         endpoint = `${path}/mute`;
-        body = { minutes: 15, reason: '15-minute lounge cooldown' };
-        successMessage = 'User muted for 15m';
+        body = {
+          minutes: durationMinutes,
+          reason: `Temporary ${durationMinutes}-minute lounge cooldown`,
+        };
+        successMessage = `User muted for ${durationMinutes} minutes`;
         break;
       case 'restore':
-        endpoint = `${path}/unmute`;
+        endpoint = `${path}/un${member.status === 'restricted' ? 'restrict' : 'mute'}`;
         successMessage = 'User restored to active status';
         break;
       case 'restrict':
+        if (!durationMinutes || durationMinutes % 60 !== 0) {
+          onNotify('Choose a valid restriction duration', 'error');
+          return;
+        }
         endpoint = `${path}/restrict`;
         body = {
-          hours: 24,
-          reason: 'Temporary 24h media & PM restriction',
+          hours: durationMinutes / 60,
+          reason: `Temporary ${durationMinutes / 60}-hour media & PM restriction`,
         };
-        successMessage = '24h restriction applied';
+        successMessage = `Restriction applied for ${durationMinutes / 60} hours`;
+        break;
+      case 'kick':
+        if (!durationMinutes) {
+          onNotify('Choose a valid kick duration', 'error');
+          return;
+        }
+        endpoint = `${path}/kick`;
+        body = {
+          durationMinutes,
+          reason: 'Temporary kick from the online member list',
+        };
+        successMessage = `User kicked for ${durationMinutes} minutes`;
         break;
       case 'ban':
         endpoint = `${path}/ban`;
@@ -570,7 +612,7 @@ export function MemberDirectoryPanel({
     }
   }
 
-  function renderOnlineMember(member: MemberDirectoryUser) {
+  function renderMemberModerationControl(member: MemberDirectoryUser) {
     const canActOnTarget =
       !session.isGuest &&
       !member.isGuest &&
@@ -580,13 +622,134 @@ export function MemberDirectoryPanel({
       canActOnTarget && session.permissions.includes('moderation:mute');
     const canRestrict =
       canActOnTarget && session.permissions.includes('moderation:restrict');
+    const canKick =
+      canActOnTarget && session.permissions.includes('moderation:kick');
     const canBan =
       canActOnTarget && session.permissions.includes('moderation:ban');
+    const actionOptions: Array<{
+      value: MemberModerationAction;
+      label: string;
+    }> = [];
+    if (member.status === 'active' && canMute) {
+      actionOptions.push({ value: 'mute', label: 'Mute' });
+    }
+    if (member.status === 'active' && canRestrict) {
+      actionOptions.push({ value: 'restrict', label: 'Restrict' });
+    }
+    if (member.status === 'active' && canKick) {
+      actionOptions.push({ value: 'kick', label: 'Kick' });
+    }
+    if (member.status === 'active' && canBan) {
+      actionOptions.push({ value: 'ban', label: 'Ban account' });
+    }
     const canRestore =
-      canMute && (member.status === 'muted' || member.status === 'restricted');
-    const canShowStaffActions =
-      canRestore ||
-      (member.status === 'active' && (canMute || canRestrict || canBan));
+      (member.status === 'muted' && canMute) ||
+      (member.status === 'restricted' && canRestrict);
+    if (!canRestore && actionOptions.length === 0) return null;
+
+    const isMenuOpen = staffActionUserId === member.id;
+    return (
+      <div
+        className="member-directory-staff-actions"
+        ref={isMenuOpen ? staffActionContainerRef : null}
+      >
+        <button
+          type="button"
+          className="member-directory-action"
+          ref={isMenuOpen ? staffActionTriggerRef : null}
+          onClick={(event) => {
+            if (isMenuOpen) {
+              setStaffActionUserId(null);
+              setStaffActionSelection('');
+              return;
+            }
+            const triggerBounds = event.currentTarget.getBoundingClientRect();
+            setStaffActionMenuPlacement(
+              window.innerHeight - triggerBounds.bottom < 300
+                ? 'above'
+                : 'below',
+            );
+            setStaffActionSelection('');
+            setStaffActionDuration(getDefaultModerationDuration('mute'));
+            setStaffActionUserId(member.id);
+          }}
+          aria-label={`Moderation actions for ${member.username}`}
+          aria-haspopup="menu"
+          aria-expanded={isMenuOpen}
+          title={`Moderation actions for ${member.username}`}
+        >
+          <ShieldAlert size={16} />
+        </button>
+        {isMenuOpen && (
+          <div
+            className="member-directory-staff-menu"
+            data-placement={staffActionMenuPlacement}
+            role="group"
+            aria-label={`Moderation actions for ${member.username}`}
+          >
+            {canRestore && (
+              <button
+                type="button"
+                onClick={() => void runStaffAction(member, 'restore')}
+                disabled={busyUserId === member.id}
+              >
+                Restore account
+              </button>
+            )}
+            {actionOptions.length > 0 && (
+              <ModerationActionControls
+                id={`member-moderation-${member.id}`}
+                actions={actionOptions}
+                action={staffActionSelection}
+                duration={staffActionDuration}
+                disabled={busyUserId === member.id}
+                onActionChange={(action) => {
+                  setStaffActionSelection(action);
+                  setStaffActionDuration(getDefaultModerationDuration(action));
+                }}
+                onDurationChange={(updates) =>
+                  setStaffActionDuration((current) => ({
+                    ...current,
+                    ...updates,
+                  }))
+                }
+              />
+            )}
+            {staffActionSelection && (
+              <button
+                type="button"
+                className={`member-directory-moderation-apply ${
+                  staffActionSelection === 'ban' ? 'danger' : undefined
+                }`}
+                onClick={() =>
+                  void runStaffAction(
+                    member,
+                    staffActionSelection,
+                    getModerationDurationMinutes(
+                      staffActionSelection,
+                      staffActionDuration,
+                    ) ?? undefined,
+                  )
+                }
+                disabled={
+                  busyUserId === member.id ||
+                  (staffActionSelection !== 'ban' &&
+                    getModerationDurationMinutes(
+                      staffActionSelection,
+                      staffActionDuration,
+                    ) === null)
+                }
+              >
+                Apply {staffActionSelection}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderOnlineMember(member: MemberDirectoryUser) {
     const isMenuOpen = staffActionUserId === member.id;
 
     return (
@@ -620,8 +783,7 @@ export function MemberDirectoryPanel({
                   member.chatDisplay?.usernameGradientScale ??
                     DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientScale,
                   member.chatDisplay?.usernameGradientColorSpacing ??
-                    DEFAULT_CHAT_DISPLAY_PREFERENCES
-                      .usernameGradientColorSpacing,
+                    DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientColorSpacing,
                 ),
                 ...getChatTextAppearanceStyle(
                   member.chatDisplay?.usernameAppearance ??
@@ -641,88 +803,7 @@ export function MemberDirectoryPanel({
             {member.tagline && <small>{member.tagline}</small>}
           </span>
         </button>
-        {canShowStaffActions && (
-          <div
-            className="member-directory-staff-actions"
-            ref={isMenuOpen ? staffActionContainerRef : null}
-          >
-            <button
-              type="button"
-              className="member-directory-action"
-              ref={isMenuOpen ? staffActionTriggerRef : null}
-              onClick={(event) => {
-                if (isMenuOpen) {
-                  setStaffActionUserId(null);
-                  return;
-                }
-                const triggerBounds =
-                  event.currentTarget.getBoundingClientRect();
-                setStaffActionMenuPlacement(
-                  window.innerHeight - triggerBounds.bottom < 210
-                    ? 'above'
-                    : 'below',
-                );
-                setStaffActionUserId(member.id);
-              }}
-              aria-label={`Staff actions for ${member.username}`}
-              aria-haspopup="menu"
-              aria-expanded={isMenuOpen}
-              title={`Staff actions for ${member.username}`}
-            >
-              <ShieldAlert size={16} />
-            </button>
-            {isMenuOpen && (
-              <div
-                className="member-directory-staff-menu"
-                data-placement={staffActionMenuPlacement}
-                role="menu"
-                aria-label={`Staff actions for ${member.username}`}
-              >
-                {canRestore && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void runStaffAction(member, 'restore')}
-                    disabled={busyUserId === member.id}
-                  >
-                    Restore account
-                  </button>
-                )}
-                {member.status === 'active' && canMute && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void runStaffAction(member, 'mute')}
-                    disabled={busyUserId === member.id}
-                  >
-                    Mute for 15 minutes
-                  </button>
-                )}
-                {member.status === 'active' && canRestrict && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void runStaffAction(member, 'restrict')}
-                    disabled={busyUserId === member.id}
-                  >
-                    Restrict for 24 hours
-                  </button>
-                )}
-                {member.status === 'active' && canBan && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="danger"
-                    onClick={() => void runStaffAction(member, 'ban')}
-                    disabled={busyUserId === member.id}
-                  >
-                    Ban account
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+        {renderMemberModerationControl(member)}
         <UserRankBadge
           role={member.role}
           className="member-directory-lottie-badge"
@@ -799,6 +880,7 @@ export function MemberDirectoryPanel({
               </button>
             ) : null,
           )}
+          {renderMemberModerationControl(member)}
         </div>
         <UserRankBadge
           role={member.role}
@@ -816,10 +898,7 @@ export function MemberDirectoryPanel({
   );
 
   return (
-    <section
-      className="member-directory"
-      aria-label="Member directory"
-    >
+    <section className="member-directory" aria-label="Member directory">
       <header className="member-directory-header">
         <h3>
           {activeTab === 'online'
@@ -836,6 +915,7 @@ export function MemberDirectoryPanel({
               {title === 'Members' ? 'Tap to select' : title}
             </span>
           )}
+          <StaffBadgeLegend kind="role" />
           <button
             type="button"
             className="mini-action-btn mobile-only-btn"
@@ -917,16 +997,13 @@ export function MemberDirectoryPanel({
                     <h4>Friends</h4>
                     {sortMembersByRankThenUsername(friendData.friends).map(
                       (user) =>
-                        renderMember(
-                          toMember(user, onlineIds.has(user.id)),
-                          [
-                            {
-                              label: 'Remove friend',
-                              icon: 'remove',
-                              action: 'remove-friend',
-                            },
-                          ],
-                        ),
+                        renderMember(toMember(user, onlineIds.has(user.id)), [
+                          {
+                            label: 'Remove friend',
+                            icon: 'remove',
+                            action: 'remove-friend',
+                          },
+                        ]),
                     )}
                   </section>
                 )}

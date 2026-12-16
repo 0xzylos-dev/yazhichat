@@ -60,10 +60,7 @@ const pmAttachmentSchema = z
     stickerId: z.string().max(64).optional(),
     position: z.number().int().min(0).max(1000).optional(),
     youtubeId: z.string().max(20).optional(),
-    previewUrl: z
-      .string()
-      .max(2048)
-      .optional(),
+    previewUrl: z.string().max(2048).optional(),
   })
   .superRefine((attachment, context) => {
     if (attachment.provider === 'giphy') {
@@ -213,8 +210,7 @@ export function createPmRouter(io: Server): Router {
       }
       const senderAccount = dataStore.getUserById(auth.sub);
       if (
-        (senderAccount &&
-          !senderAccount.preferences.privateChatEnabled) ||
+        (senderAccount && !senderAccount.preferences.privateChatEnabled) ||
         (peerAccount && !peerAccount.preferences.privateChatEnabled)
       ) {
         res
@@ -229,7 +225,11 @@ export function createPmRouter(io: Server): Router {
           ? req.query.after
           : undefined;
       const readAtPromise = dataStore.markConversationRead(auth.sub, peerId);
-      const messagesPromise = dataStore.listConversationMessages(auth.sub, peerId, after);
+      const messagesPromise = dataStore.listConversationMessages(
+        auth.sub,
+        peerId,
+        after,
+      );
       const readAt = await readAtPromise;
       if (readAt) {
         io.to(`user:${peerId}`).emit('pm:read', {
@@ -332,10 +332,9 @@ export function createPmRouter(io: Server): Router {
       const routeStartedAt = performance.now();
       const auth = req.auth!;
       const senderAccount = dataStore.getUserById(auth.sub);
-      const sender =
-        senderAccount
-          ? toPublicUser(senderAccount)
-          : dataStore.getGuestSummaryById(auth.sub);
+      const sender = senderAccount
+        ? toPublicUser(senderAccount)
+        : dataStore.getGuestSummaryById(auth.sub);
       if (!sender) {
         res.status(401).json({ error: 'Account not found' });
         return;
@@ -442,8 +441,16 @@ export function createPmRouter(io: Server): Router {
       let replyTo: ReplyRef | undefined;
       if (parsed.data.replyToId) {
         const targetMessage = peerIsOnline
-          ? dataStore.getCachedPrivateMessageById(sender.id, peer.id, parsed.data.replyToId)
-          : await dataStore.getPrivateMessageById(sender.id, peer.id, parsed.data.replyToId);
+          ? dataStore.getCachedPrivateMessageById(
+              sender.id,
+              peer.id,
+              parsed.data.replyToId,
+            )
+          : await dataStore.getPrivateMessageById(
+              sender.id,
+              peer.id,
+              parsed.data.replyToId,
+            );
         if (!targetMessage) {
           res.status(400).json({ error: 'Reply target is unavailable' });
           return;
@@ -469,19 +476,27 @@ export function createPmRouter(io: Server): Router {
           replyTo,
           clientMessageId,
         );
+        if (realtime.reachedLevel !== null) {
+          io.to(`user:${sender.id}`).emit('account:level_up', {
+            level: realtime.reachedLevel,
+          });
+        }
         const payload = { message: realtime.message, sender, clientMessageId };
         io.to(`user:${peer.id}`).emit('pm:receive', {
           ...payload,
           totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
         });
         io.to(`user:${sender.id}`).emit('pm:sent', payload);
-        res.setHeader('Server-Timing', `pm_delivery;dur=${(performance.now() - deliveryStartedAt).toFixed(1)}`);
+        res.setHeader(
+          'Server-Timing',
+          `pm_delivery;dur=${(performance.now() - deliveryStartedAt).toFixed(1)}`,
+        );
         res.status(201).json({ message: realtime.message, clientMessageId });
         return;
       }
 
       const storeStartedAt = performance.now();
-      const { message } = await dataStore.addPrivateMessage(
+      const { message, reachedLevel } = await dataStore.addPrivateMessage(
         sender.id,
         peer.id,
         parsed.data.text,
@@ -489,6 +504,11 @@ export function createPmRouter(io: Server): Router {
         replyTo,
         clientMessageId,
       );
+      if (reachedLevel !== null) {
+        io.to(`user:${sender.id}`).emit('account:level_up', {
+          level: reachedLevel,
+        });
+      }
       const storeDurationMs = performance.now() - storeStartedAt;
       res.setHeader(
         'Server-Timing',

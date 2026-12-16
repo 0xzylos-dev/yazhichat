@@ -14,7 +14,10 @@ import {
   verifySessionToken,
   type SessionTokenPayload,
 } from '../domain/security.js';
-import { getProxyLocation, normalizeClientIp } from '../domain/clientNetwork.js';
+import {
+  getProxyLocation,
+  normalizeClientIp,
+} from '../domain/clientNetwork.js';
 import { consumePrivateMessageRateLimit } from '../domain/privateMessageRateLimit.js';
 import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
 import {
@@ -139,15 +142,17 @@ export function attachSocketGateway(io: Server): void {
     if (session) {
       void socket.join(`auth-user:${session.sub}`);
       if (!session.isGuest && socket.data.clientIp) {
-        void dataStore.updateUser(session.sub, (user) => {
-          user.lastAccessIp = socket.data.clientIp;
-          if (socket.data.clientLocation) {
-            user.lastAccessLocation = socket.data.clientLocation;
-          }
-          user.lastAccessAt = new Date().toISOString();
-        }).catch((error: unknown) => {
-          console.error('Could not record the account access IP.', error);
-        });
+        void dataStore
+          .updateUser(session.sub, (user) => {
+            user.lastAccessIp = socket.data.clientIp;
+            if (socket.data.clientLocation) {
+              user.lastAccessLocation = socket.data.clientLocation;
+            }
+            user.lastAccessAt = new Date().toISOString();
+          })
+          .catch((error: unknown) => {
+            console.error('Could not record the account access IP.', error);
+          });
       }
       const staffRoomAllowed = canAccessStaffRoom(session);
       if (!maintenanceMode || staffRoomAllowed) {
@@ -185,15 +190,24 @@ export function attachSocketGateway(io: Server): void {
             await socket.join(`user:${session.sub}`);
             let after: { createdAt: string; id: string } | undefined;
             while (socket.connected) {
-              const pendingMessages = await dataStore.listPendingPrivateMessages(session.sub, 100, after);
+              const pendingMessages =
+                await dataStore.listPendingPrivateMessages(
+                  session.sub,
+                  100,
+                  after,
+                );
               if (pendingMessages.length === 0) break;
               for (const message of pendingMessages) {
                 dataStore.registerPrivateMessageForDelivery(message);
-                const messageSender = dataStore.getPublicUserSummaryById(message.senderId);
+                const messageSender = dataStore.getPublicUserSummaryById(
+                  message.senderId,
+                );
                 socket.emit('pm:receive', {
                   message,
                   ...(messageSender ? { sender: messageSender } : {}),
-                  ...(message.clientMessageId ? { clientMessageId: message.clientMessageId } : {}),
+                  ...(message.clientMessageId
+                    ? { clientMessageId: message.clientMessageId }
+                    : {}),
                   totalUnread: dataStore.getTotalUnreadPmCount(session.sub),
                 });
               }
@@ -201,7 +215,9 @@ export function attachSocketGateway(io: Server): void {
               after = { createdAt: last.createdAt, id: last.id };
               if (pendingMessages.length < 100) break;
             }
-          })().catch((error) => console.error('Unable to recover pending private messages:', error));
+          })().catch((error) =>
+            console.error('Unable to recover pending private messages:', error),
+          );
         }
       }
 
@@ -211,7 +227,8 @@ export function attachSocketGateway(io: Server): void {
       }
     }
 
-    const skipInitialHistory = socket.handshake.auth?.skipInitialHistory === true;
+    const skipInitialHistory =
+      socket.handshake.auth?.skipInitialHistory === true;
     if (!maintenanceMode) {
       if (!skipInitialHistory) {
         socket.emit('public:history', publicRoom.getMessages());
@@ -320,11 +337,7 @@ export function attachSocketGateway(io: Server): void {
 
     socket.on('public:typing', (isTyping: unknown) => {
       if (!session || dataStore.getSiteSettings().maintenanceMode) return;
-      publicRoom.setTyping(
-        session.sub,
-        session.username,
-        Boolean(isTyping),
-      );
+      publicRoom.setTyping(session.sub, session.username, Boolean(isTyping));
       io.to('public').emit('typing:update', publicRoom.listTypingUsers());
     });
 
@@ -497,7 +510,10 @@ export function attachSocketGateway(io: Server): void {
         try {
           await dataStore.deleteArchivedPublicMessage(payload.messageId);
         } catch (error) {
-          console.error('Failed to delete archived public lounge message:', error);
+          console.error(
+            'Failed to delete archived public lounge message:',
+            error,
+          );
           ack?.({
             ok: false,
             error: 'Could not delete the message from the chat archive',
@@ -519,13 +535,12 @@ export function attachSocketGateway(io: Server): void {
         if (!session || !payload?.peerId) return;
         const sender = dataStore.getUserById(session.sub);
         const role = sender?.role ?? session.role;
-        if (!hasPermission(role, 'pm:access', dataStore.getPermissionMatrix())) {
+        if (
+          !hasPermission(role, 'pm:access', dataStore.getPermissionMatrix())
+        ) {
           return;
         }
-        if (
-          sender &&
-          (isUserMuted(sender) || isUserRestricted(sender))
-        ) {
+        if (sender && (isUserMuted(sender) || isUserRestricted(sender))) {
           return;
         }
         if (!sender && !dataStore.getGuestSummaryById(session.sub)) return;
@@ -553,187 +568,221 @@ export function attachSocketGateway(io: Server): void {
         }) => void,
       ) => {
         try {
-        if (dataStore.getSiteSettings().maintenanceMode) {
-          ack?.({
-            ok: false,
-            error: 'Private messaging is paused during maintenance',
-          });
-          return;
-        }
-        if (
-          !session ||
-          !hasPermission(
-            dataStore.getUserById(session.sub)?.role ?? session.role,
-            'pm:access',
-            dataStore.getPermissionMatrix(),
-          )
-        ) {
-          ack?.({
-            ok: false,
-            error: 'Forbidden: missing permission "pm:access"',
-          });
-          return;
-        }
-        const peerId = typeof raw?.peerId === 'string' ? raw.peerId : '';
-        const text = typeof raw?.text === 'string' ? raw.text.trim() : '';
-        if (!peerId || !text || text.length > 1000) {
-          ack?.({ ok: false, error: 'Recipient and message are required' });
-          return;
-        }
-        const peerAccount = dataStore.getUserById(peerId);
-        const peer = dataStore.getPublicUserSummaryById(peerId);
-        if (!peer || peer.status === 'banned') {
-          ack?.({ ok: false, error: 'Recipient unavailable' });
-          return;
-        }
-        const peerIsOnline = publicRoom.isUserOnline(peer.id);
-        const senderAccount = dataStore.getUserById(session.sub);
-        const sender = senderAccount
-          ? toPublicUser(senderAccount)
-          : dataStore.getGuestSummaryById(session.sub);
-        if (!sender) {
-          ack?.({ ok: false, error: 'Sender not found' });
-          return;
-        }
-        if (peer.id === sender.id) {
-          ack?.({ ok: false, error: 'Cannot message yourself' });
-          return;
-        }
-        if (
-          senderAccount &&
-          (senderAccount.status === 'banned' ||
-            isUserKicked(senderAccount) ||
-            (senderAccount.authVersion ?? 0) !== (session.authVersion ?? 0))
-        ) {
-          ack?.({ ok: false, error: 'Session expired; sign in again' });
-          return;
-        }
-        if (dataStore.areUsersIgnoring(sender.id, peer.id)) {
-          ack?.({ ok: false, error: 'Recipient unavailable' });
-          return;
-        }
-        if (senderAccount && isUserMuted(senderAccount)) {
-          ack?.({
-            ok: false,
-            error:
-              senderAccount.restrictionReason ||
-              'Your account is temporarily muted',
-          });
-          return;
-        }
-        if (senderAccount && isUserRestricted(senderAccount)) {
-          ack?.({
-            ok: false,
-            error:
-              senderAccount.restrictionReason ||
-              'Your account is temporarily restricted',
-          });
-          return;
-        }
-        if (
-          (senderAccount &&
-            !senderAccount.preferences.privateChatEnabled) ||
-          (peerAccount && !peerAccount.preferences.privateChatEnabled)
-        ) {
-          ack?.({
-            ok: false,
-            error: 'Private chat is disabled for this account',
-          });
-          return;
-        }
-        if (
-          (senderAccount?.childSafety?.privateMessagesFromFriendsOnly ||
-            peerAccount?.childSafety?.privateMessagesFromFriendsOnly) &&
-          !dataStore.areFriends(sender.id, peer.id)
-        ) {
-          ack?.({
-            ok: false,
-            error:
-              'Private messages are limited to accepted friends for this account',
-          });
-          return;
-        }
-        if (!consumePrivateMessageRateLimit(sender.id)) {
-          ack?.({
-            ok: false,
-            error: 'Slow down — private message rate limit reached',
-          });
-          return;
-        }
-        const siteSettings = dataStore.getSiteSettings();
-        const attachments = parseSafeAttachmentsFromText(text, {
-          allowExternalMediaUrls: siteSettings.allowExternalMediaUrls,
-          allowYouTubeEmbeds: siteSettings.allowYouTubeEmbeds,
-        });
-        let replyTo: import('../domain/types.js').ReplyRef | undefined;
-        const replyToId =
-          typeof raw?.replyToId === 'string' && raw.replyToId.length <= 80
-            ? raw.replyToId
-            : '';
-        if (replyToId) {
-          const targetMessage = peerIsOnline
-            ? dataStore.getCachedPrivateMessageById(sender.id, peer.id, replyToId)
-            : await dataStore.getPrivateMessageById(sender.id, peer.id, replyToId);
-          if (!targetMessage) {
-            ack?.({ ok: false, error: 'Reply target is unavailable' });
+          if (dataStore.getSiteSettings().maintenanceMode) {
+            ack?.({
+              ok: false,
+              error: 'Private messaging is paused during maintenance',
+            });
             return;
           }
-          replyTo = {
-            messageId: targetMessage.id,
-            senderUsername:
-              dataStore.getPublicUserSummaryById(targetMessage.senderId)
-                ?.username ?? 'Member',
-            excerpt: targetMessage.text.slice(0, 80) || '[Media]',
-            attachments: targetMessage.attachments.map((item) => ({ ...item })),
-          };
-        }
-        const clientMessageId =
-          typeof raw?.clientMessageId === 'string' &&
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-            raw.clientMessageId,
-          )
-            ? raw.clientMessageId
-            : randomUUID();
-        if (peerIsOnline) {
-          const realtime = dataStore.createRealtimePrivateMessage(
-            sender.id, peer.id, text, attachments, replyTo,
+          if (
+            !session ||
+            !hasPermission(
+              dataStore.getUserById(session.sub)?.role ?? session.role,
+              'pm:access',
+              dataStore.getPermissionMatrix(),
+            )
+          ) {
+            ack?.({
+              ok: false,
+              error: 'Forbidden: missing permission "pm:access"',
+            });
+            return;
+          }
+          const peerId = typeof raw?.peerId === 'string' ? raw.peerId : '';
+          const text = typeof raw?.text === 'string' ? raw.text.trim() : '';
+          if (!peerId || !text || text.length > 1000) {
+            ack?.({ ok: false, error: 'Recipient and message are required' });
+            return;
+          }
+          const peerAccount = dataStore.getUserById(peerId);
+          const peer = dataStore.getPublicUserSummaryById(peerId);
+          if (!peer || peer.status === 'banned') {
+            ack?.({ ok: false, error: 'Recipient unavailable' });
+            return;
+          }
+          const peerIsOnline = publicRoom.isUserOnline(peer.id);
+          const senderAccount = dataStore.getUserById(session.sub);
+          const sender = senderAccount
+            ? toPublicUser(senderAccount)
+            : dataStore.getGuestSummaryById(session.sub);
+          if (!sender) {
+            ack?.({ ok: false, error: 'Sender not found' });
+            return;
+          }
+          if (peer.id === sender.id) {
+            ack?.({ ok: false, error: 'Cannot message yourself' });
+            return;
+          }
+          if (
+            senderAccount &&
+            (senderAccount.status === 'banned' ||
+              isUserKicked(senderAccount) ||
+              (senderAccount.authVersion ?? 0) !== (session.authVersion ?? 0))
+          ) {
+            ack?.({ ok: false, error: 'Session expired; sign in again' });
+            return;
+          }
+          if (dataStore.areUsersIgnoring(sender.id, peer.id)) {
+            ack?.({ ok: false, error: 'Recipient unavailable' });
+            return;
+          }
+          if (senderAccount && isUserMuted(senderAccount)) {
+            ack?.({
+              ok: false,
+              error:
+                senderAccount.restrictionReason ||
+                'Your account is temporarily muted',
+            });
+            return;
+          }
+          if (senderAccount && isUserRestricted(senderAccount)) {
+            ack?.({
+              ok: false,
+              error:
+                senderAccount.restrictionReason ||
+                'Your account is temporarily restricted',
+            });
+            return;
+          }
+          if (
+            (senderAccount && !senderAccount.preferences.privateChatEnabled) ||
+            (peerAccount && !peerAccount.preferences.privateChatEnabled)
+          ) {
+            ack?.({
+              ok: false,
+              error: 'Private chat is disabled for this account',
+            });
+            return;
+          }
+          if (
+            (senderAccount?.childSafety?.privateMessagesFromFriendsOnly ||
+              peerAccount?.childSafety?.privateMessagesFromFriendsOnly) &&
+            !dataStore.areFriends(sender.id, peer.id)
+          ) {
+            ack?.({
+              ok: false,
+              error:
+                'Private messages are limited to accepted friends for this account',
+            });
+            return;
+          }
+          if (!consumePrivateMessageRateLimit(sender.id)) {
+            ack?.({
+              ok: false,
+              error: 'Slow down — private message rate limit reached',
+            });
+            return;
+          }
+          const siteSettings = dataStore.getSiteSettings();
+          const attachments = parseSafeAttachmentsFromText(text, {
+            allowExternalMediaUrls: siteSettings.allowExternalMediaUrls,
+            allowYouTubeEmbeds: siteSettings.allowYouTubeEmbeds,
+          });
+          let replyTo: import('../domain/types.js').ReplyRef | undefined;
+          const replyToId =
+            typeof raw?.replyToId === 'string' && raw.replyToId.length <= 80
+              ? raw.replyToId
+              : '';
+          if (replyToId) {
+            const targetMessage = peerIsOnline
+              ? dataStore.getCachedPrivateMessageById(
+                  sender.id,
+                  peer.id,
+                  replyToId,
+                )
+              : await dataStore.getPrivateMessageById(
+                  sender.id,
+                  peer.id,
+                  replyToId,
+                );
+            if (!targetMessage) {
+              ack?.({ ok: false, error: 'Reply target is unavailable' });
+              return;
+            }
+            replyTo = {
+              messageId: targetMessage.id,
+              senderUsername:
+                dataStore.getPublicUserSummaryById(targetMessage.senderId)
+                  ?.username ?? 'Member',
+              excerpt: targetMessage.text.slice(0, 80) || '[Media]',
+              attachments: targetMessage.attachments.map((item) => ({
+                ...item,
+              })),
+            };
+          }
+          const clientMessageId =
+            typeof raw?.clientMessageId === 'string' &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+              raw.clientMessageId,
+            )
+              ? raw.clientMessageId
+              : randomUUID();
+          if (peerIsOnline) {
+            const realtime = dataStore.createRealtimePrivateMessage(
+              sender.id,
+              peer.id,
+              text,
+              attachments,
+              replyTo,
+              clientMessageId,
+            );
+            if (realtime.reachedLevel !== null) {
+              io.to(`user:${sender.id}`).emit('account:level_up', {
+                level: realtime.reachedLevel,
+              });
+            }
+            const payload = {
+              message: realtime.message,
+              sender,
+              clientMessageId,
+            };
+            const deliveryStartedAt = performance.now();
+            io.to(`user:${peer.id}`).emit('pm:receive', {
+              ...payload,
+              totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
+            });
+            io.to(`user:${sender.id}`).emit('pm:sent', payload);
+            ack?.({ ok: true, message: realtime.message, clientMessageId });
+            console.info('Private message realtime delivery', {
+              messageId: realtime.message.id,
+              deliveryEmitMs: Number(
+                (performance.now() - deliveryStartedAt).toFixed(2),
+              ),
+              persistenceQueueLength:
+                dataStore.getPrivateMessagePersistenceQueueLength(),
+              persistenceQueued: realtime.queued,
+            });
+            return;
+          }
+          const { message, reachedLevel } = await dataStore.addPrivateMessage(
+            sender.id,
+            peer.id,
+            text,
+            attachments,
+            replyTo,
             clientMessageId,
           );
-          const payload = { message: realtime.message, sender, clientMessageId };
-          const deliveryStartedAt = performance.now();
+          if (reachedLevel !== null) {
+            io.to(`user:${sender.id}`).emit('account:level_up', {
+              level: reachedLevel,
+            });
+          }
+          const payload = {
+            message,
+            sender,
+            ...(clientMessageId ? { clientMessageId } : {}),
+          };
           io.to(`user:${peer.id}`).emit('pm:receive', {
             ...payload,
             totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
           });
           io.to(`user:${sender.id}`).emit('pm:sent', payload);
-          ack?.({ ok: true, message: realtime.message, clientMessageId });
-          console.info('Private message realtime delivery', {
-            messageId: realtime.message.id,
-            deliveryEmitMs: Number((performance.now() - deliveryStartedAt).toFixed(2)),
-            persistenceQueueLength: dataStore.getPrivateMessagePersistenceQueueLength(),
-            persistenceQueued: realtime.queued,
+          ack?.({
+            ok: true,
+            message,
+            ...(clientMessageId ? { clientMessageId } : {}),
           });
-          return;
-        }
-        const { message } = await dataStore.addPrivateMessage(
-          sender.id,
-          peer.id,
-          text,
-          attachments,
-          replyTo,
-          clientMessageId,
-        );
-        const payload = {
-          message,
-          sender,
-          ...(clientMessageId ? { clientMessageId } : {}),
-        };
-        io.to(`user:${peer.id}`).emit('pm:receive', {
-          ...payload,
-          totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
-        });
-        io.to(`user:${sender.id}`).emit('pm:sent', payload);
-        ack?.({ ok: true, message, ...(clientMessageId ? { clientMessageId } : {}) });
         } catch (error) {
           console.error('Private message socket send failed:', error);
           ack?.({
@@ -746,8 +795,15 @@ export function attachSocketGateway(io: Server): void {
 
     socket.on('pm:delivered', (raw: { messageId?: string }) => {
       if (!session || typeof raw?.messageId !== 'string') return;
-      const delivery = dataStore.acknowledgePrivateMessageDelivery(raw.messageId, session.sub);
-      if (delivery) io.to(`user:${delivery.senderId}`).emit('pm:delivered', { messageId: raw.messageId, deliveredAt: delivery.deliveredAt });
+      const delivery = dataStore.acknowledgePrivateMessageDelivery(
+        raw.messageId,
+        session.sub,
+      );
+      if (delivery)
+        io.to(`user:${delivery.senderId}`).emit('pm:delivered', {
+          messageId: raw.messageId,
+          deliveredAt: delivery.deliveredAt,
+        });
     });
 
     socket.on('disconnect', () => {
@@ -757,11 +813,13 @@ export function attachSocketGateway(io: Server): void {
         if (isOffline) {
           io.to('public').emit('presence:left', { userId: removed.userId });
           if (!session?.isGuest) {
-            void dataStore.updateUser(removed.userId, (user) => {
-              user.lastActiveAt = new Date().toISOString();
-            }).catch((error: unknown) => {
-              console.error('Could not update last-seen activity.', error);
-            });
+            void dataStore
+              .updateUser(removed.userId, (user) => {
+                user.lastActiveAt = new Date().toISOString();
+              })
+              .catch((error: unknown) => {
+                console.error('Could not update last-seen activity.', error);
+              });
           }
         }
         io.to('public').emit('typing:update', publicRoom.listTypingUsers());
