@@ -51,7 +51,10 @@ import {
   stopBgmPlayback,
 } from '../lib/sound';
 import profileMusicAnimation from '../assets/profile-music-animation.json';
-import { DEFAULT_CHAT_DISPLAY_PREFERENCES } from '../types';
+import {
+  DEFAULT_CHAT_DISPLAY_PREFERENCES,
+  normalizeChatGradientRotationValue,
+} from '../types';
 import type {
   AchievementDef,
   AvatarCrop,
@@ -267,12 +270,46 @@ function createChatDisplayDraft(
     usernameFont:
       preferences?.loungeUsernameFont ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameFont,
+    usernameAppearance:
+      preferences?.loungeUsernameAppearance ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameAppearance,
+    usernameGradientScale:
+      normalizeChatGradientRotationValue(
+        preferences?.loungeUsernameGradientScale ??
+          DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientScale,
+      ),
+    usernameGradientColorSpacing:
+      Math.max(
+        100,
+        Math.min(
+          250,
+          preferences?.loungeUsernameGradientColorSpacing ??
+            DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientColorSpacing,
+        ),
+      ),
     messageColor:
       preferences?.loungeMessageColor ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
     messageFont:
       preferences?.loungeMessageFont ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.messageFont,
+    messageAppearance:
+      preferences?.loungeMessageAppearance ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.messageAppearance,
+    messageGradientScale:
+      normalizeChatGradientRotationValue(
+        preferences?.loungeMessageGradientScale ??
+          DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientScale,
+      ),
+    messageGradientColorSpacing:
+      Math.max(
+        100,
+        Math.min(
+          250,
+          preferences?.loungeMessageGradientColorSpacing ??
+            DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientColorSpacing,
+        ),
+      ),
   };
 }
 
@@ -1393,8 +1430,16 @@ export function ProfileView({
         ...currentPreferences,
         loungeUsernameColor: chatDisplayDraft.usernameColor,
         loungeUsernameFont: chatDisplayDraft.usernameFont,
+        loungeUsernameAppearance: chatDisplayDraft.usernameAppearance,
+        loungeUsernameGradientScale: chatDisplayDraft.usernameGradientScale,
+        loungeUsernameGradientColorSpacing:
+          chatDisplayDraft.usernameGradientColorSpacing,
         loungeMessageColor: chatDisplayDraft.messageColor,
         loungeMessageFont: chatDisplayDraft.messageFont,
+        loungeMessageAppearance: chatDisplayDraft.messageAppearance,
+        loungeMessageGradientScale: chatDisplayDraft.messageGradientScale,
+        loungeMessageGradientColorSpacing:
+          chatDisplayDraft.messageGradientColorSpacing,
       });
       if (saved) {
         setActiveSheet(null);

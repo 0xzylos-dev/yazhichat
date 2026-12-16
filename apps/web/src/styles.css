@@ -15871,6 +15871,31 @@ input[type='checkbox']:disabled {
   padding: 2px;
 }
 
+.profile-chat-gradient-scale {
+  display: grid;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.profile-chat-gradient-scale > span:first-child,
+.profile-chat-gradient-scale-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.profile-chat-gradient-scale output {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-chat-gradient-scale input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent-primary);
+}
+
 .profile-chat-color-swatch {
   position: relative;
   display: grid;

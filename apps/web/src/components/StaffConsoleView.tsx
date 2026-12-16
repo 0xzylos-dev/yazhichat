@@ -36,6 +36,7 @@ import {
 import {
   AUTHORITY_LEVEL,
   DEFAULT_CHAT_DISPLAY_PREFERENCES,
+  getChatTextAppearanceStyle,
   type AuditEventItem,
   type ChatDisplayPreferences,
   type GenderIdentity,
@@ -1400,9 +1401,17 @@ export function StaffConsoleView({
                               minLength={3}
                               maxLength={20}
                               value={draft.username}
-                              style={getChatTextColorStyle(
-                                draft.chatDisplay.usernameColor,
-                              )}
+                              style={{
+                                ...getChatTextColorStyle(
+                                  draft.chatDisplay.usernameColor,
+                                  draft.chatDisplay.usernameGradientScale,
+                                  draft.chatDisplay
+                                    .usernameGradientColorSpacing,
+                                ),
+                                ...getChatTextAppearanceStyle(
+                                  draft.chatDisplay.usernameAppearance,
+                                ),
+                              }}
                               aria-label={`Username for ${user.username}`}
                               onChange={(event) =>
                                 setIdentityDraft((current) =>
@@ -1417,9 +1426,19 @@ export function StaffConsoleView({
                             />
                           ) : (
                             <strong
-                              style={getChatTextColorStyle(
-                                draft.chatDisplay.usernameColor,
-                              )}
+                              style={{
+                                ...getChatTextColorStyle(
+                                  draft.chatDisplay.usernameColor,
+                                  draft.chatDisplay.usernameGradientScale,
+                                  draft.chatDisplay
+                                    .usernameGradientColorSpacing,
+                                ),
+                                ...getChatTextAppearanceStyle(
+                                  draft.chatDisplay.usernameAppearance,
+                                ),
+                                width: 'max-content',
+                                maxWidth: '100%',
+                              }}
                             >
                               {user.username}
                             </strong>

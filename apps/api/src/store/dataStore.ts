@@ -370,10 +370,32 @@ function normalizeUser(user: UserRecord): UserRecord {
       loginMethod: 'USERNAME_OR_EMAIL',
       loungeUsernameColor: '#182b43',
       loungeUsernameFont: 'default',
+      loungeUsernameAppearance: 'normal',
+      loungeUsernameGradientScale: 100,
+      loungeUsernameGradientColorSpacing: 100,
       loungeMessageColor: '#182b43',
       loungeMessageFont: 'default',
+      loungeMessageAppearance: 'normal',
+      loungeMessageGradientScale: 100,
+      loungeMessageGradientColorSpacing: 100,
     },
     ...user.preferences,
+    loungeUsernameGradientScale: Math.max(
+      50,
+      Math.min(150, user.preferences.loungeUsernameGradientScale ?? 100),
+    ),
+    loungeUsernameGradientColorSpacing: Math.max(
+      100,
+      Math.min(250, user.preferences.loungeUsernameGradientColorSpacing ?? 100),
+    ),
+    loungeMessageGradientScale: Math.max(
+      50,
+      Math.min(150, user.preferences.loungeMessageGradientScale ?? 100),
+    ),
+    loungeMessageGradientColorSpacing: Math.max(
+      100,
+      Math.min(250, user.preferences.loungeMessageGradientColorSpacing ?? 100),
+    ),
     chatSounds: user.preferences.chatSounds ?? legacySoundEnabled,
     privateSounds: user.preferences.privateSounds ?? legacySoundEnabled,
     notificationSounds:

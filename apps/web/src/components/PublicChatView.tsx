@@ -66,6 +66,7 @@ import {
   AUTHORITY_LEVEL,
   CHAT_TEXT_FONT_FAMILIES,
   DEFAULT_CHAT_DISPLAY_PREFERENCES,
+  getChatTextAppearanceStyle,
   getChatTextColorStyle,
   type ChatDisplayPreferences,
   type OnlineUserPresence,
@@ -111,6 +112,9 @@ function renderRichMessageText(
   msg: PublicMessage,
   sourceText: string,
   textColor: string,
+  appearance: ChatDisplayPreferences['messageAppearance'],
+  gradientScale: number,
+  gradientColorSpacing: number,
   myUsernameLower: string,
   onInsertMention: (username: string) => void,
 ) {
@@ -140,6 +144,7 @@ function renderRichMessageText(
           <span
             key={idx}
             className={`mention-pill ${isMe ? 'is-me' : ''}`}
+            style={getChatTextAppearanceStyle(appearance)}
             onClick={() => onInsertMention(part.slice(1))}
             title={`Tap to mention @${part.slice(1)}`}
           >
@@ -149,7 +154,17 @@ function renderRichMessageText(
       }
     }
     return (
-      <span key={idx} style={getChatTextColorStyle(textColor)}>
+      <span
+        key={idx}
+        style={{
+          ...getChatTextColorStyle(
+            textColor,
+            gradientScale,
+            gradientColorSpacing,
+          ),
+          ...getChatTextAppearanceStyle(appearance),
+        }}
+      >
         {part}
       </span>
     );
@@ -456,7 +471,18 @@ const PublicMessageRow = memo(function PublicMessageRow({
               className="message-rank-badge"
             />
             <span
-              style={getChatTextColorStyle(senderChatDisplay.usernameColor)}
+              style={{
+                ...getChatTextColorStyle(
+                  senderChatDisplay.usernameColor,
+                  senderChatDisplay.usernameGradientScale,
+                  senderChatDisplay.usernameGradientColorSpacing,
+                ),
+                ...getChatTextAppearanceStyle(
+                  senderChatDisplay.usernameAppearance,
+                ),
+                width: 'max-content',
+                maxWidth: '100%',
+              }}
             >
               {msg.senderUsername}
             </span>
@@ -523,6 +549,9 @@ const PublicMessageRow = memo(function PublicMessageRow({
             style={{
               fontFamily:
                 CHAT_TEXT_FONT_FAMILIES[senderChatDisplay.messageFont],
+              ...getChatTextAppearanceStyle(
+                senderChatDisplay.messageAppearance,
+              ),
             }}
           >
             {sortedInlineStickers.length === 0
@@ -530,6 +559,9 @@ const PublicMessageRow = memo(function PublicMessageRow({
                   msg,
                   msg.text,
                   senderChatDisplay.messageColor,
+                  senderChatDisplay.messageAppearance,
+                  senderChatDisplay.messageGradientScale,
+                  senderChatDisplay.messageGradientColorSpacing,
                   myUsernameLower,
                   onInsertMention,
                 )
@@ -544,6 +576,9 @@ const PublicMessageRow = memo(function PublicMessageRow({
                           msg,
                           part.text,
                           senderChatDisplay.messageColor,
+                          senderChatDisplay.messageAppearance,
+                          senderChatDisplay.messageGradientScale,
+                          senderChatDisplay.messageGradientColorSpacing,
                           myUsernameLower,
                           onInsertMention,
                         )}
@@ -761,6 +796,18 @@ export function PublicChatView({
         ownPreferences?.loungeUsernameFont ??
         ownDisplay?.usernameFont ??
         DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameFont,
+      usernameAppearance:
+        ownPreferences?.loungeUsernameAppearance ??
+        ownDisplay?.usernameAppearance ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameAppearance,
+      usernameGradientScale:
+        ownPreferences?.loungeUsernameGradientScale ??
+        ownDisplay?.usernameGradientScale ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientScale,
+      usernameGradientColorSpacing:
+        ownPreferences?.loungeUsernameGradientColorSpacing ??
+        ownDisplay?.usernameGradientColorSpacing ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientColorSpacing,
       messageColor:
         ownPreferences?.loungeMessageColor ??
         ownDisplay?.messageColor ??
@@ -769,6 +816,18 @@ export function PublicChatView({
         ownPreferences?.loungeMessageFont ??
         ownDisplay?.messageFont ??
         DEFAULT_CHAT_DISPLAY_PREFERENCES.messageFont,
+      messageAppearance:
+        ownPreferences?.loungeMessageAppearance ??
+        ownDisplay?.messageAppearance ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.messageAppearance,
+      messageGradientScale:
+        ownPreferences?.loungeMessageGradientScale ??
+        ownDisplay?.messageGradientScale ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientScale,
+      messageGradientColorSpacing:
+        ownPreferences?.loungeMessageGradientColorSpacing ??
+        ownDisplay?.messageGradientColorSpacing ??
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientColorSpacing,
     });
     return preferences;
   }, [allUsers, onlineUsers, session.preferences, session.user]);

@@ -1,23 +1,17 @@
 import { z } from 'zod';
+import {
+  CHAT_TEXT_APPEARANCE_VALUES,
+  CHAT_TEXT_FONT_VALUES,
+} from './types.js';
 
 export const CHAT_DISPLAY_COLOR_SCHEMA = z
   .string()
   .regex(
-    /^(#[0-9a-fA-F]{6}|gradient:(sunset|ocean|aurora|candy|fire|gold|ice|berry|lime|twilight|lagoon|rainbow)|neon:(red|orange|amber|yellow|lime|green|mint|cyan|sky|blue|indigo|violet|purple|pink|rose))$/,
+    /^(#[0-9a-fA-F]{6}|gradient:(sunset|ocean|aurora|candy|fire|gold|ice|berry|lime|twilight|lagoon|rainbow|citrus|coral|emerald|forest|lavender|peach|plum|sapphire|spring|tropical)|neon:(red|orange|amber|yellow|lime|green|mint|cyan|sky|blue|indigo|violet|purple|pink|rose))$/,
   );
 
-export const CHAT_TEXT_FONT_SCHEMA = z.enum([
-  'default',
-  'sans',
-  'rounded',
-  'serif',
-  'elegant',
-  'book',
-  'monospace',
-  'typewriter',
-  'display',
-  'condensed',
-  'handwritten',
-  'bold',
-  'humanist',
-]);
+export const CHAT_TEXT_FONT_SCHEMA = z.enum(CHAT_TEXT_FONT_VALUES);
+
+export const CHAT_TEXT_APPEARANCE_SCHEMA = z.enum(
+  CHAT_TEXT_APPEARANCE_VALUES,
+);

@@ -16,6 +16,7 @@ import {
   AUTHORITY_LEVEL,
   CHAT_TEXT_FONT_FAMILIES,
   DEFAULT_CHAT_DISPLAY_PREFERENCES,
+  getChatTextAppearanceStyle,
   getChatTextColorStyle,
   type FriendDirectoryResponse,
   type OnlineUserPresence,
@@ -616,12 +617,23 @@ export function MemberDirectoryPanel({
                 ...getChatTextColorStyle(
                   member.chatDisplay?.usernameColor ??
                     DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameColor,
+                  member.chatDisplay?.usernameGradientScale ??
+                    DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientScale,
+                  member.chatDisplay?.usernameGradientColorSpacing ??
+                    DEFAULT_CHAT_DISPLAY_PREFERENCES
+                      .usernameGradientColorSpacing,
+                ),
+                ...getChatTextAppearanceStyle(
+                  member.chatDisplay?.usernameAppearance ??
+                    DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameAppearance,
                 ),
                 fontFamily:
                   CHAT_TEXT_FONT_FAMILIES[
                     member.chatDisplay?.usernameFont ??
                       DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameFont
                   ],
+                width: 'max-content',
+                maxWidth: '100%',
               }}
             >
               {member.username}

@@ -1323,38 +1323,62 @@ describe('YazhiChat API architecture & permissions', () => {
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
         preferences: {
-          loungeUsernameColor: 'gradient:candy',
-          loungeUsernameFont: 'rounded',
+          loungeUsernameColor: 'gradient:plum',
+          loungeUsernameFont: 'inter',
+          loungeUsernameAppearance: 'sharp_bold_italic',
+          loungeUsernameGradientScale: 125,
+          loungeUsernameGradientColorSpacing: 100,
           loungeMessageColor: 'neon:cyan',
-          loungeMessageFont: 'typewriter',
+          loungeMessageFont: 'source_code_pro',
+          loungeMessageAppearance: 'italic',
+          loungeMessageGradientScale: 85,
+          loungeMessageGradientColorSpacing: 250,
         },
       });
     expect(chatDisplayPreferences.status).toBe(200);
     expect(chatDisplayPreferences.body.preferences).toMatchObject({
-      loungeUsernameColor: 'gradient:candy',
-      loungeUsernameFont: 'rounded',
+      loungeUsernameColor: 'gradient:plum',
+      loungeUsernameFont: 'inter',
+      loungeUsernameAppearance: 'sharp_bold_italic',
+      loungeUsernameGradientScale: 125,
+      loungeUsernameGradientColorSpacing: 100,
       loungeMessageColor: 'neon:cyan',
-      loungeMessageFont: 'typewriter',
+      loungeMessageFont: 'source_code_pro',
+      loungeMessageAppearance: 'italic',
+      loungeMessageGradientScale: 85,
+      loungeMessageGradientColorSpacing: 250,
     });
     const publicUsers = await request(app).get('/api/users');
     const publicOwner = publicUsers.body.users.find(
       (user: { id: string }) => user.id === ownerId,
     );
     expect(publicOwner.chatDisplay).toEqual({
-      usernameColor: 'gradient:candy',
-      usernameFont: 'rounded',
+      usernameColor: 'gradient:plum',
+      usernameFont: 'inter',
+      usernameAppearance: 'sharp_bold_italic',
+      usernameGradientScale: 125,
+      usernameGradientColorSpacing: 100,
       messageColor: 'neon:cyan',
-      messageFont: 'typewriter',
+      messageFont: 'source_code_pro',
+      messageAppearance: 'italic',
+      messageGradientScale: 85,
+      messageGradientColorSpacing: 250,
     });
     expect(publicOwner.preferences).toBeUndefined();
     const refreshedOwnerSession = await request(app)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(refreshedOwnerSession.body.preferences).toMatchObject({
-      loungeUsernameColor: 'gradient:candy',
-      loungeUsernameFont: 'rounded',
+      loungeUsernameColor: 'gradient:plum',
+      loungeUsernameFont: 'inter',
+      loungeUsernameAppearance: 'sharp_bold_italic',
+      loungeUsernameGradientScale: 125,
+      loungeUsernameGradientColorSpacing: 100,
       loungeMessageColor: 'neon:cyan',
-      loungeMessageFont: 'typewriter',
+      loungeMessageFont: 'source_code_pro',
+      loungeMessageAppearance: 'italic',
+      loungeMessageGradientScale: 85,
+      loungeMessageGradientColorSpacing: 250,
     });
     expect(refreshedOwnerSession.body.user.chatDisplay).toEqual(
       publicOwner.chatDisplay,
@@ -1375,6 +1399,26 @@ describe('YazhiChat API architecture & permissions', () => {
         },
       });
     expect(invalidChatDisplayGradient.status).toBe(400);
+
+    const invalidChatDisplayGradientScale = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        preferences: {
+          loungeUsernameGradientScale: 151,
+        },
+      });
+    expect(invalidChatDisplayGradientScale.status).toBe(400);
+
+    const invalidChatDisplayColorSpacing = await request(app)
+      .patch('/api/users/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        preferences: {
+          loungeUsernameGradientColorSpacing: 75,
+        },
+      });
+    expect(invalidChatDisplayColorSpacing.status).toBe(400);
 
     const resetChatDisplayPreferences = await request(app)
       .patch('/api/users/me/profile')

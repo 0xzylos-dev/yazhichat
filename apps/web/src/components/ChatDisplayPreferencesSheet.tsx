@@ -4,14 +4,24 @@ import { ChevronDown, X } from 'lucide-react';
 import {
   CHAT_TEXT_FONT_FAMILIES,
   CHAT_TEXT_FONT_OPTIONS,
+  CHAT_TEXT_APPEARANCE_OPTIONS,
   CHAT_TEXT_GRADIENTS,
   CHAT_TEXT_NEON_COLORS,
+  getChatGradientRotationDegrees,
+  getChatTextAppearanceStyle,
   getChatTextColorStyle,
+  normalizeChatGradientRotationValue,
 } from '../types';
 import type { ChatDisplayPreferences } from '../types';
 
 type ChatDisplayColorKey = 'usernameColor' | 'messageColor';
+type ChatDisplayGradientRotationKey =
+  'usernameGradientScale' | 'messageGradientScale';
+type ChatDisplayGradientColorSpacingKey =
+  | 'usernameGradientColorSpacing'
+  | 'messageGradientColorSpacing';
 type ChatDisplayFontKey = 'usernameFont' | 'messageFont';
+type ChatDisplayAppearanceKey = 'usernameAppearance' | 'messageAppearance';
 type ChatDisplayTab = 'username' | 'message';
 type ChatDisplayColorCategory = 'solid' | 'neon' | 'gradient';
 
@@ -20,6 +30,34 @@ interface FontMenuPosition {
   left: number;
   width: number;
   maxHeight: number;
+}
+
+function getFontMenuPosition(
+  trigger: HTMLButtonElement,
+  panel: Element | null,
+): FontMenuPosition {
+  const triggerRect = trigger.getBoundingClientRect();
+  const footer = panel?.querySelector('.sheet-footer');
+  const footerTop =
+    footer?.getBoundingClientRect().top ?? window.innerHeight - 12;
+  const panelTop = panel?.getBoundingClientRect().top ?? 12;
+  const width = Math.min(280, window.innerWidth - 24);
+  const belowTop = triggerRect.bottom + 5;
+  const spaceBelow = footerTop - belowTop - 8;
+  const spaceAbove = triggerRect.top - panelTop - 8;
+  const openAbove = spaceBelow < 190 && spaceAbove > spaceBelow;
+  const maxHeight = Math.max(
+    72,
+    Math.min(220, openAbove ? spaceAbove : spaceBelow),
+  );
+  const top = openAbove
+    ? Math.max(panelTop + 8, triggerRect.top - maxHeight - 5)
+    : belowTop;
+  const left = Math.max(
+    12,
+    Math.min(triggerRect.right - width, window.innerWidth - width - 12),
+  );
+  return { top, left, width, maxHeight };
 }
 
 const CHAT_DISPLAY_COLOR_CATEGORIES: Record<
@@ -109,42 +147,46 @@ export function ChatDisplayPreferencesSheet({
   const [fontOpen, setFontOpen] = useState(false);
   const [fontMenuPosition, setFontMenuPosition] =
     useState<FontMenuPosition | null>(null);
-  const [colorCategory, setColorCategory] =
-    useState<ChatDisplayColorCategory>('solid');
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [appearanceMenuPosition, setAppearanceMenuPosition] =
+    useState<FontMenuPosition | null>(null);
+  const [colorCategory, setColorCategory] = useState<ChatDisplayColorCategory>(
+    value.usernameColor.startsWith('gradient:')
+      ? 'gradient'
+      : value.usernameColor.startsWith('neon:')
+        ? 'neon'
+        : 'solid',
+  );
   const fontRootRef = useRef<HTMLDivElement>(null);
   const fontMenuRef = useRef<HTMLDivElement>(null);
   const fontTriggerRef = useRef<HTMLButtonElement>(null);
+  const appearanceRootRef = useRef<HTMLDivElement>(null);
+  const appearanceMenuRef = useRef<HTMLDivElement>(null);
+  const appearanceTriggerRef = useRef<HTMLButtonElement>(null);
   const idPrefix = useId().replace(/:/g, '');
   const fontListboxId = `${idPrefix}-chat-display-font-options`;
+  const appearanceListboxId = `${idPrefix}-chat-display-appearance-options`;
+  const activeColor =
+    activeTab === 'username' ? value.usernameColor : value.messageColor;
+
+  useEffect(() => {
+    setColorCategory(
+      activeColor.startsWith('gradient:')
+        ? 'gradient'
+        : activeColor.startsWith('neon:')
+          ? 'neon'
+          : 'solid',
+    );
+  }, [activeColor]);
 
   useEffect(() => {
     if (!fontOpen) return;
     const positionMenu = () => {
       const trigger = fontTriggerRef.current;
       if (!trigger) return;
-      const triggerRect = trigger.getBoundingClientRect();
-      const panel = fontRootRef.current?.closest('.profile-chat-display-panel');
-      const footer = panel?.querySelector('.sheet-footer');
-      const footerTop =
-        footer?.getBoundingClientRect().top ?? window.innerHeight - 12;
-      const panelTop = panel?.getBoundingClientRect().top ?? 12;
-      const width = Math.min(280, window.innerWidth - 24);
-      const belowTop = triggerRect.bottom + 5;
-      const spaceBelow = footerTop - belowTop - 8;
-      const spaceAbove = triggerRect.top - panelTop - 8;
-      const openAbove = spaceBelow < 190 && spaceAbove > spaceBelow;
-      const maxHeight = Math.max(
-        72,
-        Math.min(220, openAbove ? spaceAbove : spaceBelow),
-      );
-      const top = openAbove
-        ? Math.max(panelTop + 8, triggerRect.top - maxHeight - 5)
-        : belowTop;
-      const left = Math.max(
-        12,
-        Math.min(triggerRect.right - width, window.innerWidth - width - 12),
-      );
-      setFontMenuPosition({ top, left, width, maxHeight });
+      const panel =
+        fontRootRef.current?.closest('.profile-chat-display-panel') ?? null;
+      setFontMenuPosition(getFontMenuPosition(trigger, panel));
     };
     const closeOnOutsideClick = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
@@ -166,8 +208,51 @@ export function ChatDisplayPreferencesSheet({
     };
   }, [fontOpen]);
 
+  useEffect(() => {
+    if (!appearanceOpen) return;
+    const positionMenu = () => {
+      const trigger = appearanceTriggerRef.current;
+      if (!trigger) return;
+      const panel =
+        appearanceRootRef.current?.closest('.profile-chat-display-panel') ??
+        null;
+      setAppearanceMenuPosition(getFontMenuPosition(trigger, panel));
+    };
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (
+        !appearanceRootRef.current?.contains(event.target) &&
+        !appearanceMenuRef.current?.contains(event.target)
+      ) {
+        setAppearanceOpen(false);
+      }
+    };
+    positionMenu();
+    window.addEventListener('resize', positionMenu);
+    window.addEventListener('scroll', positionMenu, true);
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    return () => {
+      window.removeEventListener('resize', positionMenu);
+      window.removeEventListener('scroll', positionMenu, true);
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+    };
+  }, [appearanceOpen]);
+
   function renderColorControl(key: ChatDisplayColorKey, label: string) {
     const color = value[key].toLowerCase();
+    const hasGradient = color.startsWith('gradient:');
+    const gradientRotationKey: ChatDisplayGradientRotationKey =
+      key === 'usernameColor'
+        ? 'usernameGradientScale'
+        : 'messageGradientScale';
+    const colorSpacingKey: ChatDisplayGradientColorSpacingKey =
+      key === 'usernameColor'
+        ? 'usernameGradientColorSpacing'
+        : 'messageGradientColorSpacing';
+    const rotationValue = normalizeChatGradientRotationValue(
+      value[gradientRotationKey],
+    );
+    const rotationDegrees = getChatGradientRotationDegrees(rotationValue);
 
     return (
       <div className="profile-chat-display-control">
@@ -229,6 +314,72 @@ export function ChatDisplayPreferencesSheet({
             />
           ))}
         </div>
+        {colorCategory === 'gradient' && (
+          <>
+            <label className="profile-chat-gradient-scale">
+              <span>
+                Color spacing
+                <output>{value[colorSpacingKey]}%</output>
+              </span>
+              <input
+                type="range"
+                min={100}
+                max={250}
+                step={1}
+                value={value[colorSpacingKey]}
+                disabled={!hasGradient}
+                aria-label={`${label} gradient color spacing`}
+                onChange={(event) =>
+                  onChange({
+                    ...value,
+                    [colorSpacingKey]: Number(event.currentTarget.value),
+                  })
+                }
+              />
+              <span className="profile-chat-gradient-scale-labels">
+                <span>Normal</span>
+                <span>Very narrow</span>
+              </span>
+            </label>
+            <label className="profile-chat-gradient-scale">
+              <span>
+                Gradient rotation
+                <output>
+                  {rotationDegrees > 0
+                    ? `Left ${rotationDegrees}°`
+                    : rotationDegrees < 0
+                      ? `Right ${Math.abs(rotationDegrees)}°`
+                      : 'Original'}
+                </output>
+              </span>
+              <input
+                type="range"
+                min={50}
+                max={150}
+                step={1}
+                value={rotationValue}
+                disabled={!hasGradient}
+                aria-label={`${label} gradient rotation`}
+                onChange={(event) =>
+                  onChange({
+                    ...value,
+                    [gradientRotationKey]: Number(event.currentTarget.value),
+                  })
+                }
+              />
+              <span className="profile-chat-gradient-scale-labels">
+                <span>Rotate right</span>
+                <span>Original</span>
+                <span>Rotate left</span>
+              </span>
+            </label>
+            {!hasGradient && (
+              <span className="profile-chat-display-control-title">
+                Select a gradient swatch to enable these controls.
+              </span>
+            )}
+          </>
+        )}
       </div>
     );
   }
@@ -242,37 +393,80 @@ export function ChatDisplayPreferencesSheet({
     const selectedLabel =
       CHAT_TEXT_FONT_OPTIONS.find(([font]) => font === selectedFont)?.[1] ??
       'App default';
+    const appearanceKey: ChatDisplayAppearanceKey =
+      key === 'usernameFont' ? 'usernameAppearance' : 'messageAppearance';
+    const selectedAppearanceLabel =
+      CHAT_TEXT_APPEARANCE_OPTIONS.find(
+        ([appearance]) => appearance === value[appearanceKey],
+      )?.[1] ?? 'Regular';
 
     return (
-      <div className="profile-chat-display-font-control">
-        <span className="profile-chat-display-control-title">{label}</span>
-        <div
-          className={`profile-chat-display-font-dropdown${fontOpen ? ' open' : ''}`}
-          ref={fontRootRef}
-        >
-          <button
-            ref={fontTriggerRef}
-            type="button"
-            className="profile-chat-display-font-select"
-            aria-label={ariaLabel}
-            aria-haspopup="listbox"
-            aria-expanded={fontOpen}
-            aria-controls={fontListboxId}
-            onClick={() => {
-              if (!fontOpen) setFontOpen(true);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowDown' && !fontOpen) {
-                event.preventDefault();
-                setFontOpen(true);
-              }
-            }}
+      <>
+        <div className="profile-chat-display-font-control">
+          <span className="profile-chat-display-control-title">{label}</span>
+          <div
+            className={`profile-chat-display-font-dropdown${fontOpen ? ' open' : ''}`}
+            ref={fontRootRef}
           >
-            <span style={{ fontFamily: CHAT_TEXT_FONT_FAMILIES[selectedFont] }}>
-              {selectedLabel}
-            </span>
-            <ChevronDown size={14} aria-hidden="true" />
-          </button>
+            <button
+              ref={fontTriggerRef}
+              type="button"
+              className="profile-chat-display-font-select"
+              aria-label={ariaLabel}
+              aria-haspopup="listbox"
+              aria-expanded={fontOpen}
+              aria-controls={fontListboxId}
+              onClick={() => {
+                setAppearanceOpen(false);
+                if (!fontOpen) setFontOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowDown' && !fontOpen) {
+                  event.preventDefault();
+                  setAppearanceOpen(false);
+                  setFontOpen(true);
+                }
+              }}
+            >
+              <span style={{ fontFamily: CHAT_TEXT_FONT_FAMILIES[selectedFont] }}>
+                {selectedLabel}
+              </span>
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <div className="profile-chat-display-font-control">
+          <span className="profile-chat-display-control-title">Appearance</span>
+          <div
+            className={`profile-chat-display-font-dropdown${appearanceOpen ? ' open' : ''}`}
+            ref={appearanceRootRef}
+          >
+            <button
+              ref={appearanceTriggerRef}
+              type="button"
+              className="profile-chat-display-font-select"
+              aria-label={`${label} appearance`}
+              aria-haspopup="listbox"
+              aria-expanded={appearanceOpen}
+              aria-controls={appearanceListboxId}
+              onClick={() => {
+                setFontOpen(false);
+                setAppearanceOpen((open) => !open);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowDown' && !appearanceOpen) {
+                  event.preventDefault();
+                  setFontOpen(false);
+                  setAppearanceOpen(true);
+                }
+              }}
+            >
+              <span style={getChatTextAppearanceStyle(value[appearanceKey])}>
+                {selectedAppearanceLabel}
+              </span>
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+          </div>
         </div>
         {fontOpen &&
           fontMenuPosition &&
@@ -311,7 +505,46 @@ export function ChatDisplayPreferencesSheet({
             </div>,
             document.body,
           )}
-      </div>
+        {appearanceOpen &&
+          appearanceMenuPosition &&
+          createPortal(
+            <div
+              ref={appearanceMenuRef}
+              id={appearanceListboxId}
+              className="profile-chat-display-font-options"
+              role="listbox"
+              aria-label={`${label} appearance`}
+              style={{
+                position: 'fixed',
+                top: appearanceMenuPosition.top,
+                left: appearanceMenuPosition.left,
+                width: appearanceMenuPosition.width,
+                maxHeight: appearanceMenuPosition.maxHeight,
+              }}
+            >
+              {CHAT_TEXT_APPEARANCE_OPTIONS.map(([appearance, optionLabel]) => (
+                <button
+                  key={appearance}
+                  type="button"
+                  role="option"
+                  aria-selected={value[appearanceKey] === appearance}
+                  className={
+                    value[appearanceKey] === appearance
+                      ? 'profile-chat-display-font-option selected'
+                      : 'profile-chat-display-font-option'
+                  }
+                  style={getChatTextAppearanceStyle(appearance)}
+                  onClick={() =>
+                    onChange({ ...value, [appearanceKey]: appearance })
+                  }
+                >
+                  {optionLabel}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )}
+      </>
     );
   }
 
@@ -347,8 +580,15 @@ export function ChatDisplayPreferencesSheet({
           <strong
             className="profile-chat-display-preview-username"
             style={{
-              ...getChatTextColorStyle(value.usernameColor),
+              ...getChatTextColorStyle(
+                value.usernameColor,
+                value.usernameGradientScale,
+                value.usernameGradientColorSpacing,
+              ),
               fontFamily: CHAT_TEXT_FONT_FAMILIES[value.usernameFont],
+              ...getChatTextAppearanceStyle(value.usernameAppearance),
+              width: 'max-content',
+              maxWidth: '100%',
             }}
           >
             {username}
@@ -356,8 +596,15 @@ export function ChatDisplayPreferencesSheet({
           <p
             className="profile-chat-display-preview-message"
             style={{
-              ...getChatTextColorStyle(value.messageColor),
+              ...getChatTextColorStyle(
+                value.messageColor,
+                value.messageGradientScale,
+                value.messageGradientColorSpacing,
+              ),
               fontFamily: CHAT_TEXT_FONT_FAMILIES[value.messageFont],
+              ...getChatTextAppearanceStyle(value.messageAppearance),
+              width: 'max-content',
+              maxWidth: '100%',
             }}
           >
             Lorem ipsum dolor sit amet, consectetur adipiscing elit.
@@ -397,6 +644,7 @@ export function ChatDisplayPreferencesSheet({
             className="profile-chat-display-tabpanel"
             role="tabpanel"
             aria-labelledby={`${idPrefix}-chat-display-tab-${activeTab}`}
+            style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
           >
             {activeTab === 'username' ? (
               <>

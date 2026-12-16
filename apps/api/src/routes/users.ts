@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { config, isR2Configured } from '../config.js';
 import {
   CHAT_DISPLAY_COLOR_SCHEMA,
+  CHAT_TEXT_APPEARANCE_SCHEMA,
   CHAT_TEXT_FONT_SCHEMA,
 } from '../domain/chatDisplay.js';
 import { PROFILE_BACKGROUND_THEMES, type Role } from '../domain/types.js';
@@ -114,8 +115,24 @@ const updateProfileSchema = z.object({
         .optional(),
       loungeUsernameColor: CHAT_DISPLAY_COLOR_SCHEMA.optional(),
       loungeUsernameFont: CHAT_TEXT_FONT_SCHEMA.optional(),
+      loungeUsernameAppearance: CHAT_TEXT_APPEARANCE_SCHEMA.optional(),
+      loungeUsernameGradientScale: z.number().int().min(50).max(150).optional(),
+      loungeUsernameGradientColorSpacing: z
+        .number()
+        .int()
+        .min(100)
+        .max(250)
+        .optional(),
       loungeMessageColor: CHAT_DISPLAY_COLOR_SCHEMA.optional(),
       loungeMessageFont: CHAT_TEXT_FONT_SCHEMA.optional(),
+      loungeMessageAppearance: CHAT_TEXT_APPEARANCE_SCHEMA.optional(),
+      loungeMessageGradientScale: z.number().int().min(50).max(150).optional(),
+      loungeMessageGradientColorSpacing: z
+        .number()
+        .int()
+        .min(100)
+        .max(250)
+        .optional(),
     })
     .optional(),
 });

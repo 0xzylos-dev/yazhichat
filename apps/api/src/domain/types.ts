@@ -363,8 +363,14 @@ export interface UserRecord {
     loginMethod?: LoginMethod;
     loungeUsernameColor?: string;
     loungeUsernameFont?: ChatTextFont;
+    loungeUsernameAppearance?: ChatTextAppearance;
+    loungeUsernameGradientScale?: number;
+    loungeUsernameGradientColorSpacing?: number;
     loungeMessageColor?: string;
     loungeMessageFont?: ChatTextFont;
+    loungeMessageAppearance?: ChatTextAppearance;
+    loungeMessageGradientScale?: number;
+    loungeMessageGradientColorSpacing?: number;
   };
   feedReadAt?: Partial<Record<CommunityFeedKind, string>>;
   createdAt: string;
@@ -392,33 +398,116 @@ export interface YouTubeSearchResult {
   thumbnailUrl?: string;
 }
 
-export type ChatTextFont =
-  | 'default'
-  | 'sans'
-  | 'rounded'
-  | 'serif'
-  | 'elegant'
-  | 'book'
-  | 'monospace'
-  | 'typewriter'
-  | 'display'
-  | 'condensed'
-  | 'handwritten'
-  | 'bold'
-  | 'humanist';
+export const CHAT_TEXT_FONT_VALUES = [
+  'default',
+  'sans',
+  'rounded',
+  'serif',
+  'elegant',
+  'book',
+  'monospace',
+  'typewriter',
+  'display',
+  'condensed',
+  'handwritten',
+  'bold',
+  'humanist',
+  'system',
+  'ui_sans',
+  'ui_serif',
+  'ui_monospace',
+  'arial',
+  'helvetica',
+  'verdana',
+  'tahoma',
+  'trebuchet',
+  'georgia',
+  'times_new_roman',
+  'palatino',
+  'garamond',
+  'baskerville',
+  'bodoni',
+  'didot',
+  'courier_new',
+  'lucida_console',
+  'consolas',
+  'segoe_ui',
+  'calibri',
+  'cambria',
+  'candara',
+  'corbel',
+  'constantia',
+  'franklin_gothic',
+  'century_gothic',
+  'bookman',
+  'rockwell',
+  'copperplate',
+  'comic_sans',
+  'impact',
+  'bahnschrift',
+  'aptos',
+  'avenir',
+  'futura',
+  'optima',
+  'papyrus',
+  'brush_script',
+  'lucida_handwriting',
+  'noto_sans',
+  'roboto',
+  'open_sans',
+  'lato',
+  'montserrat',
+  'oswald',
+  'ubuntu',
+  'source_code_pro',
+  'inter',
+  'liberation_sans',
+] as const;
+
+export type ChatTextFont = (typeof CHAT_TEXT_FONT_VALUES)[number];
+
+export const CHAT_TEXT_APPEARANCE_VALUES = [
+  'normal',
+  'bold',
+  'italic',
+  'bold_italic',
+  'sharp',
+  'sharp_bold',
+  'sharp_italic',
+  'sharp_bold_italic',
+  'light',
+  'wide',
+  'small_caps',
+  'uppercase',
+] as const;
+
+export type ChatTextAppearance =
+  (typeof CHAT_TEXT_APPEARANCE_VALUES)[number];
 
 export interface ChatDisplayPreferences {
   usernameColor: string;
   usernameFont: ChatTextFont;
+  usernameAppearance: ChatTextAppearance;
+  usernameGradientScale: number;
+  usernameGradientColorSpacing: number;
   messageColor: string;
   messageFont: ChatTextFont;
+  messageAppearance: ChatTextAppearance;
+  messageGradientScale: number;
+  messageGradientColorSpacing: number;
 }
 
 export const DEFAULT_CHAT_DISPLAY_PREFERENCES: ChatDisplayPreferences = {
   usernameColor: '#182b43',
   usernameFont: 'default',
+  usernameAppearance: 'normal',
+  usernameGradientScale: 100,
+  usernameGradientColorSpacing: 100,
   messageColor: '#182b43',
   messageFont: 'default',
+  messageAppearance: 'normal',
+  messageGradientScale: 100,
+  messageGradientColorSpacing: 100,
 };
 
 export function getPublicChatDisplayPreferences(
@@ -431,12 +520,54 @@ export function getPublicChatDisplayPreferences(
     usernameFont:
       preferences?.loungeUsernameFont ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameFont,
+    usernameAppearance:
+      preferences?.loungeUsernameAppearance ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameAppearance,
+    usernameGradientScale:
+      Math.max(
+        50,
+        Math.min(
+          150,
+          preferences?.loungeUsernameGradientScale ??
+            DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientScale,
+        ),
+      ),
+    usernameGradientColorSpacing:
+      Math.max(
+        100,
+        Math.min(
+          250,
+          preferences?.loungeUsernameGradientColorSpacing ??
+            DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientColorSpacing,
+        ),
+      ),
     messageColor:
       preferences?.loungeMessageColor ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
     messageFont:
       preferences?.loungeMessageFont ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.messageFont,
+    messageAppearance:
+      preferences?.loungeMessageAppearance ??
+      DEFAULT_CHAT_DISPLAY_PREFERENCES.messageAppearance,
+    messageGradientScale:
+      Math.max(
+        50,
+        Math.min(
+          150,
+          preferences?.loungeMessageGradientScale ??
+            DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientScale,
+        ),
+      ),
+    messageGradientColorSpacing:
+      Math.max(
+        100,
+        Math.min(
+          250,
+          preferences?.loungeMessageGradientColorSpacing ??
+            DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientColorSpacing,
+        ),
+      ),
   };
 }
 

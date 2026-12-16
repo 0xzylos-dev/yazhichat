@@ -306,22 +306,7 @@ export interface UnderageDeviceBlockSummary {
   createdAt: string;
 }
 
-export type ChatTextFont =
-  | 'default'
-  | 'sans'
-  | 'rounded'
-  | 'serif'
-  | 'elegant'
-  | 'book'
-  | 'monospace'
-  | 'typewriter'
-  | 'display'
-  | 'condensed'
-  | 'handwritten'
-  | 'bold'
-  | 'humanist';
-
-export const CHAT_TEXT_FONT_OPTIONS: Array<[ChatTextFont, string]> = [
+export const CHAT_TEXT_FONT_OPTIONS = [
   ['default', 'App default'],
   ['sans', 'Modern sans'],
   ['rounded', 'Rounded'],
@@ -335,20 +320,102 @@ export const CHAT_TEXT_FONT_OPTIONS: Array<[ChatTextFont, string]> = [
   ['handwritten', 'Handwritten'],
   ['bold', 'Bold display'],
   ['humanist', 'Humanist'],
-];
+  ['system', 'System UI'],
+  ['ui_sans', 'UI sans-serif'],
+  ['ui_serif', 'UI serif'],
+  ['ui_monospace', 'UI monospace'],
+  ['arial', 'Arial'],
+  ['helvetica', 'Helvetica'],
+  ['verdana', 'Verdana'],
+  ['tahoma', 'Tahoma'],
+  ['trebuchet', 'Trebuchet MS'],
+  ['georgia', 'Georgia'],
+  ['times_new_roman', 'Times New Roman'],
+  ['palatino', 'Palatino'],
+  ['garamond', 'Garamond'],
+  ['baskerville', 'Baskerville'],
+  ['bodoni', 'Bodoni'],
+  ['didot', 'Didot'],
+  ['courier_new', 'Courier New'],
+  ['lucida_console', 'Lucida Console'],
+  ['consolas', 'Consolas'],
+  ['segoe_ui', 'Segoe UI'],
+  ['calibri', 'Calibri'],
+  ['cambria', 'Cambria'],
+  ['candara', 'Candara'],
+  ['corbel', 'Corbel'],
+  ['constantia', 'Constantia'],
+  ['franklin_gothic', 'Franklin Gothic'],
+  ['century_gothic', 'Century Gothic'],
+  ['bookman', 'Bookman'],
+  ['rockwell', 'Rockwell'],
+  ['copperplate', 'Copperplate'],
+  ['comic_sans', 'Comic Sans MS'],
+  ['impact', 'Impact'],
+  ['bahnschrift', 'Bahnschrift'],
+  ['aptos', 'Aptos'],
+  ['avenir', 'Avenir'],
+  ['futura', 'Futura'],
+  ['optima', 'Optima'],
+  ['papyrus', 'Papyrus'],
+  ['brush_script', 'Brush Script'],
+  ['lucida_handwriting', 'Lucida Handwriting'],
+  ['noto_sans', 'Noto Sans'],
+  ['roboto', 'Roboto'],
+  ['open_sans', 'Open Sans'],
+  ['lato', 'Lato'],
+  ['montserrat', 'Montserrat'],
+  ['oswald', 'Oswald'],
+  ['ubuntu', 'Ubuntu'],
+  ['source_code_pro', 'Source Code Pro'],
+  ['inter', 'Inter'],
+  ['liberation_sans', 'Liberation Sans'],
+] as const;
+
+export type ChatTextFont = (typeof CHAT_TEXT_FONT_OPTIONS)[number][0];
+
+export const CHAT_TEXT_APPEARANCE_OPTIONS = [
+  ['normal', 'Regular'],
+  ['bold', 'Bold'],
+  ['italic', 'Italic'],
+  ['bold_italic', 'Bold italic'],
+  ['sharp', 'Sharp'],
+  ['sharp_bold', 'Sharp bold'],
+  ['sharp_italic', 'Sharp italic'],
+  ['sharp_bold_italic', 'Sharp bold italic'],
+  ['light', 'Light'],
+  ['wide', 'Wide spaced'],
+  ['small_caps', 'Small caps'],
+  ['uppercase', 'Uppercase'],
+] as const;
+
+export type ChatTextAppearance =
+  (typeof CHAT_TEXT_APPEARANCE_OPTIONS)[number][0];
 
 export interface ChatDisplayPreferences {
   usernameColor: string;
   usernameFont: ChatTextFont;
+  usernameAppearance: ChatTextAppearance;
+  usernameGradientScale: number;
+  usernameGradientColorSpacing: number;
   messageColor: string;
   messageFont: ChatTextFont;
+  messageAppearance: ChatTextAppearance;
+  messageGradientScale: number;
+  messageGradientColorSpacing: number;
 }
 
 export const DEFAULT_CHAT_DISPLAY_PREFERENCES: ChatDisplayPreferences = {
   usernameColor: '#182b43',
   usernameFont: 'default',
+  usernameAppearance: 'normal',
+  usernameGradientScale: 100,
+  usernameGradientColorSpacing: 100,
   messageColor: '#182b43',
   messageFont: 'default',
+  messageAppearance: 'normal',
+  messageGradientScale: 100,
+  messageGradientColorSpacing: 100,
 };
 
 export const CHAT_TEXT_FONT_FAMILIES: Record<ChatTextFont, string> = {
@@ -365,7 +432,133 @@ export const CHAT_TEXT_FONT_FAMILIES: Record<ChatTextFont, string> = {
   handwritten: '"Comic Sans MS", "Bradley Hand", cursive',
   bold: 'Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif',
   humanist: 'Verdana, Geneva, sans-serif',
+  system: 'system-ui, sans-serif',
+  ui_sans: 'ui-sans-serif, system-ui, sans-serif',
+  ui_serif: 'ui-serif, Georgia, serif',
+  ui_monospace: 'ui-monospace, monospace',
+  arial: 'Arial, sans-serif',
+  helvetica: 'Helvetica, Arial, sans-serif',
+  verdana: 'Verdana, Geneva, sans-serif',
+  tahoma: 'Tahoma, sans-serif',
+  trebuchet: '"Trebuchet MS", sans-serif',
+  georgia: 'Georgia, serif',
+  times_new_roman: '"Times New Roman", Times, serif',
+  palatino: '"Palatino Linotype", Palatino, serif',
+  garamond: 'Garamond, "Times New Roman", serif',
+  baskerville: 'Baskerville, "Times New Roman", serif',
+  bodoni: '"Bodoni MT", Didot, serif',
+  didot: 'Didot, "Bodoni MT", serif',
+  courier_new: '"Courier New", Courier, monospace',
+  lucida_console: '"Lucida Console", Monaco, monospace',
+  consolas: 'Consolas, "Courier New", monospace',
+  segoe_ui: '"Segoe UI", Tahoma, sans-serif',
+  calibri: 'Calibri, Candara, sans-serif',
+  cambria: 'Cambria, Georgia, serif',
+  candara: 'Candara, Calibri, sans-serif',
+  corbel: 'Corbel, "Segoe UI", sans-serif',
+  constantia: 'Constantia, Georgia, serif',
+  franklin_gothic: '"Franklin Gothic Medium", Arial, sans-serif',
+  century_gothic: '"Century Gothic", Arial, sans-serif',
+  bookman: '"Bookman Old Style", Georgia, serif',
+  rockwell: 'Rockwell, "Courier New", serif',
+  copperplate: 'Copperplate, "Copperplate Gothic Light", serif',
+  comic_sans: '"Comic Sans MS", cursive',
+  impact: 'Impact, Haettenschweiler, sans-serif',
+  bahnschrift: 'Bahnschrift, "Arial Narrow", sans-serif',
+  aptos: 'Aptos, "Segoe UI", sans-serif',
+  avenir: 'Avenir, "Avenir Next", sans-serif',
+  futura: 'Futura, "Century Gothic", sans-serif',
+  optima: 'Optima, "Segoe UI", sans-serif',
+  papyrus: 'Papyrus, fantasy',
+  brush_script: '"Brush Script MT", cursive',
+  lucida_handwriting: '"Lucida Handwriting", cursive',
+  noto_sans: '"Noto Sans", Arial, sans-serif',
+  roboto: 'Roboto, Arial, sans-serif',
+  open_sans: '"Open Sans", Arial, sans-serif',
+  lato: 'Lato, Arial, sans-serif',
+  montserrat: 'Montserrat, Arial, sans-serif',
+  oswald: 'Oswald, "Arial Narrow", sans-serif',
+  ubuntu: 'Ubuntu, Arial, sans-serif',
+  source_code_pro: '"Source Code Pro", Consolas, monospace',
+  inter: 'Inter, "Segoe UI", sans-serif',
+  liberation_sans: '"Liberation Sans", Arial, sans-serif',
 };
+
+export function getChatTextAppearanceStyle(
+  appearance: ChatTextAppearance,
+): CSSProperties {
+  const baseStyle: CSSProperties = {
+    fontWeight: 400,
+    fontStyle: 'normal',
+    fontVariant: 'normal',
+    fontVariantCaps: 'normal',
+    fontSynthesis: 'weight style small-caps',
+    letterSpacing: 'normal',
+    textRendering: 'auto',
+    textTransform: 'none',
+    filter: 'none',
+  };
+
+  switch (appearance) {
+    case 'normal':
+      return baseStyle;
+    case 'bold':
+      return { ...baseStyle, fontWeight: 800 };
+    case 'italic':
+      return { ...baseStyle, fontStyle: 'italic' };
+    case 'bold_italic':
+      return { ...baseStyle, fontWeight: 800, fontStyle: 'italic' };
+    case 'sharp':
+      return {
+        ...baseStyle,
+        fontWeight: 650,
+        letterSpacing: '-0.035em',
+        textRendering: 'geometricPrecision',
+        filter: 'contrast(1.45)',
+      };
+    case 'sharp_bold':
+      return {
+        ...baseStyle,
+        fontWeight: 900,
+        letterSpacing: '-0.045em',
+        textRendering: 'geometricPrecision',
+        filter: 'contrast(1.45)',
+      };
+    case 'sharp_italic':
+      return {
+        ...baseStyle,
+        fontWeight: 650,
+        fontStyle: 'italic',
+        letterSpacing: '-0.035em',
+        textRendering: 'geometricPrecision',
+        filter: 'contrast(1.45)',
+      };
+    case 'sharp_bold_italic':
+      return {
+        ...baseStyle,
+        fontWeight: 900,
+        fontStyle: 'italic',
+        letterSpacing: '-0.045em',
+        textRendering: 'geometricPrecision',
+        filter: 'contrast(1.45)',
+      };
+    case 'light':
+      return { ...baseStyle, fontWeight: 300 };
+    case 'wide':
+      return { ...baseStyle, letterSpacing: '0.08em' };
+    case 'small_caps':
+      return {
+        ...baseStyle,
+        fontVariant: 'small-caps',
+        fontVariantCaps: 'all-small-caps',
+        letterSpacing: '0.025em',
+      };
+    case 'uppercase':
+      return { ...baseStyle, textTransform: 'uppercase' };
+    default:
+      return baseStyle;
+  }
+}
 
 export const CHAT_TEXT_GRADIENTS: Record<string, string> = {
   sunset: 'linear-gradient(90deg, #fb7185, #f97316, #facc15)',
@@ -381,6 +574,16 @@ export const CHAT_TEXT_GRADIENTS: Record<string, string> = {
   lagoon: 'linear-gradient(90deg, #5eead4, #06b6d4, #2563eb)',
   rainbow:
     'linear-gradient(90deg, #ef4444, #f59e0b, #22c55e, #3b82f6, #a855f7)',
+  citrus: 'linear-gradient(90deg, #fde047, #84cc16, #14b8a6)',
+  coral: 'linear-gradient(90deg, #fb7185, #f97316, #fda4af)',
+  emerald: 'linear-gradient(90deg, #a7f3d0, #10b981, #065f46)',
+  forest: 'linear-gradient(90deg, #bef264, #16a34a, #064e3b)',
+  lavender: 'linear-gradient(90deg, #ddd6fe, #a78bfa, #7c3aed)',
+  peach: 'linear-gradient(90deg, #ffedd5, #fb7185, #c084fc)',
+  plum: 'linear-gradient(90deg, #f0abfc, #a21caf, #4c1d95)',
+  sapphire: 'linear-gradient(90deg, #7dd3fc, #2563eb, #312e81)',
+  spring: 'linear-gradient(90deg, #f9a8d4, #4ade80, #38bdf8)',
+  tropical: 'linear-gradient(90deg, #2dd4bf, #a3e635, #facc15)',
 };
 
 export const CHAT_TEXT_NEON_COLORS: Record<string, string> = {
@@ -401,7 +604,19 @@ export const CHAT_TEXT_NEON_COLORS: Record<string, string> = {
   rose: '#ff4081',
 };
 
-export function getChatTextColorStyle(color: string): CSSProperties {
+export function normalizeChatGradientRotationValue(value: number): number {
+  return Number.isFinite(value) ? Math.max(50, Math.min(150, value)) : 100;
+}
+
+export function getChatGradientRotationDegrees(value: number): number {
+  return Math.round((normalizeChatGradientRotationValue(value) - 100) * 3.6);
+}
+
+export function getChatTextColorStyle(
+  color: string,
+  gradientRotation = 100,
+  gradientColorSpacing = 100,
+): CSSProperties {
   const neon = color.startsWith('neon:')
     ? CHAT_TEXT_NEON_COLORS[color.slice('neon:'.length)]
     : undefined;
@@ -418,8 +633,49 @@ export function getChatTextColorStyle(color: string): CSSProperties {
 
   if (!gradient) return { color };
 
+  const colorSpacing = Number.isFinite(gradientColorSpacing)
+    ? Math.max(100, Math.min(250, gradientColorSpacing))
+    : 100;
+  const gradientColorList = gradient.match(
+    /^linear-gradient\(90deg,\s*(.+)\)$/,
+  )?.[1];
+  const gradientColors =
+    gradientColorList?.split(',').map((color) => color.trim()) ?? [];
+  if (gradientColors.length === 0) return { backgroundImage: gradient };
+
+  const rotation = (((getChatGradientRotationDegrees(gradientRotation) / 360) %
+    1) +
+    1) %
+    1;
+  const gradientStops: string[] = [];
+  let position = 0;
+  while (position < 1) {
+    const colorPosition = (position + rotation) * gradientColors.length;
+    const colorIndex = Math.floor(colorPosition + 1e-10) % gradientColors.length;
+    const nextBoundary =
+      (Math.floor(colorPosition + 1e-10) + 1) /
+        gradientColors.length -
+      rotation;
+    const end = Math.min(
+      1,
+      nextBoundary > position ? nextBoundary : position + 1 / gradientColors.length,
+    );
+    const startPercent = Number((position * 100).toFixed(4));
+    const endPercent = Number((end * 100).toFixed(4));
+    const currentColor = gradientColors[colorIndex];
+    if (currentColor) {
+      gradientStops.push(
+        `${currentColor} ${startPercent}%, ${currentColor} ${endPercent}%`,
+      );
+    }
+    position = end;
+  }
+  const repeatedGradient = `linear-gradient(90deg, ${gradientStops.join(', ')})`;
   return {
-    backgroundImage: gradient,
+    backgroundImage: repeatedGradient,
+    backgroundSize: `${10_000 / colorSpacing}% 100%`,
+    backgroundPosition: 'left center',
+    backgroundRepeat: 'repeat-x',
     backgroundClip: 'text',
     color: 'transparent',
     WebkitBackgroundClip: 'text',
@@ -445,8 +701,14 @@ export interface UserPreferences {
   loginMethod?: 'USERNAME_OR_EMAIL' | 'USERNAME' | 'EMAIL';
   loungeUsernameColor?: string;
   loungeUsernameFont?: ChatTextFont;
+  loungeUsernameAppearance?: ChatTextAppearance;
+  loungeUsernameGradientScale?: number;
+  loungeUsernameGradientColorSpacing?: number;
   loungeMessageColor?: string;
   loungeMessageFont?: ChatTextFont;
+  loungeMessageAppearance?: ChatTextAppearance;
+  loungeMessageGradientScale?: number;
+  loungeMessageGradientColorSpacing?: number;
 }
 
 export interface GiftCatalogItem {

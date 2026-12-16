@@ -1,4 +1,8 @@
 import mongoose, { Schema } from 'mongoose';
+import {
+  CHAT_TEXT_APPEARANCE_VALUES,
+  CHAT_TEXT_FONT_VALUES,
+} from '../domain/types.js';
 
 const UserSchema = new Schema(
   {
@@ -181,42 +185,48 @@ const UserSchema = new Schema(
       loungeUsernameColor: { type: String, default: '#182b43' },
       loungeUsernameFont: {
         type: String,
-        enum: [
-          'default',
-          'sans',
-          'rounded',
-          'serif',
-          'elegant',
-          'book',
-          'monospace',
-          'typewriter',
-          'display',
-          'condensed',
-          'handwritten',
-          'bold',
-          'humanist',
-        ],
+        enum: CHAT_TEXT_FONT_VALUES,
         default: 'default',
+      },
+      loungeUsernameAppearance: {
+        type: String,
+        enum: CHAT_TEXT_APPEARANCE_VALUES,
+        default: 'normal',
+      },
+      loungeUsernameGradientScale: {
+        type: Number,
+        min: 50,
+        max: 250,
+        default: 100,
+      },
+      loungeUsernameGradientColorSpacing: {
+        type: Number,
+        min: 100,
+        max: 250,
+        default: 100,
       },
       loungeMessageColor: { type: String, default: '#182b43' },
       loungeMessageFont: {
         type: String,
-        enum: [
-          'default',
-          'sans',
-          'rounded',
-          'serif',
-          'elegant',
-          'book',
-          'monospace',
-          'typewriter',
-          'display',
-          'condensed',
-          'handwritten',
-          'bold',
-          'humanist',
-        ],
+        enum: CHAT_TEXT_FONT_VALUES,
         default: 'default',
+      },
+      loungeMessageAppearance: {
+        type: String,
+        enum: CHAT_TEXT_APPEARANCE_VALUES,
+        default: 'normal',
+      },
+      loungeMessageGradientScale: {
+        type: Number,
+        min: 50,
+        max: 250,
+        default: 100,
+      },
+      loungeMessageGradientColorSpacing: {
+        type: Number,
+        min: 100,
+        max: 250,
+        default: 100,
       },
     },
     profilePrivacy: {

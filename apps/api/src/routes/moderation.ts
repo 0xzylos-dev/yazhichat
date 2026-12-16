@@ -10,6 +10,7 @@ import {
 } from '../domain/permissions.js';
 import {
   CHAT_DISPLAY_COLOR_SCHEMA,
+  CHAT_TEXT_APPEARANCE_SCHEMA,
   CHAT_TEXT_FONT_SCHEMA,
 } from '../domain/chatDisplay.js';
 import {
@@ -83,8 +84,24 @@ const identityUpdateSchema = z
       .object({
         usernameColor: CHAT_DISPLAY_COLOR_SCHEMA.optional(),
         usernameFont: CHAT_TEXT_FONT_SCHEMA.optional(),
+        usernameAppearance: CHAT_TEXT_APPEARANCE_SCHEMA.optional(),
+        usernameGradientScale: z.number().int().min(50).max(150).optional(),
+        usernameGradientColorSpacing: z
+          .number()
+          .int()
+          .min(100)
+          .max(250)
+          .optional(),
         messageColor: CHAT_DISPLAY_COLOR_SCHEMA.optional(),
         messageFont: CHAT_TEXT_FONT_SCHEMA.optional(),
+        messageAppearance: CHAT_TEXT_APPEARANCE_SCHEMA.optional(),
+        messageGradientScale: z.number().int().min(50).max(150).optional(),
+        messageGradientColorSpacing: z
+          .number()
+          .int()
+          .min(100)
+          .max(250)
+          .optional(),
       })
       .strict()
       .optional(),
@@ -1887,12 +1904,30 @@ export function createModerationRouter(io: Server): Router {
           user.preferences.loungeUsernameFont =
             parsed.data.chatDisplay.usernameFont ??
             user.preferences.loungeUsernameFont;
+          user.preferences.loungeUsernameAppearance =
+            parsed.data.chatDisplay.usernameAppearance ??
+            user.preferences.loungeUsernameAppearance;
+          user.preferences.loungeUsernameGradientScale =
+            parsed.data.chatDisplay.usernameGradientScale ??
+            user.preferences.loungeUsernameGradientScale;
+          user.preferences.loungeUsernameGradientColorSpacing =
+            parsed.data.chatDisplay.usernameGradientColorSpacing ??
+            user.preferences.loungeUsernameGradientColorSpacing;
           user.preferences.loungeMessageColor =
             parsed.data.chatDisplay.messageColor ??
             user.preferences.loungeMessageColor;
           user.preferences.loungeMessageFont =
             parsed.data.chatDisplay.messageFont ??
             user.preferences.loungeMessageFont;
+          user.preferences.loungeMessageAppearance =
+            parsed.data.chatDisplay.messageAppearance ??
+            user.preferences.loungeMessageAppearance;
+          user.preferences.loungeMessageGradientScale =
+            parsed.data.chatDisplay.messageGradientScale ??
+            user.preferences.loungeMessageGradientScale;
+          user.preferences.loungeMessageGradientColorSpacing =
+            parsed.data.chatDisplay.messageGradientColorSpacing ??
+            user.preferences.loungeMessageGradientColorSpacing;
         }
       });
       if (!updated) {
