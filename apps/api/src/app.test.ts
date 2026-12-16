@@ -332,6 +332,121 @@ describe('YazhiChat API architecture & permissions', () => {
     });
   });
 
+  describe('female account voice verification', () => {
+    it('requires an active challenge, restricts review to owner/admin, and removes audio after approval', async () => {
+      const suffix = Date.now().toString(36);
+      const registration = await request(app)
+        .post('/api/auth/register')
+        .send({
+          username: `voice${suffix}`,
+          email: `voice-${suffix}@example.test`,
+          password: 'voice-check-password',
+          ageRange: '25-34',
+          gender: 'WOMAN',
+        });
+      expect(registration.status).toBe(201);
+      expect(registration.body.user.femaleVerificationStatus).toBe('unverified');
+      const userToken = registration.body.token as string;
+
+      const deniedList = await request(app)
+        .get('/api/verification/pending')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(deniedList.status).toBe(403);
+
+      const challenge = await request(app)
+        .post('/api/verification/challenge')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(challenge.status).toBe(200);
+      expect(challenge.body.phrase).toContain('My code is');
+      expect(challenge.body.language).toBe('en');
+
+      const tamilChallenge = await request(app)
+        .post('/api/verification/challenge')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ language: 'ta' });
+      expect(tamilChallenge.status).toBe(200);
+      expect(tamilChallenge.body.language).toBe('ta');
+      expect(tamilChallenge.body.phrase).toContain('என் குறியீடு');
+      expect(tamilChallenge.body.challengeId).toBe(challenge.body.challengeId);
+
+      const invalidChallenge = await request(app)
+        .post('/api/verification/submission')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({
+          challengeId: '00000000-0000-4000-8000-000000000000',
+          audioBase64: 'a'.repeat(1_000),
+          mimeType: 'audio/webm',
+        });
+      expect(invalidChallenge.status).toBe(400);
+
+      const audio = Buffer.alloc(4_096, 0);
+      Buffer.from([0x1a, 0x45, 0xdf, 0xa3]).copy(audio);
+      const submission = await request(app)
+        .post('/api/verification/submission')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({
+          challengeId: tamilChallenge.body.challengeId,
+          audioBase64: audio.toString('base64'),
+          mimeType: 'audio/webm',
+        });
+      expect(submission.status).toBe(201);
+      expect(submission.body.status).toBe('pending');
+      expect(
+        dataStore.getUserById(registration.body.user.id)?.femaleVerificationStatus,
+      ).toBe('pending');
+
+      const reusedChallenge = await request(app)
+        .post('/api/verification/submission')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({
+          challengeId: tamilChallenge.body.challengeId,
+          audioBase64: audio.toString('base64'),
+          mimeType: 'audio/webm',
+        });
+      expect(reusedChallenge.status).toBe(409);
+
+      const ownerLogin = await request(app)
+        .post('/api/auth/login')
+        .send({
+          identifier: 'zylos@gmail.com',
+          password: '1234567890',
+        });
+      expect(ownerLogin.status).toBe(200);
+      const ownerToken = ownerLogin.body.token as string;
+      const pending = await request(app)
+        .get('/api/verification/pending')
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(pending.status).toBe(200);
+      expect(pending.body.submissions).toHaveLength(1);
+      expect(pending.body.submissions[0].audioBase64).toBe(audio.toString('base64'));
+
+      const submissionId = pending.body.submissions[0].id as string;
+      const selfReview = await request(app)
+        .post(`/api/verification/${submissionId}/review`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ decision: 'approve' });
+      expect(selfReview.status).toBe(403);
+
+      const reviewed = await request(app)
+        .post(`/api/verification/${submissionId}/review`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ decision: 'approve', note: 'Challenge completed.' });
+      expect(reviewed.status).toBe(200);
+      expect(reviewed.body.status).toBe('verified');
+      expect(reviewed.body.submission).not.toHaveProperty('audioBase64');
+
+      const status = await request(app)
+        .get('/api/verification/me')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(status.body.status).toBe('verified');
+      expect(
+        dataStore
+          .listPendingFemaleVoiceVerificationSubmissions()
+          .some((item) => item.id === submissionId),
+      ).toBe(false);
+    });
+  });
+
   it('seeds a DJ account and DJ Main Lounge messages', () => {
     const djUser = createSeedUsers().find((user) => user.id === 'usr_dj_test');
     const djMessages = createSeedPublicMessages(createSeedUsers()).filter(

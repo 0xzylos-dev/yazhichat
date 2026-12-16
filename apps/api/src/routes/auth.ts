@@ -275,6 +275,9 @@ export function createAuthRouter(io: Server): Router {
       tagline: 'Just arrived',
       ageRange: parsed.data.ageRange,
       gender: parsed.data.gender,
+      ...(parsed.data.gender === 'WOMAN'
+        ? { femaleVerificationStatus: 'unverified' as const }
+        : {}),
       accentColor: '#a991ff',
       rewardTier: 'BRONZE',
       gold: 50,

@@ -75,6 +75,59 @@ export interface AvatarCrop {
 export type AgeRange = '18-24' | '25-34' | '35-44' | '45-49' | '50+';
 export type GenderIdentity =
   'WOMAN' | 'MAN' | 'NON_BINARY' | 'SELF_DESCRIBED' | 'PREFER_NOT_TO_SAY';
+export type FemaleVerificationStatus = 'unverified' | 'pending' | 'verified';
+export type FemaleVerificationLanguage = 'en' | 'ta';
+
+export interface FemaleVerificationChallenge {
+  id: string;
+  text: string;
+  expiresAt: string;
+  language?: FemaleVerificationLanguage;
+}
+
+export interface FemaleVoiceVerificationSubmission {
+  id: string;
+  userId: string;
+  username: string;
+  challengeId: string;
+  challengeText: string;
+  audioBase64?: string;
+  mimeType: string;
+  status: 'pending' | 'approved' | 'rejected';
+  submittedAt: string;
+  reviewedAt?: string;
+  reviewerId?: string;
+  reviewerUsername?: string;
+  reviewNote?: string;
+}
+
+export const STAFF_APPLICATION_ROLES = [
+  'ADMIN',
+  'MODERATOR',
+  'PATROL',
+  'RJ',
+  'DJ',
+] as const;
+export type StaffApplicationRole = (typeof STAFF_APPLICATION_ROLES)[number];
+export type StaffApplicationVacancies = Record<StaffApplicationRole, number>;
+
+export interface StaffApplicationSubmission {
+  id: string;
+  userId: string;
+  username: string;
+  role: StaffApplicationRole;
+  audioId: string;
+  audioKey: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSeconds: number;
+  status: 'pending' | 'green_zone' | 'waiting_list' | 'approved' | 'rejected';
+  submittedAt: string;
+  reviewedAt?: string;
+  reviewerId?: string;
+  reviewerUsername?: string;
+  reviewNote?: string;
+}
 export type RelationshipStatus =
   | 'SINGLE'
   | 'IN_A_RELATIONSHIP'
@@ -304,6 +357,12 @@ export interface UserRecord {
   tagline: string;
   ageRange?: AgeRange;
   gender?: GenderIdentity;
+  femaleVerificationStatus?: FemaleVerificationStatus;
+  femaleVerificationSubmittedAt?: string;
+  femaleVerificationReviewedAt?: string;
+  femaleVerificationReviewNote?: string;
+  femaleVerificationChallenge?: FemaleVerificationChallenge;
+  femaleVerificationLastChallengeAt?: string;
   relationship?: RelationshipStatus;
   country?: string;
   language?: string;
@@ -481,8 +540,7 @@ export const CHAT_TEXT_APPEARANCE_VALUES = [
   'uppercase',
 ] as const;
 
-export type ChatTextAppearance =
-  (typeof CHAT_TEXT_APPEARANCE_VALUES)[number];
+export type ChatTextAppearance = (typeof CHAT_TEXT_APPEARANCE_VALUES)[number];
 
 export interface ChatDisplayPreferences {
   usernameColor: string;
@@ -523,24 +581,22 @@ export function getPublicChatDisplayPreferences(
     usernameAppearance:
       preferences?.loungeUsernameAppearance ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameAppearance,
-    usernameGradientScale:
-      Math.max(
-        50,
-        Math.min(
-          150,
-          preferences?.loungeUsernameGradientScale ??
-            DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientScale,
-        ),
+    usernameGradientScale: Math.max(
+      50,
+      Math.min(
+        150,
+        preferences?.loungeUsernameGradientScale ??
+          DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientScale,
       ),
-    usernameGradientColorSpacing:
-      Math.max(
-        100,
-        Math.min(
-          250,
-          preferences?.loungeUsernameGradientColorSpacing ??
-            DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientColorSpacing,
-        ),
+    ),
+    usernameGradientColorSpacing: Math.max(
+      100,
+      Math.min(
+        250,
+        preferences?.loungeUsernameGradientColorSpacing ??
+          DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameGradientColorSpacing,
       ),
+    ),
     messageColor:
       preferences?.loungeMessageColor ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
@@ -550,24 +606,22 @@ export function getPublicChatDisplayPreferences(
     messageAppearance:
       preferences?.loungeMessageAppearance ??
       DEFAULT_CHAT_DISPLAY_PREFERENCES.messageAppearance,
-    messageGradientScale:
-      Math.max(
-        50,
-        Math.min(
-          150,
-          preferences?.loungeMessageGradientScale ??
-            DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientScale,
-        ),
+    messageGradientScale: Math.max(
+      50,
+      Math.min(
+        150,
+        preferences?.loungeMessageGradientScale ??
+          DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientScale,
       ),
-    messageGradientColorSpacing:
-      Math.max(
-        100,
-        Math.min(
-          250,
-          preferences?.loungeMessageGradientColorSpacing ??
-            DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientColorSpacing,
-        ),
+    ),
+    messageGradientColorSpacing: Math.max(
+      100,
+      Math.min(
+        250,
+        preferences?.loungeMessageGradientColorSpacing ??
+          DEFAULT_CHAT_DISPLAY_PREFERENCES.messageGradientColorSpacing,
       ),
+    ),
   };
 }
 
@@ -589,6 +643,7 @@ export interface PublicUserSummary {
   tagline: string;
   ageRange?: AgeRange;
   gender?: GenderIdentity;
+  femaleVerificationStatus?: FemaleVerificationStatus;
   relationship?: RelationshipStatus;
   country?: string;
   language?: string;
@@ -717,6 +772,7 @@ export interface OnlineUserPresence {
   username: string;
   role: Role;
   gender?: GenderIdentity;
+  femaleVerificationStatus?: FemaleVerificationStatus;
   rewardTier: RewardTier;
   avatarUrl: string;
   avatarCrop?: AvatarCrop;
@@ -869,6 +925,8 @@ export interface SiteSettingsData {
   allowExternalMediaUrls: boolean;
   allowYouTubeEmbeds: boolean;
   maintenanceMode: boolean;
+  staffApplicationsEnabled: boolean;
+  staffApplicationVacancies: StaffApplicationVacancies;
 }
 
 export interface FmRadioStation {

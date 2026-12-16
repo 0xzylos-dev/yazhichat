@@ -55,10 +55,7 @@ export function readTemporaryAccessInfo(): TemporaryAccessInfo | null {
     const saved = localStorage.getItem(TEMPORARY_ACCESS_STORAGE_KEY);
     if (!saved) return null;
     const access = JSON.parse(saved) as TemporaryAccessInfo;
-    if (
-      access.kind === 'underage_ban' &&
-      typeof access.reason === 'string'
-    ) {
+    if (access.kind === 'underage_ban' && typeof access.reason === 'string') {
       return access;
     }
     if (
@@ -151,6 +148,22 @@ export async function apiUpload<T>(
     );
   }
   return data as T;
+}
+
+export async function apiDownload(path: string, token: string): Promise<Blob> {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    const data = (await response.json().catch(() => ({}))) as ApiErrorData;
+    throw new ApiError(
+      data.error ?? `Download failed (${response.status})`,
+      response.status,
+      data,
+    );
+  }
+  return response.blob();
 }
 
 export async function putFileToPresignedR2(

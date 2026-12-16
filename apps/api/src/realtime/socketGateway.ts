@@ -168,6 +168,11 @@ export function attachSocketGateway(io: Server): void {
           username: durableUser?.username ?? session.username,
           role: durableUser?.role ?? session.role,
           gender: durableUser?.gender ?? session.gender,
+          femaleVerificationStatus:
+            durableUser?.gender === 'WOMAN' &&
+            durableUser.profilePrivacy?.showGender !== false
+              ? (durableUser.femaleVerificationStatus ?? 'unverified')
+              : undefined,
           rewardTier: durableUser?.rewardTier ?? 'BRONZE',
           avatarUrl: durableUser?.avatarUrl ?? '',
           avatarCrop: durableUser?.avatarCrop,
@@ -254,6 +259,11 @@ export function attachSocketGateway(io: Server): void {
           username: durableUser?.username ?? session.username,
           role: durableUser?.role ?? session.role,
           gender: durableUser?.gender ?? session.gender,
+          femaleVerificationStatus:
+            durableUser?.gender === 'WOMAN' &&
+            durableUser.profilePrivacy?.showGender !== false
+              ? (durableUser.femaleVerificationStatus ?? 'unverified')
+              : undefined,
           rewardTier: durableUser?.rewardTier ?? 'BRONZE',
           avatarUrl: durableUser?.avatarUrl ?? '',
           avatarCrop: durableUser?.avatarCrop,

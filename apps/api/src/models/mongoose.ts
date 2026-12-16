@@ -111,6 +111,20 @@ const UserSchema = new Schema(
         'PREFER_NOT_TO_SAY',
       ],
     },
+    femaleVerificationStatus: {
+      type: String,
+      enum: ['unverified', 'pending', 'verified'],
+    },
+    femaleVerificationSubmittedAt: { type: String },
+    femaleVerificationReviewedAt: { type: String },
+    femaleVerificationReviewNote: { type: String, maxlength: 500 },
+    femaleVerificationChallenge: {
+      id: { type: String },
+      text: { type: String, maxlength: 160 },
+      expiresAt: { type: String },
+      language: { type: String, enum: ['en', 'ta'] },
+    },
+    femaleVerificationLastChallengeAt: { type: String },
     accentColor: { type: String, default: '#a991ff' },
     rewardTier: {
       type: String,
@@ -264,6 +278,68 @@ const UserSchema = new Schema(
 );
 UserSchema.index({ status: 1, role: 1 });
 
+const FemaleVoiceVerificationSubmissionSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    userId: { type: String, required: true, index: true },
+    username: { type: String, required: true },
+    challengeId: { type: String, required: true },
+    challengeText: { type: String, required: true },
+    audioBase64: { type: String, maxlength: 350_000 },
+    mimeType: { type: String, required: true },
+    status: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected'],
+      required: true,
+    },
+    submittedAt: { type: String, required: true },
+    reviewedAt: { type: String },
+    reviewerId: { type: String },
+    reviewerUsername: { type: String },
+    reviewNote: { type: String, maxlength: 500 },
+  },
+  { versionKey: false },
+);
+FemaleVoiceVerificationSubmissionSchema.index(
+  { userId: 1, status: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: 'pending' },
+  },
+);
+FemaleVoiceVerificationSubmissionSchema.index({ status: 1, submittedAt: 1 });
+
+const StaffApplicationSubmissionSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    userId: { type: String, required: true, unique: true },
+    username: { type: String, required: true },
+    role: {
+      type: String,
+      enum: ['ADMIN', 'MODERATOR', 'PATROL', 'RJ', 'DJ'],
+      required: true,
+    },
+    audioId: { type: String, required: true },
+    audioKey: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    sizeBytes: { type: Number, required: true },
+    durationSeconds: { type: Number, required: true },
+    status: {
+      type: String,
+      enum: ['pending', 'green_zone', 'waiting_list', 'approved', 'rejected'],
+      required: true,
+      default: 'pending',
+      index: true,
+    },
+    submittedAt: { type: String, required: true, index: true },
+    reviewedAt: { type: String },
+    reviewerId: { type: String },
+    reviewerUsername: { type: String },
+    reviewNote: { type: String },
+  },
+  { versionKey: false },
+);
+
 const PrivateConversationSchema = new Schema(
   {
     _id: { type: String, required: true },
@@ -302,7 +378,10 @@ PrivateMessageSchema.index({ conversationId: 1, recipientId: 1 });
 PrivateMessageSchema.index({ recipientId: 1, createdAt: 1, readAt: 1 });
 PrivateMessageSchema.index({ recipientId: 1, deliveredAt: 1, createdAt: 1 });
 PrivateMessageSchema.index({ expiresAt: 1, readAt: 1, maximumExpiresAt: 1 });
-PrivateMessageSchema.index({ senderId: 1, clientMessageId: 1 }, { unique: true, sparse: true });
+PrivateMessageSchema.index(
+  { senderId: 1, clientMessageId: 1 },
+  { unique: true, sparse: true },
+);
 
 const PublicMessageSchema = new Schema(
   {
@@ -760,6 +839,14 @@ const RankedPeriodSettlementSchema = new Schema(
 );
 
 export const UserModel = mongoose.model('User', UserSchema);
+export const FemaleVoiceVerificationSubmissionModel = mongoose.model(
+  'FemaleVoiceVerificationSubmission',
+  FemaleVoiceVerificationSubmissionSchema,
+);
+export const StaffApplicationSubmissionModel = mongoose.model(
+  'StaffApplicationSubmission',
+  StaffApplicationSubmissionSchema,
+);
 export const PrivateConversationModel = mongoose.model(
   'PrivateConversation',
   PrivateConversationSchema,

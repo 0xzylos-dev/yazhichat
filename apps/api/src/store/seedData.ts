@@ -301,6 +301,14 @@ export const SEED_SITE_SETTINGS: SiteSettingsData = {
   allowExternalMediaUrls: true,
   allowYouTubeEmbeds: true,
   maintenanceMode: false,
+  staffApplicationsEnabled: false,
+  staffApplicationVacancies: {
+    ADMIN: 0,
+    MODERATOR: 0,
+    PATROL: 0,
+    RJ: 0,
+    DJ: 0,
+  },
 };
 
 export const SEED_ACHIEVEMENTS: AchievementDef[] = [

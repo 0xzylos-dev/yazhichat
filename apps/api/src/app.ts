@@ -21,6 +21,8 @@ import { createCommunityRouter } from './routes/community.js';
 import { createLeaderboardsRouter } from './routes/leaderboards.js';
 import { createGiftsRouter } from './routes/gifts.js';
 import { createFmRouter } from './routes/fm.js';
+import { createFemaleVerificationRouter } from './routes/femaleVerification.js';
+import { createStaffApplicationsRouter } from './routes/staffApplications.js';
 import { createModerationRouter } from './routes/moderation.js';
 import { createNotificationsRouter } from './routes/notifications.js';
 import { createPmRouter } from './routes/pm.js';
@@ -186,6 +188,8 @@ export function createApp(io?: Server): Application {
   app.use('/api/notifications', createNotificationsRouter());
   app.use('/api/gifts', createGiftsRouter(socketIo));
   app.use('/api/fm', createFmRouter());
+  app.use('/api/verification', createFemaleVerificationRouter(socketIo));
+  app.use('/api/staff-applications', createStaffApplicationsRouter(socketIo));
   app.use('/api', createLeaderboardsRouter());
   app.use('/api/moderation', createModerationRouter(socketIo));
 

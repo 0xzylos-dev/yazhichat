@@ -15,6 +15,8 @@ export type Role =
   | 'REGISTERED'
   | 'GUEST';
 
+export type FemaleVerificationLanguage = 'en' | 'ta';
+
 export interface AvatarCrop {
   x: number;
   y: number;
@@ -75,6 +77,7 @@ export type RewardTier = 'BRONZE' | 'SILVER' | 'GOLD' | 'PLATINUM' | 'DIAMOND';
 export type AgeRange = '18-24' | '25-34' | '35-44' | '45-49' | '50+';
 export type GenderIdentity =
   'WOMAN' | 'MAN' | 'NON_BINARY' | 'SELF_DESCRIBED' | 'PREFER_NOT_TO_SAY';
+export type FemaleVerificationStatus = 'unverified' | 'pending' | 'verified';
 
 export type AppPage =
   | 'chat'
@@ -252,6 +255,7 @@ export interface PublicUserSummary {
   tagline: string;
   ageRange?: AgeRange;
   gender?: GenderIdentity;
+  femaleVerificationStatus?: FemaleVerificationStatus;
   relationship?:
     | 'SINGLE'
     | 'IN_A_RELATIONSHIP'
@@ -643,22 +647,22 @@ export function getChatTextColorStyle(
     gradientColorList?.split(',').map((color) => color.trim()) ?? [];
   if (gradientColors.length === 0) return { backgroundImage: gradient };
 
-  const rotation = (((getChatGradientRotationDegrees(gradientRotation) / 360) %
-    1) +
-    1) %
-    1;
+  const rotation =
+    (((getChatGradientRotationDegrees(gradientRotation) / 360) % 1) + 1) % 1;
   const gradientStops: string[] = [];
   let position = 0;
   while (position < 1) {
     const colorPosition = (position + rotation) * gradientColors.length;
-    const colorIndex = Math.floor(colorPosition + 1e-10) % gradientColors.length;
+    const colorIndex =
+      Math.floor(colorPosition + 1e-10) % gradientColors.length;
     const nextBoundary =
-      (Math.floor(colorPosition + 1e-10) + 1) /
-        gradientColors.length -
+      (Math.floor(colorPosition + 1e-10) + 1) / gradientColors.length -
       rotation;
     const end = Math.min(
       1,
-      nextBoundary > position ? nextBoundary : position + 1 / gradientColors.length,
+      nextBoundary > position
+        ? nextBoundary
+        : position + 1 / gradientColors.length,
     );
     const startPercent = Number((position * 100).toFixed(4));
     const endPercent = Number((end * 100).toFixed(4));
@@ -739,6 +743,7 @@ export interface OnlineUserPresence {
   username: string;
   role: Role;
   gender?: GenderIdentity;
+  femaleVerificationStatus?: FemaleVerificationStatus;
   rewardTier: RewardTier;
   avatarUrl: string;
   avatarCrop?: AvatarCrop;
@@ -844,7 +849,15 @@ export interface SiteSettingsData {
   allowExternalMediaUrls: boolean;
   allowYouTubeEmbeds: boolean;
   maintenanceMode: boolean;
+  staffApplicationsEnabled: boolean;
+  staffApplicationVacancies: Record<
+    'ADMIN' | 'MODERATOR' | 'PATROL' | 'RJ' | 'DJ',
+    number
+  >;
 }
+
+export type StaffApplicationRole =
+  'ADMIN' | 'MODERATOR' | 'PATROL' | 'RJ' | 'DJ';
 
 export interface StaffRoomMessage {
   id: string;

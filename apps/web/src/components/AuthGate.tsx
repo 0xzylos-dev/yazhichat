@@ -30,7 +30,10 @@ import type {
 } from '../types';
 
 interface AuthGateProps {
-  onAuthenticated: (session: SessionState) => void;
+  onAuthenticated: (
+    session: SessionState,
+    source: 'login' | 'register' | 'guest',
+  ) => void;
   apiOnline: boolean;
 }
 
@@ -383,19 +386,19 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
           method: 'POST',
           body: { identifier, password },
         });
-        onAuthenticated(session);
+        onAuthenticated(session, 'login');
       } else if (mode === 'register') {
         const session = await apiRequest<SessionState>('/api/auth/register', {
           method: 'POST',
           body: { username, email, password, ageRange, gender },
         });
-        onAuthenticated(session);
+        onAuthenticated(session, 'register');
       } else {
         const session = await apiRequest<SessionState>('/api/auth/guest', {
           method: 'POST',
           body: { nickname: guestName, ageRange, gender },
         });
-        onAuthenticated(session);
+        onAuthenticated(session, 'guest');
       }
     } catch (err) {
       const access = getTemporaryAccessInfo(err);

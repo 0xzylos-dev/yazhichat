@@ -20,6 +20,7 @@ import type {
   CommunityFeedReaction,
   FriendRequestRecord,
   FriendshipRecord,
+  FemaleVoiceVerificationSubmission,
   FmRadioStation,
   GiftCatalogItem,
   GiftRecord,
@@ -42,6 +43,7 @@ import type {
   RewardTier,
   Role,
   SiteSettingsData,
+  StaffApplicationSubmission,
   SupportQueryItem,
   SupportQueryReply,
   TierAllowance,
@@ -57,6 +59,7 @@ import {
   CommunityFeedPostModel,
   ConfigSingletonModel,
   FriendRequestModel,
+  FemaleVoiceVerificationSubmissionModel,
   GiftModel,
   FriendshipModel,
   MediaMetadataModel,
@@ -66,6 +69,7 @@ import {
   RankedDailyActivityModel,
   RankedPeriodSettlementModel,
   ReportModel,
+  StaffApplicationSubmissionModel,
   SupportQueryModel,
   UserNotificationModel,
   YouTubeSearchCacheModel,
@@ -407,7 +411,7 @@ function normalizeUser(user: UserRecord): UserRecord {
     mainLoungeReplySounds:
       user.preferences.mainLoungeReplySounds ?? legacySoundEnabled,
   };
-  return {
+  const normalized: UserRecord = {
     ...user,
     preferences,
     profilePrivacy: {
@@ -430,6 +434,17 @@ function normalizeUser(user: UserRecord): UserRecord {
     goldMessageEarnedToday: user.goldMessageEarnedToday ?? 0,
     authVersion: user.authVersion ?? 0,
   };
+  if (normalized.gender === 'WOMAN') {
+    normalized.femaleVerificationStatus ??= 'unverified';
+  } else {
+    delete normalized.femaleVerificationStatus;
+    delete normalized.femaleVerificationSubmittedAt;
+    delete normalized.femaleVerificationReviewedAt;
+    delete normalized.femaleVerificationReviewNote;
+    delete normalized.femaleVerificationChallenge;
+    delete normalized.femaleVerificationLastChallengeAt;
+  }
+  return normalized;
 }
 
 function normalizeYouTubeSearchQuery(query: string): string {
@@ -484,6 +499,10 @@ export function toPublicUser(
     tagline: user.tagline,
     ageRange: isOwner || privacy.showAge ? ageRange : undefined,
     gender: isOwner || privacy.showGender ? user.gender : undefined,
+    femaleVerificationStatus:
+      user.gender === 'WOMAN' && (isOwner || privacy.showGender)
+        ? (user.femaleVerificationStatus ?? 'unverified')
+        : undefined,
     relationship: user.relationship,
     country: isOwner || privacy.showLocation ? user.country : undefined,
     language: isOwner || privacy.showLocation ? user.language : undefined,
@@ -582,6 +601,14 @@ export class DataStore {
   private usersByUsernameLower = new Map<string, UserRecord>();
   private userIdsByInitial = new Map<string, Set<string>>();
   private usersByEmailLower = new Map<string, UserRecord>();
+  private femaleVoiceVerificationSubmissions = new Map<
+    string,
+    FemaleVoiceVerificationSubmission
+  >();
+  private staffApplicationSubmissions = new Map<
+    string,
+    StaffApplicationSubmission
+  >();
   private cachedMentionUsers: Array<{ id: string; username: string }> = [];
   private mentionUsersDirty = true;
   private leaderboardCache = new Map<
@@ -667,6 +694,7 @@ export class DataStore {
     this.youtubeVideos.clear();
     this.youtubeSearchCache.clear();
     this.mainLoungeYouTubePlaylist = [];
+    this.femaleVoiceVerificationSubmissions.clear();
     this.mode =
       useMongo && mongoose.connection.readyState === 1 ? 'mongodb' : 'memory';
 
@@ -979,6 +1007,7 @@ export class DataStore {
 
   private seedMemory(): void {
     const seedUsers = createSeedUsers();
+    this.femaleVoiceVerificationSubmissions.clear();
     this.users = new Map(
       seedUsers.map((user) => [user.id, normalizeUser(user)]),
     );
@@ -1004,6 +1033,7 @@ export class DataStore {
     this.communityFeedPosts = [];
     this.supportQueries.clear();
     this.userNotifications.clear();
+    this.staffApplicationSubmissions.clear();
     this.gifts = [];
     this.goldSpentByUser = new Map();
     this.giftsReceivedByUser = new Map();
@@ -1256,6 +1286,28 @@ export class DataStore {
       RankedPeriodSettlementModel.find().lean(),
       ConfigSingletonModel.find().lean(),
     ]);
+    const femaleVerificationDocs =
+      await FemaleVoiceVerificationSubmissionModel.find().lean();
+    this.femaleVoiceVerificationSubmissions = new Map(
+      femaleVerificationDocs.map((doc) => {
+        const submission = {
+          ...doc,
+          id: String(doc._id),
+        } as unknown as FemaleVoiceVerificationSubmission;
+        return [submission.id, submission];
+      }),
+    );
+    const staffApplicationDocs =
+      await StaffApplicationSubmissionModel.find().lean();
+    this.staffApplicationSubmissions = new Map(
+      staffApplicationDocs.map((doc) => {
+        const submission = {
+          ...doc,
+          id: String(doc._id),
+        } as unknown as StaffApplicationSubmission;
+        return [submission.id, submission];
+      }),
+    );
 
     this.goldSpentByUser = new Map(
       goldSpendDocs.map((doc) => [String(doc._id), doc.totalSpent]),
@@ -1426,8 +1478,18 @@ export class DataStore {
 
     const rcPayload = singletonsById.get('rewardConfig');
     if (rcPayload) this.rewardConfig = rcPayload as RewardConfigData;
-    const ssPayload = singletonsById.get('siteSettings');
-    if (ssPayload) this.siteSettings = ssPayload as SiteSettingsData;
+    const ssPayload = singletonsById.get('siteSettings') as
+      Partial<SiteSettingsData> | undefined;
+    if (ssPayload) {
+      this.siteSettings = {
+        ...SEED_SITE_SETTINGS,
+        ...ssPayload,
+        staffApplicationVacancies: {
+          ...SEED_SITE_SETTINGS.staffApplicationVacancies,
+          ...ssPayload.staffApplicationVacancies,
+        },
+      };
+    }
     const fmPayload = singletonsById.get('fmRadioStation');
     if (fmPayload) this.fmRadioStation = fmPayload as FmRadioStation;
 
@@ -2447,6 +2509,256 @@ export class DataStore {
 
   listUsers(): UserRecord[] {
     return Array.from(this.users.values());
+  }
+
+  async createStaffApplicationSubmission(
+    submission: Omit<
+      StaffApplicationSubmission,
+      'id' | 'username' | 'status' | 'submittedAt'
+    >,
+  ): Promise<StaffApplicationSubmission> {
+    const user = this.users.get(submission.userId);
+    if (!user) {
+      throw new Error('A registered account is required');
+    }
+
+    const settings = this.getSiteSettings();
+    if (!settings.staffApplicationsEnabled) {
+      throw new Error('Staff applications are currently closed');
+    }
+    if (settings.staffApplicationVacancies[submission.role] <= 0) {
+      throw new Error('There are no vacancies for this role');
+    }
+    if (
+      Array.from(this.staffApplicationSubmissions.values()).some(
+        (existing) => existing.userId === submission.userId,
+      )
+    ) {
+      throw new Error('You already have an application awaiting review');
+    }
+
+    const created: StaffApplicationSubmission = {
+      ...submission,
+      id: randomUUID(),
+      username: user.username,
+      status: 'pending',
+      submittedAt: new Date().toISOString(),
+    };
+    this.staffApplicationSubmissions.set(created.id, created);
+    try {
+      if (this.mode === 'mongodb') {
+        await StaffApplicationSubmissionModel.create({
+          ...created,
+          _id: created.id,
+        });
+      }
+    } catch (error) {
+      this.staffApplicationSubmissions.delete(created.id);
+      throw error;
+    }
+    return created;
+  }
+
+  listStaffApplicationSubmissions(): StaffApplicationSubmission[] {
+    return Array.from(this.staffApplicationSubmissions.values()).sort(
+      (left, right) =>
+        Date.parse(right.submittedAt) - Date.parse(left.submittedAt),
+    );
+  }
+
+  getStaffApplicationSubmission(
+    id: string,
+  ): StaffApplicationSubmission | undefined {
+    return this.staffApplicationSubmissions.get(id);
+  }
+
+  async reviewStaffApplicationSubmission(
+    id: string,
+    decision: 'green_zone' | 'waiting_list' | 'rejected',
+    reviewerId: string,
+    reviewerUsername: string,
+    reviewNote: string,
+  ): Promise<StaffApplicationSubmission | undefined> {
+    const submission = this.staffApplicationSubmissions.get(id);
+    if (
+      !submission ||
+      !['pending', 'green_zone', 'waiting_list'].includes(submission.status)
+    ) {
+      return undefined;
+    }
+    const updated: StaffApplicationSubmission = {
+      ...submission,
+      status: decision,
+      reviewedAt: new Date().toISOString(),
+      reviewerId,
+      reviewerUsername,
+      reviewNote,
+    };
+    if (this.mode === 'mongodb') {
+      const result = await StaffApplicationSubmissionModel.updateOne(
+        { _id: id, status: { $in: ['pending', 'green_zone', 'waiting_list'] } },
+        { $set: updated },
+      );
+      if (result.modifiedCount !== 1) return undefined;
+    }
+    this.staffApplicationSubmissions.set(id, updated);
+    return updated;
+  }
+
+  async deleteStaffApplicationSubmission(id: string): Promise<boolean> {
+    if (!this.staffApplicationSubmissions.has(id)) return false;
+    if (this.mode === 'mongodb') {
+      const result = await StaffApplicationSubmissionModel.deleteOne({
+        _id: id,
+      });
+      if (result.deletedCount !== 1) return false;
+    }
+    this.staffApplicationSubmissions.delete(id);
+    return true;
+  }
+
+  async createFemaleVoiceVerificationSubmission(
+    submission: Omit<
+      FemaleVoiceVerificationSubmission,
+      'id' | 'status' | 'submittedAt'
+    >,
+  ): Promise<FemaleVoiceVerificationSubmission> {
+    const user = this.users.get(submission.userId);
+    if (!user || user.gender !== 'WOMAN') {
+      throw new Error('Only woman-identified registered accounts can submit');
+    }
+    if (
+      user.femaleVerificationStatus === 'verified' ||
+      user.femaleVerificationStatus === 'pending'
+    ) {
+      throw new Error('This account cannot submit a verification right now');
+    }
+    if (
+      Array.from(this.femaleVoiceVerificationSubmissions.values()).some(
+        (existing) =>
+          existing.userId === submission.userId &&
+          existing.status === 'pending',
+      )
+    ) {
+      throw new Error('A voice verification is already pending');
+    }
+
+    const created: FemaleVoiceVerificationSubmission = {
+      ...submission,
+      id: `fvr_${randomUUID()}`,
+      status: 'pending',
+      submittedAt: new Date().toISOString(),
+    };
+    const priorStatus = user.femaleVerificationStatus ?? 'unverified';
+    const priorSubmittedAt = user.femaleVerificationSubmittedAt;
+    const priorChallenge = user.femaleVerificationChallenge;
+    this.femaleVoiceVerificationSubmissions.set(created.id, created);
+    user.femaleVerificationStatus = 'pending';
+    user.femaleVerificationSubmittedAt = created.submittedAt;
+    delete user.femaleVerificationChallenge;
+    try {
+      if (this.mode === 'mongodb') {
+        await FemaleVoiceVerificationSubmissionModel.create({
+          ...created,
+          _id: created.id,
+        });
+      }
+      await this.persistUser(user);
+    } catch (error) {
+      this.femaleVoiceVerificationSubmissions.delete(created.id);
+      if (this.mode === 'mongodb') {
+        await FemaleVoiceVerificationSubmissionModel.deleteOne({
+          _id: created.id,
+        });
+      }
+      user.femaleVerificationStatus = priorStatus;
+      if (priorSubmittedAt) {
+        user.femaleVerificationSubmittedAt = priorSubmittedAt;
+      } else {
+        delete user.femaleVerificationSubmittedAt;
+      }
+      if (priorChallenge) {
+        user.femaleVerificationChallenge = priorChallenge;
+      }
+      await this.persistUser(user);
+      throw error;
+    }
+    return structuredClone(created);
+  }
+
+  listPendingFemaleVoiceVerificationSubmissions(): FemaleVoiceVerificationSubmission[] {
+    return Array.from(this.femaleVoiceVerificationSubmissions.values())
+      .filter((submission) => submission.status === 'pending')
+      .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
+      .map((submission) => structuredClone(submission));
+  }
+
+  async reviewFemaleVoiceVerificationSubmission(
+    submissionId: string,
+    reviewerId: string,
+    reviewerUsername: string,
+    approved: boolean,
+    reviewNote: string,
+  ): Promise<FemaleVoiceVerificationSubmission | null> {
+    const submission =
+      this.femaleVoiceVerificationSubmissions.get(submissionId);
+    if (!submission || submission.status !== 'pending') return null;
+    const user = this.users.get(submission.userId);
+    if (!user || user.gender !== 'WOMAN') return null;
+
+    const reviewedAt = new Date().toISOString();
+    const reviewed: FemaleVoiceVerificationSubmission = {
+      ...submission,
+      status: approved ? 'approved' : 'rejected',
+      reviewedAt,
+      reviewerId,
+      reviewerUsername,
+      reviewNote,
+    };
+    delete reviewed.audioBase64;
+
+    if (this.mode === 'mongodb') {
+      const result = await FemaleVoiceVerificationSubmissionModel.updateOne(
+        { _id: submissionId, status: 'pending' },
+        {
+          $set: {
+            status: reviewed.status,
+            reviewedAt,
+            reviewerId,
+            reviewerUsername,
+            reviewNote,
+          },
+          $unset: { audioBase64: 1 },
+        },
+      );
+      if (result.matchedCount === 0) return null;
+    }
+    this.femaleVoiceVerificationSubmissions.set(submissionId, reviewed);
+    await this.updateUser(submission.userId, (current) => {
+      current.femaleVerificationStatus = approved ? 'verified' : 'unverified';
+      current.femaleVerificationReviewedAt = reviewedAt;
+      current.femaleVerificationReviewNote = reviewNote;
+      delete current.femaleVerificationChallenge;
+    });
+    return structuredClone(reviewed);
+  }
+
+  async clearPendingFemaleVoiceVerification(userId: string): Promise<void> {
+    const pending = Array.from(
+      this.femaleVoiceVerificationSubmissions.values(),
+    ).filter(
+      (submission) =>
+        submission.userId === userId && submission.status === 'pending',
+    );
+    for (const submission of pending) {
+      this.femaleVoiceVerificationSubmissions.delete(submission.id);
+      if (this.mode === 'mongodb') {
+        await FemaleVoiceVerificationSubmissionModel.deleteOne({
+          _id: submission.id,
+          status: 'pending',
+        });
+      }
+    }
   }
 
   searchUsers(

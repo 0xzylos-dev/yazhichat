@@ -1,8 +1,17 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -77,6 +86,60 @@ const profileBgmExtensions = {
 } as const;
 export type ProfileBgmMimeType = keyof typeof profileBgmExtensions;
 const localProfileBgmDirectory = join(process.cwd(), 'uploads', 'profile-bgm');
+const localStaffApplicationDirectory = join(
+  process.cwd(),
+  'uploads',
+  'private',
+  'staff-applications',
+);
+const privateAudioHeader = Buffer.from('YSA1');
+
+function getPrivateAudioEncryptionKey(): Buffer {
+  return createHash('sha256')
+    .update(config.SESSION_SECRET)
+    .update('\0staff-application-audio')
+    .digest();
+}
+
+function encryptPrivateStaffApplicationAudio(buffer: Buffer): Buffer {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv(
+    'aes-256-gcm',
+    getPrivateAudioEncryptionKey(),
+    iv,
+  );
+  const encrypted = Buffer.concat([cipher.update(buffer), cipher.final()]);
+  return Buffer.concat([
+    privateAudioHeader,
+    iv,
+    cipher.getAuthTag(),
+    encrypted,
+  ]);
+}
+
+function decryptPrivateStaffApplicationAudio(buffer: Buffer): Buffer {
+  if (
+    buffer.length < privateAudioHeader.length + 12 + 16 ||
+    !buffer.subarray(0, privateAudioHeader.length).equals(privateAudioHeader)
+  ) {
+    throw new Error(
+      'Stored staff application audio is not valid encrypted data',
+    );
+  }
+  const ivStart = privateAudioHeader.length;
+  const tagStart = ivStart + 12;
+  const encryptedStart = tagStart + 16;
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    getPrivateAudioEncryptionKey(),
+    buffer.subarray(ivStart, tagStart),
+  );
+  decipher.setAuthTag(buffer.subarray(tagStart, encryptedStart));
+  return Buffer.concat([
+    decipher.update(buffer.subarray(encryptedStart)),
+    decipher.final(),
+  ]);
+}
 
 export function normalizeProfileBgmMimeType(value: string): string {
   const normalized = value.toLowerCase().split(';', 1)[0]?.trim() ?? '';
@@ -176,6 +239,103 @@ export async function readLocalProfileBgm(
 ): Promise<Buffer> {
   return readFile(
     join(localProfileBgmDirectory, `${id}.${profileBgmExtensions[mimeType]}`),
+  );
+}
+
+export async function storePrivateStaffApplicationAudio(
+  buffer: Buffer,
+  mimeType: ProfileBgmMimeType,
+): Promise<{ id: string; objectKey: string }> {
+  const id = randomUUID();
+  const objectKey = `private/staff-applications/${id}.${profileBgmExtensions[mimeType]}`;
+  const encryptedBuffer = encryptPrivateStaffApplicationAudio(buffer);
+
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+        Body: encryptedBuffer,
+        ContentType: 'application/octet-stream',
+      }),
+    );
+    return { id, objectKey };
+  }
+
+  if (config.NODE_ENV === 'production') {
+    throw new Error(
+      'Staff application audio requires private Cloudflare R2 storage in production',
+    );
+  }
+
+  await mkdir(localStaffApplicationDirectory, { recursive: true });
+  await writeFile(
+    join(
+      localStaffApplicationDirectory,
+      `${id}.${profileBgmExtensions[mimeType]}`,
+    ),
+    encryptedBuffer,
+    { flag: 'wx' },
+  );
+  return { id, objectKey };
+}
+
+export async function readPrivateStaffApplicationAudio(
+  id: string,
+  objectKey: string,
+  mimeType: ProfileBgmMimeType,
+): Promise<Buffer> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    throw new Error('Invalid staff application audio id');
+  }
+
+  if (r2Client && config.R2_BUCKET_NAME) {
+    const result = await r2Client.send(
+      new GetObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+      }),
+    );
+    if (!result.Body) throw new Error('Staff application audio is unavailable');
+    return decryptPrivateStaffApplicationAudio(
+      Buffer.from(await result.Body.transformToByteArray()),
+    );
+  }
+
+  return decryptPrivateStaffApplicationAudio(
+    await readFile(
+      join(
+        localStaffApplicationDirectory,
+        `${id}.${profileBgmExtensions[mimeType]}`,
+      ),
+    ),
+  );
+}
+
+export async function deletePrivateStaffApplicationAudio(
+  id: string,
+  objectKey: string,
+  mimeType: ProfileBgmMimeType,
+): Promise<void> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    throw new Error('Invalid staff application audio id');
+  }
+
+  if (r2Client && config.R2_BUCKET_NAME) {
+    await r2Client.send(
+      new DeleteObjectCommand({
+        Bucket: config.R2_BUCKET_NAME,
+        Key: objectKey,
+      }),
+    );
+    return;
+  }
+
+  await unlink(
+    join(
+      localStaffApplicationDirectory,
+      `${id}.${profileBgmExtensions[mimeType]}`,
+    ),
   );
 }
 
@@ -665,11 +825,7 @@ export async function deleteStoredPublicImage(
 }
 
 export type PresignedUploadScope =
-  | 'public_chat'
-  | 'community_feed'
-  | 'avatar'
-  | 'profile_background'
-  | 'bgm';
+  'public_chat' | 'community_feed' | 'avatar' | 'profile_background' | 'bgm';
 
 export interface PresignedUploadTokenPayload {
   id: string;

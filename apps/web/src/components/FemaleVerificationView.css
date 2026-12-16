@@ -1,0 +1,358 @@
+.female-verification-view {
+  display: grid;
+  gap: 18px;
+  padding: 18px;
+  color: var(--text-primary);
+}
+
+.nav-drawer-page-content > .female-verification-view {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.female-verification-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+}
+
+.female-verification-header-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.female-verification-header .female-verification-language-toggle {
+  flex: 0 0 auto;
+}
+
+.female-verification-header-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  border: 1px solid rgb(71 118 181 / 16%);
+  border-radius: 14px;
+  background: #edf5ff;
+  color: #4776b5;
+}
+
+.female-verification-eyebrow {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.female-verification-header h2,
+.female-verification-review-heading h3 {
+  margin: 4px 0 5px;
+  font-family: var(--font-display);
+  font-size: 19px;
+  line-height: 1.25;
+}
+
+.female-verification-header p {
+  max-width: 700px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.female-verification-card,
+.female-verification-review-card,
+.female-verification-empty {
+  display: grid;
+  gap: 14px;
+  padding: 17px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 17px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+.female-verification-status {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  color: #b45309;
+}
+
+.female-verification-status.is-verified {
+  color: #07866d;
+}
+
+.female-verification-status.is-pending {
+  color: #4776b5;
+}
+
+.female-verification-status > div {
+  display: grid;
+  gap: 3px;
+}
+
+.female-verification-status strong {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.female-verification-status span,
+.female-verification-privacy,
+.female-verification-review-guidance {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.female-verification-privacy,
+.female-verification-review-guidance {
+  margin: 0;
+}
+
+.female-verification-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.female-verification-consent input {
+  flex: 0 0 auto;
+  margin: 2px 0 0;
+  accent-color: #4776b5;
+}
+
+.female-verification-review-note {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.female-verification-warning {
+  margin: 0;
+  padding: 11px 12px;
+  border-left: 3px solid #dc2626;
+  border-radius: 0 10px 10px 0;
+  background: #fff1f2;
+  color: #b4232f;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.female-verification-primary,
+.female-verification-secondary,
+.female-verification-approve,
+.female-verification-reject,
+.female-verification-refresh {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 750;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.female-verification-primary {
+  justify-self: start;
+  background: #4776b5;
+  color: white;
+}
+
+.female-verification-primary:hover {
+  background: #355f97;
+}
+
+.female-verification-primary:disabled,
+.female-verification-secondary:disabled,
+.female-verification-approve:disabled,
+.female-verification-reject:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.female-verification-primary.is-recording {
+  background: #c62838;
+}
+
+.female-verification-secondary {
+  border-color: var(--border-strong);
+  background: white;
+  color: var(--text-secondary);
+}
+
+.female-verification-challenge {
+  display: grid;
+  gap: 12px;
+}
+
+.female-verification-phrase {
+  display: grid;
+  gap: 8px;
+  padding: 13px;
+  border: 1px dashed rgb(71 118 181 / 34%);
+  border-radius: 12px;
+  background: #f7faff;
+}
+
+.female-verification-phrase span,
+.female-verification-phrase small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.female-verification-phrase strong {
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.female-verification-actions,
+.female-verification-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.female-verification-error {
+  margin: 0;
+  color: #b4232f;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.female-verification-review-section {
+  display: grid;
+  gap: 13px;
+}
+
+.female-verification-review-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.female-verification-review-heading h3 {
+  margin-bottom: 0;
+}
+
+.female-verification-refresh {
+  width: 38px;
+  min-width: 38px;
+  padding: 0;
+  border-color: var(--border-strong);
+  background: white;
+  color: var(--text-secondary);
+}
+
+.female-verification-review-list {
+  display: grid;
+  gap: 12px;
+}
+
+.female-verification-review-card {
+  gap: 12px;
+  box-shadow: none;
+}
+
+.female-verification-review-user {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.female-verification-review-user strong {
+  font-size: 14px;
+}
+
+.female-verification-review-user time {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.female-verification-review-phrase {
+  padding: 10px;
+  border-radius: 9px;
+  background: #f4f8ff;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.female-verification-review-card audio {
+  width: 100%;
+  min-height: 38px;
+}
+
+.female-verification-note-label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.female-verification-note-label textarea {
+  width: 100%;
+  min-height: 66px;
+  padding: 9px 10px;
+  resize: vertical;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.female-verification-approve {
+  background: #07866d;
+  color: white;
+}
+
+.female-verification-reject {
+  border-color: rgb(198 40 56 / 25%);
+  background: #fff1f2;
+  color: #b4232f;
+}
+
+.female-verification-empty {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 560px) {
+  .female-verification-view {
+    padding: 14px;
+  }
+
+  .female-verification-card,
+  .female-verification-review-card {
+    padding: 13px;
+  }
+
+  .female-verification-review-user {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

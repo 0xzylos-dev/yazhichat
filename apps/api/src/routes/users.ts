@@ -978,6 +978,7 @@ export function createUsersRouter(io: Server): Router {
       }
 
       let roleDowngradedFrom: Role | undefined;
+      let genderChanged = false;
       const updated = await dataStore.updateUser(auth.sub, (u) => {
         if (parsed.data.bio !== undefined) u.bio = parsed.data.bio;
         if (parsed.data.tagline !== undefined) u.tagline = parsed.data.tagline;
@@ -989,6 +990,24 @@ export function createUsersRouter(io: Server): Router {
           const previousGender = u.gender;
           if (parsed.data.gender === null) delete u.gender;
           else u.gender = parsed.data.gender;
+          if (previousGender !== u.gender) {
+            genderChanged = true;
+            if (u.gender === 'WOMAN') {
+              u.femaleVerificationStatus = 'unverified';
+              delete u.femaleVerificationSubmittedAt;
+              delete u.femaleVerificationReviewedAt;
+              delete u.femaleVerificationReviewNote;
+              delete u.femaleVerificationChallenge;
+              delete u.femaleVerificationLastChallengeAt;
+            } else {
+              delete u.femaleVerificationStatus;
+              delete u.femaleVerificationSubmittedAt;
+              delete u.femaleVerificationReviewedAt;
+              delete u.femaleVerificationReviewNote;
+              delete u.femaleVerificationChallenge;
+              delete u.femaleVerificationLastChallengeAt;
+            }
+          }
           if (
             previousGender !== u.gender &&
             !isRoleEligibleForGender(u.role, u.gender)
@@ -1061,6 +1080,9 @@ export function createUsersRouter(io: Server): Router {
       if (!updated) {
         res.status(404).json({ error: 'Account not found' });
         return;
+      }
+      if (genderChanged) {
+        await dataStore.clearPendingFemaleVoiceVerification(auth.sub);
       }
 
       publicRoom.updatePresenceUser(updated);

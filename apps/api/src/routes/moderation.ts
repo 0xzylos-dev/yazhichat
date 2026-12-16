@@ -238,6 +238,16 @@ const siteSettingsSchema = z.object({
   allowExternalMediaUrls: z.boolean(),
   allowYouTubeEmbeds: z.boolean(),
   maintenanceMode: z.boolean(),
+  staffApplicationsEnabled: z.boolean().optional(),
+  staffApplicationVacancies: z
+    .object({
+      ADMIN: z.number().int().min(0).max(100),
+      MODERATOR: z.number().int().min(0).max(100),
+      PATROL: z.number().int().min(0).max(100),
+      RJ: z.number().int().min(0).max(100),
+      DJ: z.number().int().min(0).max(100),
+    })
+    .optional(),
 });
 
 const staffRoomSecretSchema = z.object({
@@ -976,9 +986,7 @@ export function createModerationRouter(io: Server): Router {
           { ip: string; location?: string; connectedAt: string }
         >();
         const sockets =
-          typeof io.of === 'function'
-            ? io.of('/').sockets.values()
-            : [];
+          typeof io.of === 'function' ? io.of('/').sockets.values() : [];
         for (const socket of sockets) {
           const socketData = socket.data as {
             session?: { sub: string; isGuest: boolean };
@@ -1998,6 +2006,32 @@ export function createModerationRouter(io: Server): Router {
         return;
       }
 
+      const currentSettings = dataStore.getSiteSettings();
+      const applicationsEnabled =
+        parsed.data.staffApplicationsEnabled ??
+        currentSettings.staffApplicationsEnabled;
+      const applicationVacancies =
+        parsed.data.staffApplicationVacancies ??
+        currentSettings.staffApplicationVacancies;
+      if (
+        auth.role !== 'OWNER' &&
+        (applicationsEnabled !== currentSettings.staffApplicationsEnabled ||
+          Object.keys(applicationVacancies).some(
+            (role) =>
+              applicationVacancies[
+                role as keyof typeof applicationVacancies
+              ] !==
+              currentSettings.staffApplicationVacancies[
+                role as keyof typeof currentSettings.staffApplicationVacancies
+              ],
+          ))
+      ) {
+        res.status(403).json({
+          error: 'Only the owner can change staff application settings',
+        });
+        return;
+      }
+
       if (
         parsed.data.maintenanceMode &&
         !dataStore.getStaffRoomSecretConfig()
@@ -2009,7 +2043,12 @@ export function createModerationRouter(io: Server): Router {
         return;
       }
 
-      const saved = await dataStore.updateSiteSettings(parsed.data);
+      const saved = await dataStore.updateSiteSettings({
+        ...currentSettings,
+        ...parsed.data,
+        staffApplicationsEnabled: applicationsEnabled,
+        staffApplicationVacancies: applicationVacancies,
+      });
       io.emit('room:settings', saved);
       if (saved.maintenanceMode) {
         io.in('public').socketsLeave('public');

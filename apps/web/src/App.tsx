@@ -9,7 +9,9 @@ import {
 } from 'react';
 import {
   Award,
+  BriefcaseBusiness,
   Check,
+  ClipboardList,
   CircleArrowLeft,
   ChevronLeft,
   Coins,
@@ -18,9 +20,11 @@ import {
   Gamepad2,
   Gift,
   Heart,
+  Languages,
   LogOut,
   Megaphone,
   Menu,
+  Mic,
   MessageSquare,
   Plus,
   Settings,
@@ -94,6 +98,16 @@ const RewardsView = lazy(() =>
     default: component,
   })),
 );
+const FemaleVerificationView = lazy(() =>
+  import('./components/FemaleVerificationView').then(
+    ({ FemaleVerificationView: component }) => ({ default: component }),
+  ),
+);
+const StaffApplicationView = lazy(() =>
+  import('./components/StaffApplicationView').then(
+    ({ StaffApplicationView: component }) => ({ default: component }),
+  ),
+);
 const FmRadioPanel = lazy(() =>
   import('./components/FmRadioPanel').then(({ FmRadioPanel: component }) => ({
     default: component,
@@ -138,6 +152,8 @@ import {
 } from './lib/sound';
 import type {
   AppPage,
+  FemaleVerificationLanguage,
+  FemaleVerificationStatus,
   FriendDirectoryResponse,
   GiftRecord,
   ModerationWarningNotification,
@@ -165,6 +181,9 @@ const ChatMediaPlaybackControls = lazy(() =>
 const STORAGE_KEY = 'yazhichat_session_v1';
 const PUBLIC_CACHE_PREFIX = 'yazhichat_public_cache_v1:';
 const NOTIFICATION_STORAGE_PREFIX = 'yazhichat_notifications_v1:';
+const FEMALE_VERIFICATION_SEEN_PREFIX =
+  'yazhichat_female_verification_seen_v1:';
+const STAFF_APPLICATIONS_SEEN_PREFIX = 'yazhichat_staff_applications_seen_v1:';
 const NOTIFICATION_RETENTION_MS = 24 * 60 * 60 * 1000;
 const WELCOME_RULES_SECONDS = 5;
 const ALLOW_EARLY_WELCOME_RULES_DISMISSAL = true;
@@ -206,6 +225,8 @@ const COMMUNITY_RULES = [
 type NotificationKind = 'info' | 'error';
 type NavigationDrawerPage =
   | 'rewards'
+  | 'female-verification'
+  | 'staff-application'
   | 'friends_wall'
   | 'news'
   | 'query-inbox'
@@ -378,6 +399,20 @@ function readNotificationHistory(userId: string): NotificationItem[] {
   }
 }
 
+function getFemaleVerificationSeenKey(
+  userId: string,
+  kind: 'reviewed' | 'pending',
+): string {
+  return `${FEMALE_VERIFICATION_SEEN_PREFIX}${encodeURIComponent(userId)}:${kind}`;
+}
+
+function getStaffApplicationsSeenKey(
+  userId: string,
+  kind: 'navigation' | 'list',
+): string {
+  return `${STAFF_APPLICATIONS_SEEN_PREFIX}${encodeURIComponent(userId)}:${kind}`;
+}
+
 function persistNotificationHistory(
   userId: string,
   items: NotificationItem[],
@@ -429,6 +464,14 @@ const DEFAULT_SITE_SETTINGS: SiteSettingsData = {
   allowExternalMediaUrls: true,
   allowYouTubeEmbeds: true,
   maintenanceMode: false,
+  staffApplicationsEnabled: false,
+  staffApplicationVacancies: {
+    ADMIN: 0,
+    MODERATOR: 0,
+    PATROL: 0,
+    RJ: 0,
+    DJ: 0,
+  },
 };
 
 type HeaderSolidIconName =
@@ -513,6 +556,126 @@ export function App() {
     () => typeof window !== 'undefined' && window.innerWidth >= 980,
   );
   const [allUsers, setAllUsers] = useState<PublicUserSummary[]>([]);
+  const updateFemaleVerificationStatus = useCallback(
+    (userId: string, status: FemaleVerificationStatus) => {
+      setAllUsers((current) =>
+        current.map((user) =>
+          user.id === userId
+            ? { ...user, femaleVerificationStatus: status }
+            : user,
+        ),
+      );
+      setOnlineUsers((current) =>
+        current.map((user) =>
+          user.userId === userId
+            ? { ...user, femaleVerificationStatus: status }
+            : user,
+        ),
+      );
+      setSession((current) => {
+        if (!current || current.user.id !== userId) return current;
+        const next = {
+          ...current,
+          user: { ...current.user, femaleVerificationStatus: status },
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        return next;
+      });
+    },
+    [],
+  );
+  const [femaleVerificationWelcomeOpen, setFemaleVerificationWelcomeOpen] =
+    useState(false);
+  const [femaleVerificationLanguage, setFemaleVerificationLanguage] =
+    useState<FemaleVerificationLanguage>('en');
+  const [femaleVerificationUnread, setFemaleVerificationUnread] =
+    useState(false);
+  const markFemaleVerificationViewed = useCallback(
+    (activity: { reviewedAt?: string; pendingSubmittedAt?: string }) => {
+      const userId = session?.user.id;
+      if (!userId) return;
+      if (activity.reviewedAt) {
+        localStorage.setItem(
+          getFemaleVerificationSeenKey(userId, 'reviewed'),
+          activity.reviewedAt,
+        );
+      }
+      if (activity.pendingSubmittedAt) {
+        localStorage.setItem(
+          getFemaleVerificationSeenKey(userId, 'pending'),
+          activity.pendingSubmittedAt,
+        );
+      }
+      setFemaleVerificationUnread(false);
+    },
+    [session?.user.id],
+  );
+  useEffect(() => {
+    if (!session || session.isGuest) return;
+    let active = true;
+    const userId = session.user.id;
+    const token = session.token;
+    const isReviewer =
+      session.user.role === 'OWNER' || session.user.role === 'ADMIN';
+
+    if (isReviewer) {
+      void apiRequest<{
+        submissions: Array<{ submittedAt: string }>;
+      }>('/api/verification/pending', { token })
+        .then(({ submissions }) => {
+          if (!active) return;
+          const seenAt =
+            localStorage.getItem(
+              getFemaleVerificationSeenKey(userId, 'pending'),
+            ) ?? '';
+          if (submissions.some((item) => item.submittedAt > seenAt)) {
+            setFemaleVerificationUnread(true);
+          }
+        })
+        .catch((error: unknown) =>
+          console.error(
+            'Unable to check pending voice verification activity.',
+            error,
+          ),
+        );
+    }
+
+    if (session.user.gender === 'WOMAN') {
+      void apiRequest<{
+        status: FemaleVerificationStatus;
+        reviewedAt?: string;
+      }>('/api/verification/me', { token })
+        .then((verification) => {
+          if (!active || !verification.reviewedAt) return;
+          const seenAt =
+            localStorage.getItem(
+              getFemaleVerificationSeenKey(userId, 'reviewed'),
+            ) ?? '';
+          if (
+            verification.status !== 'verified' &&
+            verification.reviewedAt > seenAt
+          ) {
+            setFemaleVerificationUnread(true);
+          }
+        })
+        .catch((error: unknown) =>
+          console.error(
+            'Unable to check voice verification review activity.',
+            error,
+          ),
+        );
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [
+    session?.isGuest,
+    session?.token,
+    session?.user.gender,
+    session?.user.id,
+    session?.user.role,
+  ]);
   const [siteSettings, setSiteSettings] = useState<SiteSettingsData>(
     DEFAULT_SITE_SETTINGS,
   );
@@ -533,6 +696,12 @@ export function App() {
   const pmMobileThreadOpenRef = useRef(false);
   const pmReturnToInboxSheetRef = useRef(false);
   const [navExpanded, setNavExpanded] = useState(false);
+  const navExpandedRef = useRef(navExpanded);
+  navExpandedRef.current = navExpanded;
+  const [staffApplicationsUnread, setStaffApplicationsUnread] = useState(false);
+  const [staffApplicationsNew, setStaffApplicationsNew] = useState(false);
+  const latestStaffApplicationAtRef = useRef('');
+  const staffApplicationOwnerIdRef = useRef('');
   const [navDrawerPage, setNavDrawerPage] =
     useState<NavigationDrawerPage | null>(null);
   const navExpandButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -550,6 +719,69 @@ export function App() {
   const welcomeRulesPanelRef = useRef<HTMLElement | null>(null);
   const rulesLogoButtonRef = useRef<HTMLButtonElement | null>(null);
   const navWasExpandedRef = useRef(false);
+  const staffApplicationOwnerId =
+    session && !session.isGuest && session.user.role === 'OWNER'
+      ? session.user.id
+      : null;
+  const staffApplicationOwnerToken = staffApplicationOwnerId
+    ? session?.token
+    : null;
+
+  useEffect(() => {
+    if (!staffApplicationOwnerId || !staffApplicationOwnerToken) {
+      latestStaffApplicationAtRef.current = '';
+      staffApplicationOwnerIdRef.current = '';
+      setStaffApplicationsUnread(false);
+      setStaffApplicationsNew(false);
+      return;
+    }
+
+    let active = true;
+    const userId = staffApplicationOwnerId;
+    const token = staffApplicationOwnerToken;
+    if (staffApplicationOwnerIdRef.current !== userId) {
+      staffApplicationOwnerIdRef.current = userId;
+      latestStaffApplicationAtRef.current = '';
+      setStaffApplicationsUnread(false);
+      setStaffApplicationsNew(false);
+    }
+    void apiRequest<{
+      applications: Array<{ submittedAt: string }>;
+    }>('/api/staff-applications', { token })
+      .then(({ applications }) => {
+        if (!active) return;
+        const latestAt = applications.reduce(
+          (latest, application) =>
+            application.submittedAt > latest ? application.submittedAt : latest,
+          latestStaffApplicationAtRef.current,
+        );
+        latestStaffApplicationAtRef.current = latestAt;
+        const listSeenAt =
+          localStorage.getItem(getStaffApplicationsSeenKey(userId, 'list')) ??
+          '';
+        const navigationSeenAt =
+          localStorage.getItem(
+            getStaffApplicationsSeenKey(userId, 'navigation'),
+          ) ?? '';
+        setStaffApplicationsUnread(latestAt > listSeenAt);
+        if (latestAt > navigationSeenAt && navExpandedRef.current) {
+          localStorage.setItem(
+            getStaffApplicationsSeenKey(userId, 'navigation'),
+            latestAt,
+          );
+          setStaffApplicationsNew(false);
+        } else {
+          setStaffApplicationsNew(latestAt > navigationSeenAt);
+        }
+      })
+      .catch((error: unknown) => {
+        console.error('Unable to check staff application activity.', error);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [staffApplicationOwnerId, staffApplicationOwnerToken]);
   const [reportTargetMsg, setReportTargetMsg] = useState<PublicMessage | null>(
     null,
   );
@@ -848,7 +1080,30 @@ export function App() {
 
   function recordNavigationExpansion() {
     setNavNotificationBaseline({ ...navNotificationCountsRef.current });
+    if (session?.user.role === 'OWNER') {
+      const latestAt = latestStaffApplicationAtRef.current;
+      if (latestAt) {
+        localStorage.setItem(
+          getStaffApplicationsSeenKey(session.user.id, 'navigation'),
+          latestAt,
+        );
+      }
+      setStaffApplicationsNew(false);
+    }
   }
+
+  const markStaffApplicationsViewed = useCallback(
+    (latestAt: string) => {
+      if (session?.user.role !== 'OWNER') return;
+      const seenAtKey = getStaffApplicationsSeenKey(session.user.id, 'list');
+      const previousSeenAt = localStorage.getItem(seenAtKey) ?? '';
+      if (latestAt) localStorage.setItem(seenAtKey, latestAt);
+      setStaffApplicationsUnread(
+        latestStaffApplicationAtRef.current > (latestAt || previousSeenAt),
+      );
+    },
+    [session?.user.id, session?.user.role],
+  );
 
   const openNotification = (notification: NotificationItem) => {
     const openedAt = new Date().toISOString();
@@ -2062,6 +2317,59 @@ export function App() {
         return next;
       });
     });
+    nextSocket.on(
+      'female-verification:status-changed',
+      (update: { userId: string; status: FemaleVerificationStatus }) => {
+        updateFemaleVerificationStatus(update.userId, update.status);
+      },
+    );
+    nextSocket.on(
+      'female-verification:submission-received',
+      (activity: { submittedAt: string }) => {
+        if (session.user.role !== 'OWNER' && session.user.role !== 'ADMIN') {
+          return;
+        }
+        const seenAt =
+          localStorage.getItem(
+            getFemaleVerificationSeenKey(session.user.id, 'pending'),
+          ) ?? '';
+        if (activity.submittedAt > seenAt) {
+          setFemaleVerificationUnread(true);
+        }
+      },
+    );
+    nextSocket.on(
+      'staff-application:received',
+      (activity: { submittedAt: string }) => {
+        if (session.user.role !== 'OWNER') return;
+        if (activity.submittedAt > latestStaffApplicationAtRef.current) {
+          latestStaffApplicationAtRef.current = activity.submittedAt;
+        }
+        setStaffApplicationsUnread(true);
+        const seenAt =
+          localStorage.getItem(
+            getStaffApplicationsSeenKey(session.user.id, 'navigation'),
+          ) ?? '';
+        if (activity.submittedAt > seenAt) {
+          setStaffApplicationsNew(true);
+        }
+      },
+    );
+    nextSocket.on(
+      'female-verification:reviewed',
+      (activity: { status: FemaleVerificationStatus; reviewedAt: string }) => {
+        if (activity.status === 'verified' || session.user.gender !== 'WOMAN') {
+          return;
+        }
+        const seenAt =
+          localStorage.getItem(
+            getFemaleVerificationSeenKey(session.user.id, 'reviewed'),
+          ) ?? '';
+        if (activity.reviewedAt > seenAt) {
+          setFemaleVerificationUnread(true);
+        }
+      },
+    );
     nextSocket.on('presence:left', ({ userId }: { userId: string }) => {
       setOnlineUsers((current) =>
         current.some((item) => item.userId === userId)
@@ -2445,7 +2753,10 @@ export function App() {
     window.requestAnimationFrame(() => rulesLogoButtonRef.current?.focus());
   }
 
-  function handleAuthenticated(nextSession: SessionState) {
+  function handleAuthenticated(
+    nextSession: SessionState,
+    source: 'login' | 'register' | 'guest' = 'login',
+  ) {
     persistTemporaryAccessInfo(null);
     setTemporaryAccess(null);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession));
@@ -2453,6 +2764,7 @@ export function App() {
     notificationItemsRef.current = history;
     setNotifications(history);
     setSession(nextSession);
+    setFemaleVerificationUnread(false);
     setDailyStreakPreviewOpen(false);
     setDailyStreakPopupReason(null);
     setWelcomeSecondsLeft(WELCOME_RULES_SECONDS);
@@ -2460,6 +2772,19 @@ export function App() {
     setNotificationsOpen(false);
     setProfileTargetId(nextSession.user.id);
     setPage('chat');
+    setFemaleVerificationLanguage('en');
+    setFemaleVerificationWelcomeOpen(
+      source === 'register' &&
+        nextSession.user.gender === 'WOMAN' &&
+        nextSession.user.femaleVerificationStatus !== 'verified',
+    );
+  }
+
+  function openFemaleVerificationFromWelcome() {
+    setFemaleVerificationWelcomeOpen(false);
+    setNavDrawerPage('female-verification');
+    recordNavigationExpansion();
+    setNavExpanded(true);
   }
 
   function handleStaffRoomAuthenticated(nextSession: SessionState) {
@@ -2540,6 +2865,7 @@ export function App() {
     stopBgmPlayback();
     localStorage.removeItem(STORAGE_KEY);
     setSession(null);
+    setFemaleVerificationUnread(false);
     setPmInboxOpen(false);
     setDailyStreakPreviewOpen(false);
     setWelcomeRulesMode(null);
@@ -2754,6 +3080,8 @@ export function App() {
   const isStaff = Boolean(session?.permissions.includes('moderation:reports'));
   const isQueryStaff =
     session?.user.role === 'OWNER' || session?.user.role === 'ADMIN';
+  const canReviewFemaleVerification =
+    session?.user.role === 'OWNER' || session?.user.role === 'ADMIN';
   const queryNavigationLabel = isQueryStaff ? 'Query Inbox' : 'Raise Query';
   const queryUnreadDescription = isQueryStaff
     ? `${queryUnreadCount} unanswered quer${queryUnreadCount === 1 ? 'y' : 'ies'}`
@@ -2763,12 +3091,15 @@ export function App() {
     rewardNotificationCounts.unclaimedCount > 0 ||
     communityUnread.friends_wall > 0 ||
     communityUnread.news > 0 ||
-    queryUnreadCount > 0;
+    queryUnreadCount > 0 ||
+    staffApplicationsUnread ||
+    staffApplicationsNew;
   const navHasNewNotifications =
     navCurrentCounts.rewards > navNotificationBaseline.rewards ||
     navCurrentCounts.friendsWall > navNotificationBaseline.friendsWall ||
     navCurrentCounts.news > navNotificationBaseline.news ||
-    navCurrentCounts.queries > navNotificationBaseline.queries;
+    navCurrentCounts.queries > navNotificationBaseline.queries ||
+    staffApplicationsNew;
   const navNotificationTone = !navHasPendingNotifications
     ? null
     : navHasNewNotifications
@@ -2910,6 +3241,78 @@ export function App() {
 
   return (
     <div className="app-shell" inert={Boolean(welcomeRulesMode)}>
+      {femaleVerificationWelcomeOpen && (
+        <div
+          className="female-verification-welcome-backdrop"
+          role="presentation"
+        >
+          <section
+            className="female-verification-welcome"
+            lang={femaleVerificationLanguage}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="female-verification-welcome-title"
+          >
+            <div className="female-verification-welcome-topline">
+              <div className="female-verification-welcome-icon">
+                <Mic size={22} />
+              </div>
+              <button
+                type="button"
+                className="female-verification-language-toggle"
+                onClick={() =>
+                  setFemaleVerificationLanguage((current) =>
+                    current === 'en' ? 'ta' : 'en',
+                  )
+                }
+                aria-label={
+                  femaleVerificationLanguage === 'en'
+                    ? 'Read these instructions in Tamil'
+                    : 'Read these instructions in English'
+                }
+              >
+                <Languages size={16} />
+                {femaleVerificationLanguage === 'en' ? 'தமிழ்' : 'English'}
+              </button>
+            </div>
+            <h2 id="female-verification-welcome-title">
+              {femaleVerificationLanguage === 'en'
+                ? 'Verify your account'
+                : 'உங்கள் கணக்கைச் சரிபார்க்கவும்'}
+            </h2>
+            <p>
+              {femaleVerificationLanguage === 'en'
+                ? 'Your account was registered with Woman selected. Open verification from the three-bar menu and read a short random phrase for owner/admin review.'
+                : 'பதிவின்போது பெண் என்பதைத் தேர்ந்தெடுத்துள்ளீர்கள். மூன்று கோடு மெனுவிலிருந்து சரிபார்ப்பைத் திறந்து, உரிமையாளர் அல்லது நிர்வாகி மதிப்பாய்வுக்காக வழங்கப்படும் சீரற்ற குறுகிய வாக்கியத்தை வாசிக்கவும்.'}
+            </p>
+            <p className="female-verification-welcome-warning">
+              {femaleVerificationLanguage === 'en'
+                ? 'Until approved, your account stays unverified. A failed check alone does not ban you; evidence of deliberate impersonation or fraud may lead to immediate account action after review.'
+                : 'உங்கள் சரிபார்ப்பு அங்கீகரிக்கப்படும் வரை கணக்கு சரிபார்க்கப்படாததாக இருக்கும். ஒரு தோல்வியடைந்த முயற்சி மட்டும் தானாகத் தடை செய்யாது; திட்டமிட்ட போலி அடையாளம் அல்லது மோசடிக்கான ஆதாரம் மதிப்பாய்வுக்குப் பிறகு உடனடி கணக்கு நடவடிக்கைக்கு வழிவகுக்கலாம்.'}
+            </p>
+            <div className="female-verification-welcome-actions">
+              <button
+                type="button"
+                className="female-verification-welcome-primary"
+                onClick={openFemaleVerificationFromWelcome}
+              >
+                {femaleVerificationLanguage === 'en'
+                  ? 'Go to verification'
+                  : 'சரிபார்ப்புக்குச் செல்லவும்'}
+              </button>
+              <button
+                type="button"
+                className="female-verification-welcome-secondary"
+                onClick={() => setFemaleVerificationWelcomeOpen(false)}
+              >
+                {femaleVerificationLanguage === 'en'
+                  ? 'Continue unverified'
+                  : 'சரிபார்க்கப்படாமல் தொடரவும்'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       <nav
         id="primary-navigation"
         ref={navDrawerRef}
@@ -2959,6 +3362,27 @@ export function App() {
                     onNotify={notify}
                   />
                 )}
+                {navDrawerPage === 'female-verification' && session && (
+                  <FemaleVerificationView
+                    session={session}
+                    initialLanguage={femaleVerificationLanguage}
+                    onLanguageChanged={setFemaleVerificationLanguage}
+                    onVerificationViewed={markFemaleVerificationViewed}
+                    onStatusChanged={updateFemaleVerificationStatus}
+                    onNotify={notify}
+                  />
+                )}
+                {navDrawerPage === 'staff-application' &&
+                  session &&
+                  session.user.role !== 'GUEST' &&
+                  session.user.role !== 'OWNER' &&
+                  siteSettings.staffApplicationsEnabled && (
+                    <StaffApplicationView
+                      session={session}
+                      vacancies={siteSettings.staffApplicationVacancies}
+                      onNotify={notify}
+                    />
+                  )}
                 {navDrawerPage === 'friends_wall' && (
                   <CommunityFeedView
                     key="nav-friends-wall"
@@ -3071,6 +3495,41 @@ export function App() {
                 <Trophy size={19} />
                 <span className="nav-rail-label">Leaderboard</span>
               </button>
+              {((session.user.gender === 'WOMAN' &&
+                session.user.femaleVerificationStatus !== 'verified') ||
+                canReviewFemaleVerification) && (
+                <button
+                  type="button"
+                  className={`nav-shortcut-btn ${navDrawerPage === 'female-verification' ? 'active' : ''}`}
+                  onClick={() =>
+                    openNavigationDrawerPage('female-verification')
+                  }
+                  title={
+                    canReviewFemaleVerification
+                      ? 'Voice verification review'
+                      : 'Verify female account'
+                  }
+                  aria-label={
+                    canReviewFemaleVerification
+                      ? 'Voice verification review'
+                      : 'Verify female account'
+                  }
+                  tabIndex={navExpanded ? 0 : -1}
+                >
+                  <Mic size={19} />
+                  <span className="nav-rail-label">
+                    {canReviewFemaleVerification
+                      ? 'Voice verification'
+                      : 'Verify account'}
+                  </span>
+                  {femaleVerificationUnread && (
+                    <span
+                      className="nav-shortcut-unread"
+                      aria-label="New verification activity"
+                    />
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 className={`nav-shortcut-btn ${navDrawerPage === 'rewards' ? 'active' : ''}`}
@@ -3093,6 +3552,45 @@ export function App() {
                   <span className="nav-shortcut-unread" aria-hidden="true" />
                 )}
               </button>
+              {session?.user.role === 'OWNER' && (
+                <button
+                  type="button"
+                  className={`nav-shortcut-btn ${page === 'staff' && staffConsoleTab === 'applications' ? 'active' : ''}`}
+                  onClick={() => openStaffConsoleAction('applications')}
+                  title="Application Receiving Center"
+                  aria-label="Application Receiving Center"
+                  tabIndex={navExpanded ? 0 : -1}
+                >
+                  <ClipboardList size={19} />
+                  <span className="nav-rail-label">
+                    Application Receiving Center
+                  </span>
+                  {staffApplicationsUnread && !staffApplicationsNew && (
+                    <span
+                      className="nav-shortcut-unread is-unseen"
+                      aria-label="Unseen applications"
+                    />
+                  )}
+                </button>
+              )}
+              {session &&
+                session.user.role !== 'GUEST' &&
+                session.user.role !== 'OWNER' &&
+                siteSettings.staffApplicationsEnabled && (
+                  <button
+                    type="button"
+                    className={`nav-shortcut-btn ${navDrawerPage === 'staff-application' ? 'active' : ''}`}
+                    onClick={() =>
+                      openNavigationDrawerPage('staff-application')
+                    }
+                    title="Staff Application"
+                    aria-label="Staff Application"
+                    tabIndex={navExpanded ? 0 : -1}
+                  >
+                    <BriefcaseBusiness size={19} />
+                    <span className="nav-rail-label">Staff Application</span>
+                  </button>
+                )}
               <button
                 type="button"
                 className={`nav-shortcut-btn ${navDrawerPage === 'friends_wall' ? 'active' : ''}`}
@@ -3577,6 +4075,9 @@ export function App() {
             <StaffConsoleActionMenu
               session={session}
               selectedTab={staffConsoleTab}
+              showApplicationsUnreadDot={
+                staffApplicationsUnread && !staffApplicationsNew
+              }
               onSelect={openStaffConsoleAction}
             />
           )}
@@ -3710,6 +4211,7 @@ export function App() {
                 setProfileTargetId(userId);
                 setPage('profile');
               }}
+              onApplicationsViewed={markStaffApplicationsViewed}
             />
           )}
         </Suspense>

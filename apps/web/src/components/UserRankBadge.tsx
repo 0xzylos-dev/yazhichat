@@ -13,7 +13,11 @@ import queensUserBadgeAnimation from '../assets/queens-user-badge.json';
 import rjUserBadgeAnimation from '../assets/rj-user-badge.json';
 import sharksUserBadgeAnimation from '../assets/sharks-user-badge.json';
 import vipUserBadgeAnimation from '../assets/vip-user-badge.json';
-import type { RewardTier, Role } from '../types';
+import type {
+  FemaleVerificationStatus,
+  RewardTier,
+  Role,
+} from '../types';
 import { TierBadge } from './RoleBadge';
 
 export const STAFF_USER_REWARD_TIERS: RewardTier[] = [
@@ -137,6 +141,17 @@ export function StaffBadgeLegend({ kind }: { kind: 'role' | 'tier' }) {
                   </div>
                 );
               })}
+              {kind === 'role' && (
+                <div className="staff-badge-legend-item" key="female-unverified">
+                  <UserRankBadge
+                    role="REGISTERED"
+                    femaleVerificationStatus="unverified"
+                    size={24}
+                    className="staff-badge-legend-rank"
+                  />
+                  <span>Unverified female account</span>
+                </div>
+              )}
             </div>
           </div>,
           document.body,
@@ -174,10 +189,12 @@ function getRoleBadgeAnimation(role: Role) {
 
 export const UserRankBadge = memo(function UserRankBadge({
   role,
+  femaleVerificationStatus,
   size = 30,
   className = '',
 }: {
   role: Role;
+  femaleVerificationStatus?: FemaleVerificationStatus;
   size?: number;
   className?: string;
 }) {
@@ -229,7 +246,12 @@ export const UserRankBadge = memo(function UserRankBadge({
       <img
         className={classes}
         style={{ ...style, objectFit: 'contain' }}
-        src="/background/verified_badge.png"
+        src={
+          femaleVerificationStatus &&
+          femaleVerificationStatus !== 'verified'
+            ? '/background/unverified_badge.png'
+            : '/background/verified_badge.png'
+        }
         alt=""
         aria-hidden="true"
         draggable={false}

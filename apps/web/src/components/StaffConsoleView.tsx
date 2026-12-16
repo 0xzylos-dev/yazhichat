@@ -49,12 +49,14 @@ import {
   type Role,
   type SessionState,
   type SiteSettingsData,
+  type StaffApplicationRole,
   type UnderageDeviceBlockSummary,
   getChatTextColorStyle,
 } from '../types';
 import type { StaffTab } from './StaffConsoleActionMenu';
 import { roleDisplayName, RoleBadge, TierBadge, UserAvatar } from './RoleBadge';
 import { ChatDisplayPreferencesSheet } from './ChatDisplayPreferencesSheet';
+import { StaffApplicationsInbox } from './StaffApplicationsInbox';
 import {
   getDefaultModerationDuration,
   getModerationDurationMinutes,
@@ -92,6 +94,14 @@ const REVERTABLE_STAFF_ROLES: ReadonlySet<Role> = new Set([
   'RJ',
   'DJ',
 ]);
+
+const STAFF_APPLICATION_ROLE_LABELS: Record<StaffApplicationRole, string> = {
+  ADMIN: 'Admin',
+  MODERATOR: 'Moderator',
+  PATROL: 'Patrol',
+  RJ: 'Radio Jockey',
+  DJ: 'DJ',
+};
 
 interface StaffUserFilters {
   query: string;
@@ -288,6 +298,7 @@ export function StaffConsoleView({
   hideOverview,
   onNotify,
   onOpenProfile,
+  onApplicationsViewed,
   onOpenReports,
 }: {
   session: SessionState;
@@ -296,6 +307,7 @@ export function StaffConsoleView({
   hideOverview: boolean;
   onNotify: (msg: string, kind?: 'info' | 'error') => void;
   onOpenProfile: (userId: string) => void;
+  onApplicationsViewed: (latestAt: string) => void;
   onOpenReports: () => void;
 }) {
   const tab = selectedTab;
@@ -339,6 +351,7 @@ export function StaffConsoleView({
   );
   const [data, setData] = useState<ModerationOverview | null>(null);
   const [siteDraft, setSiteDraft] = useState<SiteSettingsData | null>(null);
+  const [savingSiteSettings, setSavingSiteSettings] = useState(false);
   const [staffRoomSecretDraft, setStaffRoomSecretDraft] = useState('');
   const [staffRoomSecretConfigured, setStaffRoomSecretConfigured] =
     useState(false);
@@ -817,20 +830,26 @@ export function StaffConsoleView({
 
   async function saveSiteSettings(e: React.FormEvent) {
     e.preventDefault();
-    if (!siteDraft) return;
+    if (!siteDraft || savingSiteSettings) return;
+    setSavingSiteSettings(true);
     try {
-      await apiRequest('/api/moderation/config/site', {
-        method: 'PUT',
-        token: session.token,
-        body: siteDraft,
-      });
-      onNotify('Core site settings saved');
-      void loadOverview();
+      const response = await apiRequest<{ siteSettings: SiteSettingsData }>(
+        '/api/moderation/config/site',
+        {
+          method: 'PUT',
+          token: session.token,
+          body: siteDraft,
+        },
+      );
+      setSiteDraft(response.siteSettings);
+      onNotify('Site settings saved');
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Failed to save settings',
         'error',
       );
+    } finally {
+      setSavingSiteSettings(false);
     }
   }
 
@@ -1968,6 +1987,9 @@ export function StaffConsoleView({
                             <td>
                               <UserRankBadge
                                 role={u.role}
+                                femaleVerificationStatus={
+                                  u.femaleVerificationStatus
+                                }
                                 size={24}
                                 className="staff-users-role-badge"
                               />
@@ -2620,13 +2642,109 @@ export function StaffConsoleView({
                   </label>
                 ))}
               </div>
+              {isOwner && (
+                <section
+                  className="staff-application-settings"
+                  aria-labelledby="staff-application-settings-title"
+                >
+                  <div className="staff-application-settings-heading">
+                    <div>
+                      <h4 id="staff-application-settings-title">
+                        Staff Applications
+                      </h4>
+                      <p>
+                        Choose whether registered users can apply and set how
+                        many applications to accept for each role.
+                      </p>
+                    </div>
+                    <label className="staff-application-visibility">
+                      <span>Visible to users</span>
+                      <input
+                        type="checkbox"
+                        checked={siteDraft.staffApplicationsEnabled}
+                        onChange={(event) =>
+                          setSiteDraft({
+                            ...siteDraft,
+                            staffApplicationsEnabled: event.target.checked,
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="grid-2">
+                    {(
+                      Object.keys(
+                        STAFF_APPLICATION_ROLE_LABELS,
+                      ) as StaffApplicationRole[]
+                    ).map((role) => (
+                      <div className="field-group" key={role}>
+                        <label
+                          className="field-label"
+                          htmlFor={`staff-application-vacancy-${role}`}
+                        >
+                          {STAFF_APPLICATION_ROLE_LABELS[role]} vacancies
+                        </label>
+                        <input
+                          id={`staff-application-vacancy-${role}`}
+                          className="input"
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={siteDraft.staffApplicationVacancies[role]}
+                          onChange={(event) =>
+                            setSiteDraft({
+                              ...siteDraft,
+                              staffApplicationVacancies: {
+                                ...siteDraft.staffApplicationVacancies,
+                                [role]: Math.max(
+                                  0,
+                                  Math.min(
+                                    100,
+                                    Number(event.target.value) || 0,
+                                  ),
+                                ),
+                              },
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="staff-application-settings-save">
+                    <button
+                      type="submit"
+                      className="btn-secondary"
+                      disabled={savingSiteSettings}
+                    >
+                      {savingSiteSettings
+                        ? 'Saving…'
+                        : 'Save Staff Application Settings'}
+                    </button>
+                  </div>
+                </section>
+              )}
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <button type="submit" className="btn-primary">
-                  Save Core Settings
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={savingSiteSettings}
+                >
+                  {savingSiteSettings ? 'Saving…' : 'Save Core Settings'}
                 </button>
               </div>
             </form>
           </>
+        )}
+
+        {tab === 'applications' && isOwner && (
+          <StaffApplicationsInbox
+            session={session}
+            socket={socket}
+            onNotify={onNotify}
+            onOpenProfile={onOpenProfile}
+            onApplicationsViewed={onApplicationsViewed}
+          />
         )}
 
         {tab === 'security' && matrixDraft && (

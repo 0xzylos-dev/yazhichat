@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import {
   Activity,
   ChevronDown,
+  ClipboardList,
   Coins,
   Crown,
   Database,
@@ -27,6 +28,7 @@ export type StaffTab =
   | 'deletion-requests'
   | 'ip-activity'
   | 'rewards'
+  | 'applications'
   | 'media'
   | 'settings'
   | 'security'
@@ -42,10 +44,12 @@ interface StaffAction {
 export function StaffConsoleActionMenu({
   session,
   selectedTab,
+  showApplicationsUnreadDot,
   onSelect,
 }: {
   session: SessionState;
   selectedTab: StaffTab;
+  showApplicationsUnreadDot: boolean;
   onSelect: (tab: StaffTab) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -113,6 +117,12 @@ export function StaffConsoleActionMenu({
       label: 'Site Settings',
       icon: <Settings />,
       show: session.permissions.includes('site:settings'),
+    },
+    {
+      id: 'applications',
+      label: 'Application Receiving Center',
+      icon: <ClipboardList />,
+      show: isOwner,
     },
     {
       id: 'security',
@@ -211,6 +221,13 @@ export function StaffConsoleActionMenu({
                 {action.icon}
               </span>
               <span>{action.label}</span>
+              {action.id === 'applications' && showApplicationsUnreadDot && (
+                <span
+                  className="staff-action-unread-dot"
+                  aria-label="Unseen staff applications"
+                  title="Unseen staff applications"
+                />
+              )}
             </button>
           ))}
       </nav>
