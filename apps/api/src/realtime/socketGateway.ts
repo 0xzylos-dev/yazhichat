@@ -17,6 +17,7 @@ import {
 import {
   getProxyLocation,
   normalizeClientIp,
+  recordClientIpAccess,
 } from '../domain/clientNetwork.js';
 import { consumePrivateMessageRateLimit } from '../domain/privateMessageRateLimit.js';
 import { canAccessStaffRoom } from '../domain/staffRoomAccess.js';
@@ -149,6 +150,12 @@ export function attachSocketGateway(io: Server): void {
               user.lastAccessLocation = socket.data.clientLocation;
             }
             user.lastAccessAt = new Date().toISOString();
+            recordClientIpAccess(
+              user,
+              socket.data.clientIp,
+              socket.data.clientLocation,
+              user.lastAccessAt,
+            );
           })
           .catch((error: unknown) => {
             console.error('Could not record the account access IP.', error);

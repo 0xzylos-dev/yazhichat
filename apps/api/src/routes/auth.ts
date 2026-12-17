@@ -11,7 +11,11 @@ import {
   isUserMuted,
   isUserRestricted,
 } from '../domain/permissions.js';
-import { getProxyLocation, normalizeClientIp } from '../domain/clientNetwork.js';
+import {
+  getProxyLocation,
+  normalizeClientIp,
+  recordClientIpAccess,
+} from '../domain/clientNetwork.js';
 import {
   hashPassword,
   hashPasswordAsync,
@@ -114,9 +118,7 @@ function sendUnderageBlock(res: Response): void {
   });
 }
 
-async function denyBlockedDevice(
-  res: Response,
-): Promise<boolean> {
+async function denyBlockedDevice(res: Response): Promise<boolean> {
   const deviceHash = getDeviceHash(res);
   if (!deviceHash || !dataStore.getActiveUnderageDeviceBlock(deviceHash)) {
     return false;
@@ -212,9 +214,7 @@ export function createAuthRouter(io: Server): Router {
 
     const deviceHash = getDeviceHash(res);
     if (!deviceHash) {
-      res
-        .status(400)
-        .json({ error: 'A signed device cookie is required' });
+      res.status(400).json({ error: 'A signed device cookie is required' });
       return;
     }
 
@@ -335,6 +335,12 @@ export function createAuthRouter(io: Server): Router {
       lastAccessAt: now,
     };
 
+    recordClientIpAccess(
+      user,
+      user.registrationIp,
+      user.registrationLocation,
+      now,
+    );
     await dataStore.createUser(user);
     const token = signSessionToken({
       sub: user.id,
@@ -349,11 +355,7 @@ export function createAuthRouter(io: Server): Router {
       .status(201)
       .json(
         buildSessionPayload(
-          toPublicUser(
-            user,
-            user.id,
-            user.role,
-          ),
+          toPublicUser(user, user.id, user.role),
           false,
           token,
         ),
@@ -440,6 +442,7 @@ export function createAuthRouter(io: Server): Router {
       );
       if (location) u.lastAccessLocation = location;
       u.lastAccessAt = u.lastActiveAt;
+      recordClientIpAccess(u, u.lastAccessIp, location, u.lastAccessAt);
     });
 
     const token = signSessionToken({
@@ -452,11 +455,7 @@ export function createAuthRouter(io: Server): Router {
     });
 
     res.json(
-      buildSessionPayload(
-        toPublicUser(user, user.id, user.role),
-        false,
-        token,
-      ),
+      buildSessionPayload(toPublicUser(user, user.id, user.role), false, token),
     );
   });
 
@@ -799,15 +798,18 @@ export function createAuthRouter(io: Server): Router {
         lastActiveAt: now,
       };
       dataStore.registerGuestSession(guestSummary);
-      const renewedToken = signSessionToken({
-        sub: auth.sub,
-        username: auth.username,
-        role: 'GUEST',
-        isGuest: true,
-        ageRange: auth.ageRange,
-        gender: auth.gender,
-        deviceHash: auth.deviceHash,
-      }, 60 * 60 * 12);
+      const renewedToken = signSessionToken(
+        {
+          sub: auth.sub,
+          username: auth.username,
+          role: 'GUEST',
+          isGuest: true,
+          ageRange: auth.ageRange,
+          gender: auth.gender,
+          deviceHash: auth.deviceHash,
+        },
+        60 * 60 * 12,
+      );
       res.json(buildSessionPayload(guestSummary, true, renewedToken));
       return;
     }
@@ -831,11 +833,7 @@ export function createAuthRouter(io: Server): Router {
     res.json({
       ...buildSessionPayload(
         {
-          ...toPublicUser(
-            user,
-            user.id,
-            user.role,
-          ),
+          ...toPublicUser(user, user.id, user.role),
           email: user.email,
         },
         false,

@@ -72,6 +72,19 @@ const UserSchema = new Schema(
     deletionScheduledAt: { type: String },
     registrationIp: { type: String },
     registrationLocation: { type: String },
+    accessIpHistory: {
+      type: [
+        {
+          _id: false,
+          ip: { type: String, required: true },
+          firstSeenAt: { type: String, required: true },
+          lastSeenAt: { type: String, required: true },
+          accessCount: { type: Number, default: 1 },
+          location: { type: String },
+        },
+      ],
+      default: [],
+    },
     lastAccessIp: { type: String },
     lastAccessLocation: { type: String },
     lastAccessAt: { type: String },

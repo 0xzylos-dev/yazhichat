@@ -347,6 +347,7 @@ export interface UserRecord {
   deletionScheduledAt?: string;
   registrationIp?: string;
   registrationLocation?: string;
+  accessIpHistory?: ClientIpAccessRecord[];
   lastAccessIp?: string;
   lastAccessLocation?: string;
   lastAccessAt?: string;
@@ -434,6 +435,14 @@ export interface UserRecord {
   feedReadAt?: Partial<Record<CommunityFeedKind, string>>;
   createdAt: string;
   lastActiveAt: string;
+}
+
+export interface ClientIpAccessRecord {
+  ip: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  accessCount: number;
+  location?: string;
 }
 
 export interface YouTubePlaylistEntry {

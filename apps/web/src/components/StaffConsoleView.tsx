@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -69,6 +70,93 @@ import {
   StaffBadgeLegend,
   UserRankBadge,
 } from './UserRankBadge';
+
+function OwnerIpSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listboxId = useId();
+  const selected =
+    options.find((option) => option.value === value) ?? options[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !rootRef.current?.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    return () =>
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+  }, [open]);
+
+  return (
+    <div
+      ref={rootRef}
+      className={`owner-ip-dropdown ${open ? 'open' : ''}`}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        className="owner-ip-dropdown-trigger"
+        aria-label={`${label}: ${selected?.label ?? ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span>{selected?.label}</span>
+        <ChevronDown size={13} aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          id={listboxId}
+          className="owner-ip-dropdown-options"
+          role="listbox"
+          aria-label={label}
+        >
+          {options.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="option"
+              aria-selected={option.value === value}
+              className={`owner-ip-dropdown-option ${option.value === value ? 'selected' : ''}`}
+              onClick={() => {
+                onChange(option.value);
+                setOpen(false);
+                triggerRef.current?.focus();
+              }}
+            >
+              <span>{option.label}</span>
+              {option.value === value && <Check size={13} aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 type StaffUserModerationAction = Exclude<ModerationAction, 'warn'>;
 
@@ -288,6 +376,30 @@ interface OwnerAccountInsights {
     lastAccessAt?: string;
     online: boolean;
     accountsOnlineOnCurrentIp: number;
+    accessedIps: Array<{
+      ip: string;
+      firstSeenAt: string;
+      lastSeenAt: string;
+      accessCount: number;
+      location?: string;
+    }>;
+  }>;
+  ipGroups: Array<{
+    ip: string;
+    registeredAccountCount: number;
+    accessedAccountCount: number;
+    onlineAccountCount: number;
+    accountCount: number;
+    accounts: Array<{
+      id: string;
+      username: string;
+      role: Role;
+      registered: boolean;
+      online: boolean;
+      firstSeenAt?: string;
+      lastSeenAt?: string;
+      accessCount: number;
+    }>;
   }>;
 }
 
@@ -368,6 +480,96 @@ export function StaffConsoleView({
   const [accountInsightsError, setAccountInsightsError] = useState<
     string | null
   >(null);
+  const [ipActivityView, setIpActivityView] = useState<'accounts' | 'groups'>(
+    'groups',
+  );
+  const [ipActivityQuery, setIpActivityQuery] = useState('');
+  const [ipActivityFilter, setIpActivityFilter] = useState('all');
+  const [ipActivitySort, setIpActivitySort] = useState('most-accounts');
+
+  const ipActivityNeedle = ipActivityQuery.trim().toLocaleLowerCase();
+  const filteredIpAccounts = [...(accountInsights?.accounts ?? [])]
+    .filter((account) => {
+      const matchesQuery =
+        !ipActivityNeedle ||
+        [
+          account.username,
+          account.registrationIp,
+          account.currentAccessIp,
+          ...account.accessedIps.map((entry) => entry.ip),
+        ]
+          .filter(Boolean)
+          .some((value) =>
+            value!.toLocaleLowerCase().includes(ipActivityNeedle),
+          );
+      const matchesFilter =
+        ipActivityFilter === 'all' ||
+        (ipActivityFilter === 'shared-registration' &&
+          account.accountsCreatedFromRegistrationIp > 1) ||
+        (ipActivityFilter === 'shared-access' &&
+          account.accessedIps.some(
+            (entry) =>
+              (accountInsights?.ipGroups.find((group) => group.ip === entry.ip)
+                ?.accessedAccountCount ?? 0) > 1,
+          )) ||
+        (ipActivityFilter === 'online' && account.online);
+      return matchesQuery && matchesFilter;
+    })
+    .sort((left, right) => {
+      if (ipActivitySort === 'username') {
+        return left.username.localeCompare(right.username);
+      }
+      if (ipActivitySort === 'newest') {
+        return Date.parse(right.createdAt) - Date.parse(left.createdAt);
+      }
+      if (ipActivitySort === 'most-registration-matches') {
+        return (
+          right.accountsCreatedFromRegistrationIp -
+            left.accountsCreatedFromRegistrationIp ||
+          left.username.localeCompare(right.username)
+        );
+      }
+      return (
+        right.accessedIps.length - left.accessedIps.length ||
+        left.username.localeCompare(right.username)
+      );
+    });
+  const filteredIpGroups = [...(accountInsights?.ipGroups ?? [])]
+    .filter((group) => {
+      const matchesQuery =
+        !ipActivityNeedle ||
+        group.ip.toLocaleLowerCase().includes(ipActivityNeedle) ||
+        group.accounts.some((account) =>
+          account.username.toLocaleLowerCase().includes(ipActivityNeedle),
+        );
+      const matchesFilter =
+        ipActivityFilter === 'all' ||
+        (ipActivityFilter === 'shared-registration' &&
+          group.registeredAccountCount > 1) ||
+        (ipActivityFilter === 'shared-access' &&
+          group.accessedAccountCount > 1) ||
+        (ipActivityFilter === 'online' && group.onlineAccountCount > 0);
+      return matchesQuery && matchesFilter;
+    })
+    .sort((left, right) => {
+      if (ipActivitySort === 'ip') return left.ip.localeCompare(right.ip);
+      if (ipActivitySort === 'most-registration-matches') {
+        return (
+          right.registeredAccountCount - left.registeredAccountCount ||
+          left.ip.localeCompare(right.ip)
+        );
+      }
+      if (ipActivitySort === 'most-accesses') {
+        return (
+          right.accessedAccountCount - left.accessedAccountCount ||
+          left.ip.localeCompare(right.ip)
+        );
+      }
+      return (
+        right.accountCount - left.accountCount ||
+        left.ip.localeCompare(right.ip)
+      );
+    });
 
   function syncUserTableScroll(scrollLeft: number) {
     if (
@@ -1134,8 +1336,13 @@ export function StaffConsoleView({
   };
 
   return (
-    <div className="page-scroll" ref={staffPageScrollRef}>
-      <div className="page-container">
+    <div
+      className={`page-scroll ${tab === 'ip-activity' ? 'owner-ip-activity-page-scroll' : ''}`}
+      ref={staffPageScrollRef}
+    >
+      <div
+        className={`page-container ${tab === 'ip-activity' ? 'owner-ip-activity-page-container' : ''}`}
+      >
         {!hideOverview && (
           <div className="card-elevated staff-console-hero">
             <div className="staff-console-hero-copy">
@@ -2176,7 +2383,7 @@ export function StaffConsoleView({
         )}
 
         {tab === 'ip-activity' && isOwner && (
-          <section className="card" style={{ display: 'grid', gap: 12 }}>
+          <section className="owner-ip-activity-section">
             <div
               style={{
                 display: 'flex',
@@ -2190,9 +2397,10 @@ export function StaffConsoleView({
                   Account IP activity
                 </h3>
                 <p style={{ margin: '5px 0 0', color: 'var(--text-muted)' }}>
-                  Registration and latest access IPs. Locations come from
-                  trusted hosting proxy metadata when available. Shared IPs can
-                  represent households, workplaces, or VPNs.
+                  Group exact matches across registrations and distinct IPs
+                  observed at login or live chat connection. Shared networks are
+                  useful review signals, but can represent households,
+                  workplaces, or VPNs.
                 </p>
               </div>
               <button
@@ -2217,62 +2425,283 @@ export function StaffConsoleView({
                 No registered accounts found.
               </p>
             ) : (
-              <div className="table-scroll">
-                <table className="data-table" style={{ minWidth: 1180 }}>
-                  <thead>
-                    <tr>
-                      <th>User</th>
-                      <th>Registered</th>
-                      <th>Registration IP / location</th>
-                      <th>Accounts created on IP</th>
-                      <th>Current / last access</th>
-                      <th>Accounts online on IP</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {accountInsights.accounts.map((account) => (
-                      <tr key={account.id}>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => onOpenProfile(account.id)}
-                          >
-                            {account.username}
-                          </button>
-                        </td>
-                        <td>
-                          {new Date(account.createdAt).toLocaleDateString()}
-                        </td>
-                        <td>
-                          <div>{account.registrationIp ?? 'Not recorded'}</div>
-                          <small>
-                            {account.registrationLocation ??
-                              'Location unavailable'}
-                          </small>
-                        </td>
-                        <td>
-                          {account.accountsCreatedFromRegistrationIp || '—'}
-                        </td>
-                        <td>
-                          <div>
-                            {account.currentAccessIp ?? 'Not recorded'}{' '}
-                            {account.online ? '(online)' : '(offline)'}
-                          </div>
-                          <small>
-                            {account.currentAccessLocation ??
-                              'Location unavailable'}
-                            {account.lastAccessAt
-                              ? ` · ${new Date(account.lastAccessAt).toLocaleString()}`
-                              : ''}
-                          </small>
-                        </td>
-                        <td>{account.accountsOnlineOnCurrentIp || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                <div className="owner-ip-controls">
+                  <label className="owner-ip-search">
+                    <Search size={15} aria-hidden="true" />
+                    <input
+                      value={ipActivityQuery}
+                      onChange={(event) =>
+                        setIpActivityQuery(event.target.value)
+                      }
+                      placeholder="Search IPs or accounts"
+                      aria-label="Search IPs or accounts"
+                    />
+                  </label>
+                  <div
+                    className="owner-ip-view-toggle"
+                    aria-label="IP activity view"
+                  >
+                    <button
+                      type="button"
+                      className={ipActivityView === 'groups' ? 'is-active' : ''}
+                      onClick={() => {
+                        setIpActivityView('groups');
+                        setIpActivitySort('most-accounts');
+                      }}
+                    >
+                      IP groups
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        ipActivityView === 'accounts' ? 'is-active' : ''
+                      }
+                      onClick={() => {
+                        setIpActivityView('accounts');
+                        setIpActivitySort('most-registration-matches');
+                      }}
+                    >
+                      Accounts
+                    </button>
+                  </div>
+                  <div className="owner-ip-select-label">
+                    <span>Filter</span>
+                    <OwnerIpSelect
+                      label="Filter IP activity"
+                      value={ipActivityFilter}
+                      onChange={setIpActivityFilter}
+                      options={[
+                        { value: 'all', label: 'All activity' },
+                        {
+                          value: 'shared-registration',
+                          label: 'Shared registration IP',
+                        },
+                        { value: 'shared-access', label: 'Shared access IP' },
+                        { value: 'online', label: 'Currently online' },
+                      ]}
+                    />
+                  </div>
+                  <div className="owner-ip-select-label">
+                    <span>Sort</span>
+                    <OwnerIpSelect
+                      label="Sort IP activity"
+                      value={ipActivitySort}
+                      onChange={setIpActivitySort}
+                      options={
+                        ipActivityView === 'groups'
+                          ? [
+                              {
+                                value: 'most-accounts',
+                                label: 'Most matching accounts',
+                              },
+                              {
+                                value: 'most-registration-matches',
+                                label: 'Most same-IP registrations',
+                              },
+                              {
+                                value: 'most-accesses',
+                                label: 'Most accounts accessed',
+                              },
+                              { value: 'ip', label: 'IP address' },
+                            ]
+                          : [
+                              {
+                                value: 'most-registration-matches',
+                                label: 'Most same-IP registrations',
+                              },
+                              {
+                                value: 'most-accesses',
+                                label: 'Most unique IPs used',
+                              },
+                              { value: 'username', label: 'Username' },
+                              { value: 'newest', label: 'Newest account' },
+                            ]
+                      }
+                    />
+                  </div>
+                </div>
+                {ipActivityView === 'groups' ? (
+                  <div className="table-scroll owner-ip-activity-scroll">
+                    <table className="data-table owner-ip-activity-table owner-ip-groups-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">IP address</th>
+                          <th scope="col">Total accounts</th>
+                          <th scope="col">Registered here</th>
+                          <th scope="col">Accessed from here</th>
+                          <th scope="col">Online now</th>
+                          <th scope="col">Matching accounts</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredIpGroups.map((group) => (
+                          <tr key={group.ip}>
+                            <td>
+                              <span className="owner-ip-address">
+                                {group.ip}
+                              </span>
+                            </td>
+                            <td>
+                              <span className="owner-ip-count">
+                                {group.accountCount}
+                              </span>
+                            </td>
+                            <td>
+                              <span className="owner-ip-count">
+                                {group.registeredAccountCount}
+                              </span>
+                            </td>
+                            <td>
+                              <span className="owner-ip-count">
+                                {group.accessedAccountCount}
+                              </span>
+                            </td>
+                            <td>
+                              <span className="owner-ip-count">
+                                {group.onlineAccountCount}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="owner-ip-account-list">
+                                {group.accounts.map((account) => (
+                                  <button
+                                    key={account.id}
+                                    type="button"
+                                    className="owner-ip-account-chip"
+                                    onClick={() => onOpenProfile(account.id)}
+                                    title={`${account.registered ? 'Registered' : 'Accessed'}${account.online ? ' · Online' : ''}`}
+                                  >
+                                    {account.username}
+                                    {account.registered && (
+                                      <span>registered</span>
+                                    )}
+                                    {account.online && (
+                                      <i aria-label="online" />
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                        {!filteredIpGroups.length && (
+                          <tr>
+                            <td colSpan={6} className="owner-ip-empty">
+                              No IP groups match these filters.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="table-scroll owner-ip-activity-scroll">
+                    <table className="data-table owner-ip-activity-table owner-ip-accounts-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Account</th>
+                          <th scope="col">Registered</th>
+                          <th scope="col">Registration IP</th>
+                          <th scope="col">Same-IP registrations</th>
+                          <th scope="col">Latest access</th>
+                          <th scope="col">All IPs accessed</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredIpAccounts.map((account) => (
+                          <tr key={account.id}>
+                            <td>
+                              <button
+                                type="button"
+                                className="owner-ip-user-link"
+                                onClick={() => onOpenProfile(account.id)}
+                              >
+                                {account.username}
+                              </button>
+                            </td>
+                            <td>
+                              {new Date(account.createdAt).toLocaleDateString()}
+                            </td>
+                            <td>
+                              <div className="owner-ip-address">
+                                {account.registrationIp ?? 'Not recorded'}
+                              </div>
+                              <small className="owner-ip-location">
+                                {account.registrationLocation ??
+                                  'Location unavailable'}
+                              </small>
+                            </td>
+                            <td>
+                              <span className="owner-ip-count">
+                                {account.accountsCreatedFromRegistrationIp ||
+                                  '—'}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="owner-ip-latest">
+                                <span className="owner-ip-address">
+                                  {account.currentAccessIp ?? 'Not recorded'}
+                                </span>
+                                <span
+                                  className={`owner-ip-presence ${account.online ? 'is-online' : ''}`}
+                                >
+                                  {account.online ? 'Online' : 'Offline'}
+                                </span>
+                              </div>
+                              <small className="owner-ip-location">
+                                {account.currentAccessLocation ??
+                                  'Location unavailable'}
+                                {account.lastAccessAt
+                                  ? ` · ${new Date(account.lastAccessAt).toLocaleString()}`
+                                  : ''}
+                              </small>
+                            </td>
+                            <td>
+                              <div className="owner-ip-history-list">
+                                {account.accessedIps.map((entry) => (
+                                  <div
+                                    key={entry.ip}
+                                    className="owner-ip-history-item"
+                                  >
+                                    <span className="owner-ip-address">
+                                      {entry.ip}
+                                    </span>
+                                    <small>
+                                      {entry.accessCount} access
+                                      {entry.accessCount === 1 ? '' : 'es'} ·
+                                      first{' '}
+                                      {new Date(
+                                        entry.firstSeenAt,
+                                      ).toLocaleDateString()}{' '}
+                                      · last{' '}
+                                      {new Date(
+                                        entry.lastSeenAt,
+                                      ).toLocaleDateString()}
+                                    </small>
+                                  </div>
+                                ))}
+                                {!account.accessedIps.length && (
+                                  <span className="owner-ip-location">
+                                    No access history recorded yet
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                        {!filteredIpAccounts.length && (
+                          <tr>
+                            <td colSpan={6} className="owner-ip-empty">
+                              No accounts match these filters.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
             )}
           </section>
         )}

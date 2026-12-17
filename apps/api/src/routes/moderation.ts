@@ -981,6 +981,27 @@ export function createModerationRouter(io: Server): Router {
         }
 
         const onlineUsersByIp = new Map<string, Set<string>>();
+        const ipGroupsByIp = new Map<
+          string,
+          {
+            registered: Set<string>;
+            accessed: Set<string>;
+            online: Set<string>;
+            accounts: Map<
+              string,
+              {
+                id: string;
+                username: string;
+                role: string;
+                registered: boolean;
+                online: boolean;
+                firstSeenAt?: string;
+                lastSeenAt?: string;
+                accessCount: number;
+              }
+            >;
+          }
+        >();
         const currentAccessByUser = new Map<
           string,
           { ip: string; location?: string; connectedAt: string }
@@ -1025,6 +1046,79 @@ export function createModerationRouter(io: Server): Router {
         const accounts = users.map((user) => {
           const current = currentAccessByUser.get(user.id);
           const currentIp = current?.ip ?? user.lastAccessIp;
+          const accessHistory = [...(user.accessIpHistory ?? [])];
+          if (
+            user.registrationIp &&
+            !accessHistory.some((entry) => entry.ip === user.registrationIp)
+          ) {
+            accessHistory.push({
+              ip: user.registrationIp,
+              firstSeenAt: user.createdAt,
+              lastSeenAt: user.createdAt,
+              accessCount: 1,
+              ...(user.registrationLocation
+                ? { location: user.registrationLocation }
+                : {}),
+            });
+          }
+          if (
+            currentIp &&
+            !accessHistory.some((entry) => entry.ip === currentIp)
+          ) {
+            accessHistory.push({
+              ip: currentIp,
+              firstSeenAt: user.lastAccessAt ?? user.createdAt,
+              lastSeenAt: user.lastAccessAt ?? user.createdAt,
+              accessCount: 1,
+              ...(user.lastAccessLocation
+                ? { location: user.lastAccessLocation }
+                : {}),
+            });
+          }
+          for (const entry of accessHistory) {
+            const group = ipGroupsByIp.get(entry.ip) ?? {
+              registered: new Set<string>(),
+              accessed: new Set<string>(),
+              online: new Set<string>(),
+              accounts: new Map(),
+            };
+            group.accessed.add(user.id);
+            if (onlineUsersByIp.get(entry.ip)?.has(user.id)) {
+              group.online.add(user.id);
+            }
+            group.accounts.set(user.id, {
+              id: user.id,
+              username: user.username,
+              role: user.role,
+              registered: user.registrationIp === entry.ip,
+              online: onlineUsersByIp.get(entry.ip)?.has(user.id) ?? false,
+              firstSeenAt: entry.firstSeenAt,
+              lastSeenAt: entry.lastSeenAt,
+              accessCount: entry.accessCount,
+            });
+            ipGroupsByIp.set(entry.ip, group);
+          }
+          if (user.registrationIp) {
+            const group = ipGroupsByIp.get(user.registrationIp) ?? {
+              registered: new Set<string>(),
+              accessed: new Set<string>(),
+              online: new Set<string>(),
+              accounts: new Map(),
+            };
+            group.registered.add(user.id);
+            const existing = group.accounts.get(user.id);
+            group.accounts.set(user.id, {
+              id: user.id,
+              username: user.username,
+              role: user.role,
+              registered: true,
+              online: existing?.online ?? false,
+              firstSeenAt: existing?.firstSeenAt,
+              lastSeenAt: existing?.lastSeenAt,
+              accessCount: existing?.accessCount ?? 0,
+            });
+            ipGroupsByIp.set(user.registrationIp, group);
+          }
           return {
             id: user.id,
             username: user.username,
@@ -1042,8 +1136,29 @@ export function createModerationRouter(io: Server): Router {
             accountsOnlineOnCurrentIp: currentIp
               ? (onlineUsersByIp.get(currentIp)?.size ?? 0)
               : 0,
+            accessedIps: accessHistory.sort(
+              (left, right) =>
+                Date.parse(right.lastSeenAt) - Date.parse(left.lastSeenAt),
+            ),
           };
         });
+        const ipGroups = [...ipGroupsByIp.entries()]
+          .map(([ip, group]) => ({
+            ip,
+            registeredAccountCount: group.registered.size,
+            accessedAccountCount: group.accessed.size,
+            onlineAccountCount: group.online.size,
+            accountCount: new Set([...group.registered, ...group.accessed])
+              .size,
+            accounts: [...group.accounts.values()].sort((left, right) =>
+              left.username.localeCompare(right.username),
+            ),
+          }))
+          .sort(
+            (left, right) =>
+              right.accountCount - left.accountCount ||
+              left.ip.localeCompare(right.ip),
+          );
         const deletionRequests = users
           .filter(
             (user) =>
@@ -1065,6 +1180,7 @@ export function createModerationRouter(io: Server): Router {
         res.set('Cache-Control', 'no-store').json({
           deletionRequests,
           accounts,
+          ipGroups,
         });
       } catch (error) {
         console.error(
