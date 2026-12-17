@@ -1738,7 +1738,7 @@ export function App() {
 
   useEffect(() => {
     const userId = session?.user.id;
-    if (!userId) return;
+    if (!userId || session.isGuest) return;
     notificationItemsRef.current = notifications;
     const retained = pruneExpiredNotifications(notifications);
     if (retained.length !== notifications.length) {
@@ -1755,7 +1755,8 @@ export function App() {
 
   const syncNotificationsWithServer = useCallback(async () => {
     const token = session?.token;
-    if (!token || notificationSyncInFlightRef.current) return;
+    if (!token || session?.isGuest || notificationSyncInFlightRef.current)
+      return;
     notificationSyncInFlightRef.current = true;
     try {
       const currentItems = mergeNotificationHistory(
@@ -1785,22 +1786,27 @@ export function App() {
     } finally {
       notificationSyncInFlightRef.current = false;
     }
-  }, [session?.token]);
+  }, [session?.isGuest, session?.token]);
 
   useEffect(() => {
-    if (!session?.token) return;
+    if (!session?.token || session.isGuest) return;
     void syncNotificationsWithServer();
-  }, [session?.token, syncNotificationsWithServer]);
+  }, [session?.isGuest, session?.token, syncNotificationsWithServer]);
 
   useEffect(() => {
-    if (!session?.token || !notificationsOpen) return;
+    if (!session?.token || session.isGuest || !notificationsOpen) return;
     void syncNotificationsWithServer();
     const timer = window.setInterval(
       () => void syncNotificationsWithServer(),
       30_000,
     );
     return () => window.clearInterval(timer);
-  }, [notificationsOpen, session?.token, syncNotificationsWithServer]);
+  }, [
+    notificationsOpen,
+    session?.isGuest,
+    session?.token,
+    syncNotificationsWithServer,
+  ]);
 
   useEffect(() => {
     if (!session?.token) return;
@@ -1856,7 +1862,9 @@ export function App() {
             token: me.token || parsed.token,
           };
           localStorage.setItem(STORAGE_KEY, JSON.stringify(hydrated));
-          const history = readNotificationHistory(hydrated.user.id);
+          const history = hydrated.isGuest
+            ? []
+            : readNotificationHistory(hydrated.user.id);
           notificationItemsRef.current = history;
           setNotifications(history);
           setSession(hydrated);
@@ -2037,6 +2045,15 @@ export function App() {
       }
     });
     nextSocket.on('connect_error', () => setSocketOnline(false));
+    nextSocket.on('account:deleted', () => {
+      handleLogout();
+      notify('Your account has been permanently deleted.', 'error');
+    });
+    nextSocket.on('guest:session_expired', () => {
+      kickNoticeShown = true;
+      handleLogout();
+      notify('Your guest session expired. Enter as a guest to continue.');
+    });
     nextSocket.on('friends:updated', () => {
       void refreshFriendRequests();
     });
@@ -2048,6 +2065,58 @@ export function App() {
     });
     nextSocket.on('support-query:reply_received', () => {
       void refreshQueryUnreadCount();
+    });
+    nextSocket.on('female-verification:submissions-updated', () => {
+      if (session.user.role !== 'OWNER' && session.user.role !== 'ADMIN')
+        return;
+      void apiRequest<{
+        submissions: Array<{ submittedAt: string }>;
+      }>('/api/verification/pending', { token: session.token })
+        .then(({ submissions }) => {
+          const seenAt =
+            localStorage.getItem(
+              getFemaleVerificationSeenKey(session.user.id, 'pending'),
+            ) ?? '';
+          setFemaleVerificationUnread(
+            submissions.some((item) => item.submittedAt > seenAt),
+          );
+        })
+        .catch((error: unknown) =>
+          console.error(
+            'Unable to refresh pending voice verification activity.',
+            error,
+          ),
+        );
+    });
+    nextSocket.on('staff-application:submissions-updated', () => {
+      if (session.user.role !== 'OWNER') return;
+      latestStaffApplicationAtRef.current = '';
+      void apiRequest<{
+        applications: Array<{ submittedAt: string }>;
+      }>('/api/staff-applications', { token: session.token })
+        .then(({ applications }) => {
+          const latestAt = applications.reduce(
+            (latest, application) =>
+              application.submittedAt > latest
+                ? application.submittedAt
+                : latest,
+            '',
+          );
+          latestStaffApplicationAtRef.current = latestAt;
+          const listSeenAt =
+            localStorage.getItem(
+              getStaffApplicationsSeenKey(session.user.id, 'list'),
+            ) ?? '';
+          const navigationSeenAt =
+            localStorage.getItem(
+              getStaffApplicationsSeenKey(session.user.id, 'navigation'),
+            ) ?? '';
+          setStaffApplicationsUnread(latestAt > listSeenAt);
+          setStaffApplicationsNew(latestAt > navigationSeenAt);
+        })
+        .catch((error: unknown) =>
+          console.error('Unable to refresh staff application activity.', error),
+        );
     });
     nextSocket.on(
       'moderation:report_received',
@@ -2760,7 +2829,9 @@ export function App() {
     persistTemporaryAccessInfo(null);
     setTemporaryAccess(null);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession));
-    const history = readNotificationHistory(nextSession.user.id);
+    const history = nextSession.isGuest
+      ? []
+      : readNotificationHistory(nextSession.user.id);
     notificationItemsRef.current = history;
     setNotifications(history);
     setSession(nextSession);

@@ -98,7 +98,9 @@ export function createNotificationsRouter() {
           unclaimedCount: 0,
         });
     res.json({
-      communityUnread: dataStore.getCommunityFeedUnreadCounts(auth.sub),
+      communityUnread: auth.isGuest
+        ? { friends_wall: 0, news: 0 }
+        : dataStore.getCommunityFeedUnreadCounts(auth.sub),
       rewardNotifications: rewards,
       queryUnreadCount:
         auth.role === 'OWNER' || auth.role === 'ADMIN'
@@ -116,6 +118,11 @@ export function createNotificationsRouter() {
         error:
           parsed.error.issues[0]?.message ?? 'Invalid notification history',
       });
+      return;
+    }
+
+    if (req.auth!.isGuest) {
+      res.json({ notifications: parsed.data.notifications });
       return;
     }
 

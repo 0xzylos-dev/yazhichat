@@ -801,6 +801,123 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(otherAccountHistory.body.notifications).toEqual([]);
   });
 
+  it('does not persist guest notification history', async () => {
+    const guest = await request(app).post('/api/auth/guest').send({
+      nickname: 'Guest Notifications',
+      ageRange: '25-34',
+      gender: 'PREFER_NOT_TO_SAY',
+    });
+    expect(guest.status).toBe(200);
+    const summary = await request(app)
+      .get('/api/notifications/summary')
+      .set('Authorization', `Bearer ${guest.body.token as string}`);
+    expect(summary.body).toEqual({
+      communityUnread: { friends_wall: 0, news: 0 },
+      rewardNotifications: { unseenCount: 0, unclaimedCount: 0 },
+      queryUnreadCount: 0,
+    });
+    const notification = {
+      id: `guest-notification-${Date.now()}`,
+      text: 'Temporary guest notification',
+      kind: 'info',
+      createdAt: new Date().toISOString(),
+      read: false,
+      opened: false,
+      category: 'private_message',
+    };
+    const synced = await request(app)
+      .post('/api/notifications/sync')
+      .set('Authorization', `Bearer ${guest.body.token as string}`)
+      .send({ notifications: [notification] });
+    expect(synced.status).toBe(200);
+    expect(synced.body.notifications).toEqual([notification]);
+    const guestHistory = await request(app)
+      .post('/api/notifications/sync')
+      .set('Authorization', `Bearer ${guest.body.token as string}`)
+      .send({ notifications: [] });
+    expect(guestHistory.body.notifications).toEqual([]);
+    expect(dataStore.getTotalUnreadPmCount(guest.body.user.id as string)).toBe(
+      0,
+    );
+  });
+
+  it('removes expired guest conversations so they cannot leave unread badges', async () => {
+    const isolatedStore = new DataStore();
+    await isolatedStore.init(false);
+    const guestId = 'guest_expiring_pm_test';
+    const guestSummary = toPublicUser(isolatedStore.getUserById('usr_reg_1')!);
+    isolatedStore.registerGuestSession({
+      ...guestSummary,
+      id: guestId,
+      username: 'Expired guest',
+      role: 'GUEST',
+    });
+    const unreadBefore = isolatedStore.getTotalUnreadPmCount('usr_ranked');
+    isolatedStore.createRealtimePrivateMessage(
+      guestId,
+      'usr_ranked',
+      'Message from guest',
+      [],
+      undefined,
+      'guest-expiry-message',
+    );
+    expect(isolatedStore.getTotalUnreadPmCount('usr_ranked')).toBe(
+      unreadBefore + 1,
+    );
+
+    const removed = await isolatedStore.cleanupExpiredGuestSessions(
+      Date.now() + 13 * 60 * 60 * 1000,
+    );
+    expect(removed.removedConversations).toContainEqual({
+      recipientId: 'usr_ranked',
+      guestId,
+    });
+    expect(removed.expiredGuestIds).toContain(guestId);
+    expect(isolatedStore.getTotalUnreadPmCount('usr_ranked')).toBe(
+      unreadBefore,
+    );
+    expect(
+      isolatedStore
+        .listConversationsForUser('usr_ranked')
+        .some((conversation) => conversation.peer.id === guestId),
+    ).toBe(false);
+  });
+
+  it('clears a deleted account notification history and private-message unread count', async () => {
+    const isolatedStore = new DataStore();
+    await isolatedStore.init(false);
+    const notification = {
+      id: 'deleted-account-notification',
+      text: 'Account notification',
+      kind: 'info' as const,
+      createdAt: new Date().toISOString(),
+      read: false,
+      opened: false,
+      category: 'general' as const,
+    };
+    await isolatedStore.syncUserNotifications('usr_reg_1', [notification]);
+    const unreadBefore = isolatedStore.getTotalUnreadPmCount('usr_ranked');
+    isolatedStore.createRealtimePrivateMessage(
+      'usr_reg_1',
+      'usr_ranked',
+      'Message from soon-deleted account',
+      [],
+      undefined,
+      'deleted-account-message',
+    );
+    expect(isolatedStore.getTotalUnreadPmCount('usr_ranked')).toBe(
+      unreadBefore + 1,
+    );
+
+    expect(await isolatedStore.deleteUserAccount('usr_reg_1')).toBe(true);
+    expect(await isolatedStore.syncUserNotifications('usr_reg_1', [])).toEqual(
+      [],
+    );
+    expect(isolatedStore.getTotalUnreadPmCount('usr_ranked')).toBe(
+      unreadBefore,
+    );
+  });
+
   it('enforces rolling 500-message RAM buffer limit', () => {
     for (let i = 0; i < 515; i += 1) {
       publicRoom.appendMessage({

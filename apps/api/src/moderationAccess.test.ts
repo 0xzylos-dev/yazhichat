@@ -17,6 +17,21 @@ describe('temporary moderation access', () => {
     publicRoom.seed(dataStore.listUsers());
   });
 
+  it('keeps deletion timestamps out of ordinary user persistence updates', () => {
+    const user = dataStore.getUserByUsername('mira');
+    if (!user) throw new Error('Expected the login user to exist');
+    const scheduled = {
+      ...user,
+      deletionRequestedAt: '2026-01-01T00:00:00.000Z',
+      deletionScheduledAt: '2026-01-08T00:00:00.000Z',
+    };
+    const persistence = createUserPersistenceUpdate(scheduled);
+    expect(persistence.update.$set).not.toHaveProperty('deletionRequestedAt');
+    expect(persistence.update.$set).not.toHaveProperty('deletionScheduledAt');
+    expect(persistence.update.$unset).not.toHaveProperty('deletionRequestedAt');
+    expect(persistence.update.$unset).not.toHaveProperty('deletionScheduledAt');
+  });
+
   it('blocks restricted login and expires restriction status at the deadline', async () => {
     const user = dataStore.getUserByUsername('mira');
     if (!user) throw new Error('Expected the login user to exist');

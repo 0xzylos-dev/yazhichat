@@ -558,7 +558,7 @@ export function createUserPersistenceUpdate(user: UserRecord): {
 } {
   const { id, ...set } = user;
   const unset: Record<string, 1> = {};
-  const moderationFields = [
+  const unsetWhenMissingFields = [
     'mutedUntil',
     'restrictedUntil',
     'kickedUntil',
@@ -567,7 +567,10 @@ export function createUserPersistenceUpdate(user: UserRecord): {
     'avatarCrop',
   ] as const;
 
-  for (const field of moderationFields) {
+  delete set.deletionRequestedAt;
+  delete set.deletionScheduledAt;
+
+  for (const field of unsetWhenMissingFields) {
     if (user[field] === undefined) {
       delete set[field];
       unset[field] = 1;
@@ -695,6 +698,7 @@ export class DataStore {
     this.youtubeSearchCache.clear();
     this.mainLoungeYouTubePlaylist = [];
     this.femaleVoiceVerificationSubmissions.clear();
+    this.guestSessions.clear();
     this.mode =
       useMongo && mongoose.connection.readyState === 1 ? 'mongodb' : 'memory';
 
@@ -704,6 +708,10 @@ export class DataStore {
     } else {
       this.seedMemory();
     }
+    if (this.mode === 'mongodb') {
+      await UserNotificationModel.deleteMany({ userId: /^guest_/ });
+    }
+    await this.cleanupExpiredGuestSessions();
     await this.removeLegacyPresetBgms();
     await this.refreshAchievementProgress();
     await this.initializeRankedActivity();
@@ -2478,11 +2486,144 @@ export class DataStore {
   getGuestSummaryById(id: string): PublicUserSummary | undefined {
     const guestSession = this.guestSessions.get(id);
     if (!guestSession) return undefined;
-    if (guestSession.expiresAt <= Date.now()) {
-      this.guestSessions.delete(id);
-      return undefined;
-    }
+    if (guestSession.expiresAt <= Date.now()) return undefined;
     return structuredClone(guestSession.summary);
+  }
+
+  async cleanupExpiredGuestSessions(now = Date.now()): Promise<{
+    expiredGuestIds: string[];
+    removedConversations: Array<{ recipientId: string; guestId: string }>;
+  }> {
+    const activeGuestIds = new Set(
+      Array.from(this.guestSessions)
+        .filter(([, guest]) => guest.expiresAt > now)
+        .map(([id]) => id),
+    );
+    const expiredGuestIds = new Set(
+      Array.from(this.guestSessions)
+        .filter(([, guest]) => guest.expiresAt <= now)
+        .map(([id]) => id),
+    );
+    for (const conversation of this.conversations.values()) {
+      for (const participantId of conversation.participants) {
+        if (
+          participantId.startsWith('guest_') &&
+          !activeGuestIds.has(participantId)
+        ) {
+          expiredGuestIds.add(participantId);
+        }
+      }
+    }
+
+    for (const guestId of expiredGuestIds) {
+      this.guestSessions.delete(guestId);
+    }
+    if (this.mode === 'mongodb') {
+      await UserNotificationModel.deleteMany({
+        userId: { $in: [...expiredGuestIds] },
+      });
+    }
+    for (const guestId of expiredGuestIds) {
+      this.userNotifications.delete(guestId);
+    }
+
+    const removedConversations: Array<{
+      recipientId: string;
+      guestId: string;
+    }> = [];
+    for (const conversation of [...this.conversations.values()]) {
+      const expiredGuestId = conversation.participants.find((participantId) =>
+        expiredGuestIds.has(participantId),
+      );
+      if (!expiredGuestId) continue;
+      for (const participantId of conversation.participants) {
+        if (participantId !== expiredGuestId && this.users.has(participantId)) {
+          removedConversations.push({
+            recipientId: participantId,
+            guestId: expiredGuestId,
+          });
+        }
+      }
+      await this.deleteConversationForParticipants(
+        conversation.participants[0],
+        conversation.participants[1],
+      );
+    }
+
+    return {
+      expiredGuestIds: [...expiredGuestIds],
+      removedConversations,
+    };
+  }
+
+  async cancelScheduledAccountDeletion(
+    userId: string,
+    now = new Date(),
+  ): Promise<UserRecord | null> {
+    const nowIso = now.toISOString();
+    if (this.mode === 'mongodb') {
+      const document = await UserModel.findOneAndUpdate(
+        { _id: userId, deletionScheduledAt: { $gt: nowIso } },
+        { $unset: { deletionRequestedAt: 1, deletionScheduledAt: 1 } },
+        { new: true },
+      ).lean();
+      if (!document) return null;
+      const updated = normalizeUser({
+        ...document,
+        id: String(document._id),
+      } as unknown as UserRecord);
+      this.users.set(userId, updated);
+      this.rebuildUserIndexes();
+      return updated;
+    }
+
+    const user = this.users.get(userId);
+    if (
+      !user?.deletionScheduledAt ||
+      Date.parse(user.deletionScheduledAt) <= now.getTime()
+    ) {
+      return null;
+    }
+    delete user.deletionRequestedAt;
+    delete user.deletionScheduledAt;
+    await this.persistUser(user);
+    return user;
+  }
+
+  async scheduleAccountDeletion(
+    userId: string,
+    requestedAt: Date,
+    scheduledAt: Date,
+  ): Promise<UserRecord | null> {
+    const deletionRequestedAt = requestedAt.toISOString();
+    const deletionScheduledAt = scheduledAt.toISOString();
+    if (this.mode === 'mongodb') {
+      const document = await UserModel.findOneAndUpdate(
+        {
+          _id: userId,
+          $or: [
+            { deletionScheduledAt: { $exists: false } },
+            { deletionScheduledAt: null },
+          ],
+        },
+        { $set: { deletionRequestedAt, deletionScheduledAt } },
+        { new: true },
+      ).lean();
+      if (!document) return null;
+      const updated = normalizeUser({
+        ...document,
+        id: String(document._id),
+      } as unknown as UserRecord);
+      this.users.set(userId, updated);
+      this.rebuildUserIndexes();
+      return updated;
+    }
+
+    const user = this.users.get(userId);
+    if (!user || user.deletionScheduledAt) return null;
+    user.deletionRequestedAt = deletionRequestedAt;
+    user.deletionScheduledAt = deletionScheduledAt;
+    return user;
   }
 
   getPublicUserSummaryById(id: string): PublicUserSummary | undefined {
@@ -2964,6 +3105,7 @@ export class DataStore {
 
   async deleteUserAccount(userId: string): Promise<boolean> {
     if (!this.users.has(userId)) return false;
+    await this.flushPendingWrites();
     const removedGiftCounts = new Map<string, number>();
     if (this.mode === 'mongodb') {
       const giftCounts: Array<{ _id: string; count: number }> =
@@ -3014,6 +3156,10 @@ export class DataStore {
       await ReportModel.deleteMany({
         $or: [{ reporterId: userId }, { targetUserId: userId }],
       });
+      await UserNotificationModel.deleteMany({ userId });
+      await SupportQueryModel.deleteMany({ senderId: userId });
+      await FemaleVoiceVerificationSubmissionModel.deleteMany({ userId });
+      await StaffApplicationSubmissionModel.deleteMany({ userId });
       await RankedDailyActivityModel.deleteMany({ userId });
       await RankedPeriodSettlementModel.updateMany(
         { 'awards.userId': userId },
@@ -3034,6 +3180,21 @@ export class DataStore {
     }
 
     this.users.delete(userId);
+    this.userNotifications.delete(userId);
+    for (const [queryId, query] of this.supportQueries) {
+      if (query.senderId === userId) this.supportQueries.delete(queryId);
+    }
+    for (const [submissionId, submission] of this
+      .femaleVoiceVerificationSubmissions) {
+      if (submission.userId === userId) {
+        this.femaleVoiceVerificationSubmissions.delete(submissionId);
+      }
+    }
+    for (const [submissionId, submission] of this.staffApplicationSubmissions) {
+      if (submission.userId === userId) {
+        this.staffApplicationSubmissions.delete(submissionId);
+      }
+    }
     this.rebuildUserIndexes();
     this.invalidateLeaderboardCache();
     for (const [recipientId, count] of removedGiftCounts) {
@@ -3458,6 +3619,14 @@ export class DataStore {
     userId: string,
     notifications: UserNotificationItem[],
   ): Promise<UserNotificationItem[]> {
+    if (!this.users.has(userId)) {
+      if (this.mode === 'mongodb') {
+        await UserNotificationModel.deleteMany({ userId });
+      }
+      this.userNotifications.delete(userId);
+      return [];
+    }
+
     let items = this.userNotifications.get(userId) ?? new Map();
     if (this.mode === 'mongodb') {
       const docs = await UserNotificationModel.find({ userId })
@@ -5035,10 +5204,20 @@ export class DataStore {
   }
 
   getTotalUnreadPmCount(userId: string): number {
+    if (!this.users.has(userId) && !this.getGuestSummaryById(userId)) {
+      return 0;
+    }
     let total = 0;
     for (const conversationId of this.conversationIdsByUser.get(userId) ?? []) {
       const conv = this.conversations.get(conversationId);
-      if (conv) total += conv.unreadCounts[userId] ?? 0;
+      if (!conv) continue;
+      const peerId = conv.participants.find(
+        (participant) => participant !== userId,
+      );
+      if (peerId?.startsWith('guest_') && !this.getGuestSummaryById(peerId)) {
+        continue;
+      }
+      total += conv.unreadCounts[userId] ?? 0;
     }
     return total;
   }

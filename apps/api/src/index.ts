@@ -31,7 +31,9 @@ const io = new Server(httpServer, {
 const app = createApp(io);
 let deletionWorker: NodeJS.Timeout | undefined;
 let conversationCleanupWorker: NodeJS.Timeout | undefined;
+let guestSessionCleanupWorker: NodeJS.Timeout | undefined;
 let conversationCleanupRunning = false;
+let guestSessionCleanupRunning = false;
 let loungeResetWorker: NodeJS.Timeout | undefined;
 let deletionSweepRunning = false;
 httpServer.on('request', (request, response) => {
@@ -164,6 +166,38 @@ async function start(): Promise<void> {
       conversationCleanupRunning = false;
     }
   };
+  const cleanupExpiredGuestSessions = async () => {
+    if (guestSessionCleanupRunning) return;
+    guestSessionCleanupRunning = true;
+    try {
+      const cleanup = await dataStore.cleanupExpiredGuestSessions();
+      for (const conversation of cleanup.removedConversations) {
+        io.to(`user:${conversation.recipientId}`).emit(
+          'pm:conversation_deleted',
+          {
+            peerId: conversation.guestId,
+            deletedBy: conversation.guestId,
+            totalUnread: dataStore.getTotalUnreadPmCount(
+              conversation.recipientId,
+            ),
+          },
+        );
+      }
+      for (const guestId of cleanup.expiredGuestIds) {
+        io.to(`user:${guestId}`).emit('guest:session_expired');
+        io.in(`user:${guestId}`).disconnectSockets(true);
+      }
+    } catch (error) {
+      console.error('Expired guest session cleanup failed:', error);
+    } finally {
+      guestSessionCleanupRunning = false;
+    }
+  };
+  await cleanupExpiredGuestSessions();
+  guestSessionCleanupWorker = setInterval(
+    () => void cleanupExpiredGuestSessions(),
+    60_000,
+  );
   await cleanupConversationHistory();
   conversationCleanupWorker = setInterval(() => void cleanupConversationHistory(), 60 * 60 * 1000);
 
@@ -184,6 +218,7 @@ async function shutdown(signal: string): Promise<void> {
   console.info(`Received ${signal}; shutting down`);
   if (deletionWorker) clearInterval(deletionWorker);
   if (conversationCleanupWorker) clearInterval(conversationCleanupWorker);
+  if (guestSessionCleanupWorker) clearInterval(guestSessionCleanupWorker);
   if (loungeResetWorker) clearTimeout(loungeResetWorker);
   io.close();
   await dataStore.flushPendingWrites();

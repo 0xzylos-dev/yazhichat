@@ -483,12 +483,15 @@ export function createUsersRouter(io: Server): Router {
       const scheduledAt = new Date(
         requestedAt.getTime() + 7 * 24 * 60 * 60 * 1000,
       );
-      const updated = await dataStore.updateUser(user.id, (account) => {
-        account.deletionRequestedAt = requestedAt.toISOString();
-        account.deletionScheduledAt = scheduledAt.toISOString();
-      });
+      const updated = await dataStore.scheduleAccountDeletion(
+        user.id,
+        requestedAt,
+        scheduledAt,
+      );
       if (!updated) {
-        res.status(404).json({ error: 'Account not found' });
+        res
+          .status(409)
+          .json({ error: 'Account deletion is already scheduled' });
         return;
       }
       res.json({
@@ -519,12 +522,11 @@ export function createUsersRouter(io: Server): Router {
           .json({ error: 'The account deletion deadline has passed' });
         return;
       }
-      const updated = await dataStore.updateUser(user.id, (account) => {
-        delete account.deletionRequestedAt;
-        delete account.deletionScheduledAt;
-      });
+      const updated = await dataStore.cancelScheduledAccountDeletion(user.id);
       if (!updated) {
-        res.status(404).json({ error: 'Account not found' });
+        res.status(409).json({
+          error: 'The account deletion deadline passed or the request changed',
+        });
         return;
       }
       res.json({
