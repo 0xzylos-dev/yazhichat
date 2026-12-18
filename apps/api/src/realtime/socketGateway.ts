@@ -200,6 +200,7 @@ export function attachSocketGateway(io: Server): void {
           broadcastPublicJoinNotice(io, socket, presence.username);
           void (async () => {
             await socket.join(`user:${session.sub}`);
+            const totalUnread = await dataStore.getTotalUnreadPmCountOnDemand(session.sub);
             let after: { createdAt: string; id: string } | undefined;
             while (socket.connected) {
               const pendingMessages =
@@ -220,7 +221,7 @@ export function attachSocketGateway(io: Server): void {
                   ...(message.clientMessageId
                     ? { clientMessageId: message.clientMessageId }
                     : {}),
-                  totalUnread: dataStore.getTotalUnreadPmCount(session.sub),
+                  totalUnread,
                 });
               }
               const last = pendingMessages[pendingMessages.length - 1]!;
@@ -736,6 +737,7 @@ export function attachSocketGateway(io: Server): void {
               ? raw.clientMessageId
               : randomUUID();
           if (peerIsOnline) {
+            await dataStore.getConversationForParticipants(sender.id, peer.id);
             const realtime = dataStore.createRealtimePrivateMessage(
               sender.id,
               peer.id,
@@ -757,7 +759,7 @@ export function attachSocketGateway(io: Server): void {
             const deliveryStartedAt = performance.now();
             io.to(`user:${peer.id}`).emit('pm:receive', {
               ...payload,
-              totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
+              totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(peer.id),
             });
             io.to(`user:${sender.id}`).emit('pm:sent', payload);
             ack?.({ ok: true, message: realtime.message, clientMessageId });
@@ -792,7 +794,7 @@ export function attachSocketGateway(io: Server): void {
           };
           io.to(`user:${peer.id}`).emit('pm:receive', {
             ...payload,
-            totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
+            totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(peer.id),
           });
           io.to(`user:${sender.id}`).emit('pm:sent', payload);
           ack?.({

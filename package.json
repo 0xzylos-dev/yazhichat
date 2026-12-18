@@ -12,7 +12,7 @@
     "build": "pnpm --recursive --if-present build",
     "lint": "eslint .",
     "typecheck": "pnpm --recursive --if-present typecheck",
-    "test": "pnpm --filter @yazhichat/api test",
+    "test": "pnpm --recursive --if-present test",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

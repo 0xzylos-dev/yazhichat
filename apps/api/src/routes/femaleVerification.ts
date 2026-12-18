@@ -4,7 +4,7 @@ import type { Server } from 'socket.io';
 import { z } from 'zod';
 import type { FemaleVerificationStatus } from '../domain/types.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
-import { dataStore, toPublicUser } from '../store/dataStore.js';
+import { dataStore } from '../store/dataStore.js';
 
 const voiceSubmissionSchema = z.object({
   challengeId: z.uuid(),

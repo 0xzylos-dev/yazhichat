@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { createApp, isAllowedOrigin } from './app.js';
 import { finalizeUserAccountDeletion } from './accountDeletion.js';
 import { config } from './config.js';
+import { gameRoomService } from './games/gameRoom.js';
 import {
   getMillisecondsUntilPublicLoungeMidnight,
   getPublicLoungeDateKey,
@@ -31,11 +32,15 @@ const io = new Server(httpServer, {
 const app = createApp(io);
 let deletionWorker: NodeJS.Timeout | undefined;
 let conversationCleanupWorker: NodeJS.Timeout | undefined;
+let publicVideoCleanupWorker: NodeJS.Timeout | undefined;
+let publicVideoCleanupRunning = false;
 let guestSessionCleanupWorker: NodeJS.Timeout | undefined;
 let conversationCleanupRunning = false;
 let guestSessionCleanupRunning = false;
 let loungeResetWorker: NodeJS.Timeout | undefined;
+let gameChallengeCleanupWorker: NodeJS.Timeout | undefined;
 let deletionSweepRunning = false;
+let gameChallengeCleanupRunning = false;
 httpServer.on('request', (request, response) => {
   const requestPath = request.url?.split('?', 1)[0];
   if (
@@ -82,6 +87,7 @@ async function start(): Promise<void> {
   }
 
   await dataStore.init(mongoConnected);
+  await gameRoomService.reconcileMongoState();
   if (
     dataStore.getStorageMode() === 'mongodb' &&
     config.NODE_ENV !== 'production'
@@ -127,6 +133,38 @@ async function start(): Promise<void> {
     }, getMillisecondsUntilPublicLoungeMidnight());
   };
   scheduleLoungeReset();
+  const expireGameChallenges = async () => {
+    if (gameChallengeCleanupRunning) return;
+    gameChallengeCleanupRunning = true;
+    try {
+      const expired = await gameRoomService.expireChallenges();
+      for (const challenge of expired) {
+        const initiator = dataStore.getUserById(challenge.initiatorId);
+        io.to(`user:${challenge.initiatorId}`).emit(
+          'games:challenge_expired',
+          {
+            id: challenge.id,
+            ...(initiator ? { gold: initiator.gold } : {}),
+          },
+        );
+        io.emit('games:challenge_closed', { id: challenge.id });
+      }
+    } catch (error) {
+      console.error('Game challenge expiry failed:', error);
+    } finally {
+      gameChallengeCleanupRunning = false;
+    }
+    try {
+      await gameRoomService.reconcileMongoState();
+    } catch (error) {
+      console.error('Game state reconciliation failed:', error);
+    }
+  };
+  await expireGameChallenges();
+  gameChallengeCleanupWorker = setInterval(
+    () => void expireGameChallenges(),
+    15_000,
+  );
   const sweepScheduledDeletions = async () => {
     if (deletionSweepRunning) return;
     deletionSweepRunning = true;
@@ -159,7 +197,8 @@ async function start(): Promise<void> {
     conversationCleanupRunning = true;
     try {
       const result = await dataStore.cleanupExpiredConversationMessages();
-      if (result.privateDeleted || result.publicDeleted) console.info('Expired conversation history cleaned up', result);
+      if (result.privateDeleted || result.publicDeleted)
+        console.info('Expired conversation history cleaned up', result);
     } catch (error) {
       console.error('Conversation history cleanup failed:', error);
     } finally {
@@ -177,7 +216,7 @@ async function start(): Promise<void> {
           {
             peerId: conversation.guestId,
             deletedBy: conversation.guestId,
-            totalUnread: dataStore.getTotalUnreadPmCount(
+            totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(
               conversation.recipientId,
             ),
           },
@@ -199,7 +238,29 @@ async function start(): Promise<void> {
     60_000,
   );
   await cleanupConversationHistory();
-  conversationCleanupWorker = setInterval(() => void cleanupConversationHistory(), 60 * 60 * 1000);
+  conversationCleanupWorker = setInterval(
+    () => void cleanupConversationHistory(),
+    60 * 60 * 1000,
+  );
+  const expireLoungeVideos = async () => {
+    if (publicVideoCleanupRunning) return;
+    publicVideoCleanupRunning = true;
+    try {
+      for (const message of publicRoom.expireVideos()) {
+        io.to('public').emit('public:message_updated', message);
+      }
+      await dataStore.expirePublicVideoAttachments();
+    } catch (error) {
+      console.error('Lounge video expiry failed:', error);
+    } finally {
+      publicVideoCleanupRunning = false;
+    }
+  };
+  await expireLoungeVideos();
+  publicVideoCleanupWorker = setInterval(
+    () => void expireLoungeVideos(),
+    15_000,
+  );
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);
@@ -218,7 +279,9 @@ async function shutdown(signal: string): Promise<void> {
   console.info(`Received ${signal}; shutting down`);
   if (deletionWorker) clearInterval(deletionWorker);
   if (conversationCleanupWorker) clearInterval(conversationCleanupWorker);
+  if (publicVideoCleanupWorker) clearInterval(publicVideoCleanupWorker);
   if (guestSessionCleanupWorker) clearInterval(guestSessionCleanupWorker);
+  if (gameChallengeCleanupWorker) clearInterval(gameChallengeCleanupWorker);
   if (loungeResetWorker) clearTimeout(loungeResetWorker);
   io.close();
   await dataStore.flushPendingWrites();

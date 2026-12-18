@@ -41,10 +41,13 @@ const VIDEO_TYPES = new Set([
 ]);
 
 export const MAX_CHAT_MEDIA_BYTES = 5 * 1024 * 1024;
+export const MAX_CHAT_VIDEO_BYTES = 7.5 * 1024 * 1024;
+export const MAX_CHAT_AUDIO_BYTES = 128 * 1024 * 1024;
+export const MAX_CHAT_AUDIO_SECONDS = 120;
 
 export function getChatMediaUploadError(
   file: File,
-  maxBytes = MAX_CHAT_MEDIA_BYTES,
+  maxBytes?: number,
 ): string | null {
   const { type, size } = file;
   const category = getChatMediaUploadCategory(type);
@@ -53,10 +56,44 @@ export function getChatMediaUploadError(
   }
   if (size <= 0) return 'The selected file is empty.';
 
-  if (size > maxBytes) {
-    return `Media files must be ${maxBytes / 1024 / 1024} MB or smaller.`;
+  const limit =
+    maxBytes ??
+    (category === 'video'
+      ? MAX_CHAT_VIDEO_BYTES
+      : category === 'audio'
+        ? MAX_CHAT_AUDIO_BYTES
+        : MAX_CHAT_MEDIA_BYTES);
+  if (size > limit) {
+    return `This file exceeds the ${limit / 1024 / 1024} MB upload limit.`;
   }
   return null;
+}
+
+async function checkAudioDuration(file: File): Promise<void> {
+  if (getChatMediaUploadCategory(file.type) !== 'audio') return;
+  const url = URL.createObjectURL(file);
+  try {
+    const duration = await new Promise<number | null>((resolve) => {
+      const audio = new Audio();
+      const finish = (value: number | null) => {
+        clearTimeout(timeout);
+        audio.removeAttribute('src');
+        audio.load();
+        resolve(value);
+      };
+      const timeout = setTimeout(() => finish(null), 5000);
+      audio.onloadedmetadata = () =>
+        finish(Number.isFinite(audio.duration) ? audio.duration : null);
+      audio.onerror = () => finish(null);
+      audio.preload = 'metadata';
+      audio.src = url;
+    });
+    if (duration !== null && duration > MAX_CHAT_AUDIO_SECONDS) {
+      throw new Error('Audio must be 2 minutes or shorter.');
+    }
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 export function getChatMediaUploadCategory(
@@ -85,6 +122,7 @@ export async function uploadChatMediaWithPresign(
   token: string,
   purpose: 'public-chat' | 'community-feed' = 'public-chat',
 ): Promise<{ attachment: UploadedChatMedia }> {
+  await checkAudioDuration(file);
   const fallbackPath =
     purpose === 'community-feed'
       ? '/api/chat/media?purpose=community-feed'

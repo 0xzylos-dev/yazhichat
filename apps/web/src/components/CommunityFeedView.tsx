@@ -51,7 +51,7 @@ interface CommunityFeedViewProps {
 
 const STAFF_ROLES = new Set(['OWNER', 'ADMIN', 'MODERATOR']);
 const MAX_FEED_IMAGES = 1;
-const MAX_FEED_IMAGE_BYTES = 2.5 * 1024 * 1024;
+const MAX_FEED_IMAGE_BYTES = 2 * 1024 * 1024;
 const FEED_REACTIONS: Array<{
   type: CommunityReactionType;
   emoji: string;

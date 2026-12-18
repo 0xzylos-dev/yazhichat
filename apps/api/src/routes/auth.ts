@@ -173,7 +173,7 @@ const loginAccountIpLimiter = rateLimit({
   },
 });
 
-function buildSessionPayload(
+async function buildSessionPayload(
   user: PublicUserSummary,
   isGuest: boolean,
   token: string,
@@ -193,7 +193,7 @@ function buildSessionPayload(
     preferences: dataStore.getUserById(user.id)?.preferences,
     permissions: getPermissionsForRole(user.role, matrix),
     tierAllowance,
-    unreadPmCount: dataStore.getTotalUnreadPmCount(user.id),
+    unreadPmCount: await dataStore.getTotalUnreadPmCountOnDemand(user.id),
   };
 }
 
@@ -354,7 +354,7 @@ export function createAuthRouter(io: Server): Router {
     res
       .status(201)
       .json(
-        buildSessionPayload(
+        await buildSessionPayload(
           toPublicUser(user, user.id, user.role),
           false,
           token,
@@ -455,7 +455,7 @@ export function createAuthRouter(io: Server): Router {
     });
 
     res.json(
-      buildSessionPayload(toPublicUser(user, user.id, user.role), false, token),
+      await buildSessionPayload(toPublicUser(user, user.id, user.role), false, token),
     );
   });
 
@@ -562,7 +562,7 @@ export function createAuthRouter(io: Server): Router {
       deviceHash: requireDeviceHash(res),
     });
     res.json(
-      buildSessionPayload(
+      await buildSessionPayload(
         toPublicUser(user, user.id, user.role),
         false,
         token,
@@ -766,10 +766,10 @@ export function createAuthRouter(io: Server): Router {
       60 * 60 * 12,
     );
 
-    res.json(buildSessionPayload(guestSummary, true, token));
+    res.json(await buildSessionPayload(guestSummary, true, token));
   });
 
-  router.get('/me', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/me', requireAuth, async (req: AuthenticatedRequest, res) => {
     const auth = req.auth!;
     if (auth.isGuest) {
       const now = new Date().toISOString();
@@ -810,7 +810,7 @@ export function createAuthRouter(io: Server): Router {
         },
         60 * 60 * 12,
       );
-      res.json(buildSessionPayload(guestSummary, true, renewedToken));
+      res.json(await buildSessionPayload(guestSummary, true, renewedToken));
       return;
     }
 
@@ -831,7 +831,7 @@ export function createAuthRouter(io: Server): Router {
       ...(auth.deviceHash ? { deviceHash: auth.deviceHash } : {}),
     });
     res.json({
-      ...buildSessionPayload(
+      ...(await buildSessionPayload(
         {
           ...toPublicUser(user, user.id, user.role),
           email: user.email,
@@ -840,7 +840,7 @@ export function createAuthRouter(io: Server): Router {
         renewedToken,
         auth.staffRoomAccessVersion ===
           dataStore.getStaffRoomSecretConfig()?.version,
-      ),
+      )),
       preferences: user.preferences,
       goldEarnedToday: user.goldEarnedToday,
       gifsSharedToday: user.gifsSharedToday,

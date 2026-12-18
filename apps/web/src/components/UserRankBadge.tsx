@@ -1,24 +1,68 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react';
 import { createPortal } from 'react-dom';
-import { LottieLight } from 'lottie-react';
 import { Info, User } from 'lucide-react';
-import adminUserBadgeAnimation from '../assets/admin-user-badge.json';
-import djUserBadgeAnimation from '../assets/dj-user-badge.json';
-import moderatorUserBadgeAnimation from '../assets/moderator-user-badge.json';
-import onlineUserBadgeAnimation from '../assets/online-user-badge.json';
-import ownerUserBadgeAnimation from '../assets/owner-user-badge.json';
-import patrolUserBadgeAnimation from '../assets/patrol-user-badge.json';
-import premiumUserBadgeAnimation from '../assets/premium-user-badge.json';
-import queensUserBadgeAnimation from '../assets/queens-user-badge.json';
-import rjUserBadgeAnimation from '../assets/rj-user-badge.json';
-import sharksUserBadgeAnimation from '../assets/sharks-user-badge.json';
-import vipUserBadgeAnimation from '../assets/vip-user-badge.json';
-import type {
-  FemaleVerificationStatus,
-  RewardTier,
-  Role,
-} from '../types';
+import type { FemaleVerificationStatus, RewardTier, Role } from '../types';
 import { TierBadge } from './RoleBadge';
+
+const LottieLight = lazy(() =>
+  import('lottie-react').then((module) => ({ default: module.LottieLight })),
+);
+
+type BadgeAnimationSource = NonNullable<
+  ComponentProps<typeof LottieLight>['src']
+>;
+type AnimatedRole =
+  | 'OWNER'
+  | 'ADMIN'
+  | 'MODERATOR'
+  | 'PATROL'
+  | 'RJ'
+  | 'DJ'
+  | 'PREMIUM'
+  | 'YAZHI_SHARKS'
+  | 'YAZHI_QUEENS'
+  | 'VIP'
+  | 'ONLINE';
+
+const ROLE_BADGE_ANIMATION_LOADERS: Record<
+  AnimatedRole,
+  () => Promise<BadgeAnimationSource>
+> = {
+  OWNER: () =>
+    import('../assets/owner-user-badge.json').then((module) => module.default),
+  ADMIN: () =>
+    import('../assets/admin-user-badge.json').then((module) => module.default),
+  MODERATOR: () =>
+    import('../assets/moderator-user-badge.json').then(
+      (module) => module.default,
+    ),
+  PATROL: () =>
+    import('../assets/patrol-user-badge.json').then((module) => module.default),
+  RJ: () =>
+    import('../assets/rj-user-badge.json').then((module) => module.default),
+  DJ: () =>
+    import('../assets/dj-user-badge.json').then((module) => module.default),
+  PREMIUM: () =>
+    import('../assets/premium-user-badge.json').then(
+      (module) => module.default,
+    ),
+  YAZHI_SHARKS: () =>
+    import('../assets/sharks-user-badge.json').then((module) => module.default),
+  YAZHI_QUEENS: () =>
+    import('../assets/queens-user-badge.json').then((module) => module.default),
+  VIP: () =>
+    import('../assets/vip-user-badge.json').then((module) => module.default),
+  ONLINE: () =>
+    import('../assets/online-user-badge.json').then((module) => module.default),
+};
 
 export const STAFF_USER_REWARD_TIERS: RewardTier[] = [
   'BRONZE',
@@ -142,7 +186,10 @@ export function StaffBadgeLegend({ kind }: { kind: 'role' | 'tier' }) {
                 );
               })}
               {kind === 'role' && (
-                <div className="staff-badge-legend-item" key="female-unverified">
+                <div
+                  className="staff-badge-legend-item"
+                  key="female-unverified"
+                >
                   <UserRankBadge
                     role="REGISTERED"
                     femaleVerificationStatus="unverified"
@@ -158,33 +205,6 @@ export function StaffBadgeLegend({ kind }: { kind: 'role' | 'tier' }) {
         )}
     </>
   );
-}
-
-function getRoleBadgeAnimation(role: Role) {
-  switch (role) {
-    case 'OWNER':
-      return ownerUserBadgeAnimation;
-    case 'ADMIN':
-      return adminUserBadgeAnimation;
-    case 'MODERATOR':
-      return moderatorUserBadgeAnimation;
-    case 'PATROL':
-      return patrolUserBadgeAnimation;
-    case 'PREMIUM':
-      return premiumUserBadgeAnimation;
-    case 'YAZHI_SHARKS':
-      return sharksUserBadgeAnimation;
-    case 'RJ':
-      return rjUserBadgeAnimation;
-    case 'DJ':
-      return djUserBadgeAnimation;
-    case 'YAZHI_QUEENS':
-      return queensUserBadgeAnimation;
-    case 'VIP':
-      return vipUserBadgeAnimation;
-    default:
-      return onlineUserBadgeAnimation;
-  }
 }
 
 export const UserRankBadge = memo(function UserRankBadge({
@@ -223,6 +243,35 @@ export const UserRankBadge = memo(function UserRankBadge({
     height: size,
     flex: `0 0 ${size}px`,
   };
+  const animatedRole =
+    role === 'OWNER' ||
+    role === 'ADMIN' ||
+    role === 'MODERATOR' ||
+    role === 'PATROL' ||
+    role === 'RJ' ||
+    role === 'DJ' ||
+    role === 'PREMIUM' ||
+    role === 'YAZHI_SHARKS' ||
+    role === 'YAZHI_QUEENS' ||
+    role === 'VIP'
+      ? role
+      : 'ONLINE';
+  const shouldLoadAnimation = role !== 'GUEST' && role !== 'REGISTERED';
+  const [loadedAnimation, setLoadedAnimation] = useState<{
+    role: AnimatedRole;
+    source: BadgeAnimationSource;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!shouldLoadAnimation) return;
+    let active = true;
+    void ROLE_BADGE_ANIMATION_LOADERS[animatedRole]().then((source) => {
+      if (active) setLoadedAnimation({ role: animatedRole, source });
+    });
+    return () => {
+      active = false;
+    };
+  }, [animatedRole, shouldLoadAnimation]);
 
   if (role === 'GUEST') {
     return (
@@ -247,8 +296,7 @@ export const UserRankBadge = memo(function UserRankBadge({
         className={classes}
         style={{ ...style, objectFit: 'contain' }}
         src={
-          femaleVerificationStatus &&
-          femaleVerificationStatus !== 'verified'
+          femaleVerificationStatus && femaleVerificationStatus !== 'verified'
             ? '/background/unverified_badge.png'
             : '/background/verified_badge.png'
         }
@@ -259,14 +307,22 @@ export const UserRankBadge = memo(function UserRankBadge({
     );
   }
 
+  if (!loadedAnimation || loadedAnimation.role !== animatedRole) {
+    return <span className={classes} style={style} aria-hidden="true" />;
+  }
+
   return (
-    <LottieLight
-      className={classes}
-      style={style}
-      src={getRoleBadgeAnimation(role)}
-      loop
-      autoplay
-      aria-hidden="true"
-    />
+    <Suspense
+      fallback={<span className={classes} style={style} aria-hidden="true" />}
+    >
+      <LottieLight
+        className={classes}
+        style={style}
+        src={loadedAnimation.source}
+        loop
+        autoplay
+        aria-hidden="true"
+      />
+    </Suspense>
   );
 });

@@ -626,13 +626,19 @@ export function createUsersRouter(io: Server): Router {
   );
 
   router.get('/', (req, res) => {
-    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const q =
+      typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
     const limitParam =
-      typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : NaN;
+      typeof req.query.limit === 'string'
+        ? Number.parseInt(req.query.limit, 10)
+        : NaN;
     const offsetParam =
-      typeof req.query.offset === 'string' ? Number.parseInt(req.query.offset, 10) : 0;
+      typeof req.query.offset === 'string'
+        ? Number.parseInt(req.query.offset, 10)
+        : 0;
 
-    const offset = Number.isFinite(offsetParam) && offsetParam > 0 ? offsetParam : 0;
+    const offset =
+      Number.isFinite(offsetParam) && offsetParam > 0 ? offsetParam : 0;
     const limit =
       Number.isFinite(limitParam) && limitParam > 0
         ? Math.min(limitParam, 500)
@@ -729,7 +735,7 @@ export function createUsersRouter(io: Server): Router {
       return;
     }
 
-    const media = dataStore.getMediaMetadataById(mediaId.data);
+    const media = await dataStore.getMediaMetadataByIdOnDemand(mediaId.data);
     if (
       !media ||
       media.mediaType !== 'profile_background' ||
@@ -763,7 +769,7 @@ export function createUsersRouter(io: Server): Router {
       return;
     }
 
-    const media = dataStore.getMediaMetadataById(mediaId.data);
+    const media = await dataStore.getMediaMetadataByIdOnDemand(mediaId.data);
     if (
       !media ||
       media.mediaType !== 'avatar' ||
@@ -797,7 +803,7 @@ export function createUsersRouter(io: Server): Router {
       return;
     }
 
-    const media = dataStore.getMediaMetadataById(mediaId.data);
+    const media = await dataStore.getMediaMetadataByIdOnDemand(mediaId.data);
     if (
       !media ||
       media.mediaType !== 'bgm' ||
@@ -1106,11 +1112,7 @@ export function createUsersRouter(io: Server): Router {
       }
 
       res.json({
-        user: toPublicUser(
-          updated,
-          updated.id,
-          auth.role,
-        ),
+        user: toPublicUser(updated, updated.id, auth.role),
         preferences: updated.preferences,
       });
     },
@@ -1147,7 +1149,7 @@ export function createUsersRouter(io: Server): Router {
         }
       }
 
-      const previousMedia = dataStore.listOwnerMediaMetadata(
+      const previousMedia = await dataStore.listOwnerMediaMetadataOnDemand(
         req.auth!.sub,
         'profile_background',
       );
@@ -1223,7 +1225,7 @@ export function createUsersRouter(io: Server): Router {
         res.status(404).json({ error: 'Account not found' });
         return;
       }
-      const previousMedia = dataStore.listOwnerMediaMetadata(
+      const previousMedia = await dataStore.listOwnerMediaMetadataOnDemand(
         req.auth!.sub,
         'profile_background',
       );
@@ -1317,7 +1319,7 @@ export function createUsersRouter(io: Server): Router {
         return;
       }
 
-      const previousAvatars = dataStore.listOwnerMediaMetadata(
+      const previousAvatars = await dataStore.listOwnerMediaMetadataOnDemand(
         auth.sub,
         'avatar',
       );
@@ -1420,7 +1422,7 @@ export function createUsersRouter(io: Server): Router {
         return;
       }
 
-      const previousAvatars = dataStore.listOwnerMediaMetadata(
+      const previousAvatars = await dataStore.listOwnerMediaMetadataOnDemand(
         req.auth!.sub,
         'avatar',
       );
@@ -1484,7 +1486,7 @@ export function createUsersRouter(io: Server): Router {
         res.status(404).json({ error: 'Account not found' });
         return;
       }
-      const previousAvatars = dataStore.listOwnerMediaMetadata(
+      const previousAvatars = await dataStore.listOwnerMediaMetadataOnDemand(
         req.auth!.sub,
         'avatar',
       );
@@ -1582,7 +1584,7 @@ export function createUsersRouter(io: Server): Router {
         res.status(404).json({ error: 'Account not found' });
         return;
       }
-      const currentPoolUsage = dataStore.getBgmPoolUsageBytes();
+      const currentPoolUsage = await dataStore.getBgmPoolUsageBytesOnDemand();
       const existingOwnerBytes = currentUser.bgm?.sizeBytes ?? 0;
       const projectedPool =
         currentPoolUsage - existingOwnerBytes + req.body.length;
@@ -1593,7 +1595,7 @@ export function createUsersRouter(io: Server): Router {
         return;
       }
 
-      const previousMedia = dataStore.listOwnerMediaMetadata(
+      const previousMedia = await dataStore.listOwnerMediaMetadataOnDemand(
         req.auth!.sub,
         'bgm',
       );
@@ -1645,7 +1647,7 @@ export function createUsersRouter(io: Server): Router {
       }
       res.json({
         user: toPublicUser(updated),
-        bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),
+        bgmPoolUsedBytes: await dataStore.getBgmPoolUsageBytesOnDemand(),
         bgmPoolLimitBytes: rewardConfig.bgmPoolLimitBytes,
       });
     },
@@ -1674,8 +1676,11 @@ export function createUsersRouter(io: Server): Router {
 
       const resolvedUrl = parsed.data.url;
       const sizeBytes = 0;
-      const previousMedia = dataStore.listOwnerMediaMetadata(auth.sub, 'bgm');
-      const currentPoolUsage = dataStore.getBgmPoolUsageBytes();
+      const previousMedia = await dataStore.listOwnerMediaMetadataOnDemand(
+        auth.sub,
+        'bgm',
+      );
+      const currentPoolUsage = await dataStore.getBgmPoolUsageBytesOnDemand();
       const existingOwnerBytes = currentUser.bgm?.sizeBytes ?? 0;
       const projectedPool = currentPoolUsage - existingOwnerBytes + sizeBytes;
       if (projectedPool > rewardConfig.bgmPoolLimitBytes) {
@@ -1728,7 +1733,7 @@ export function createUsersRouter(io: Server): Router {
 
       res.json({
         user: toPublicUser(updated),
-        bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),
+        bgmPoolUsedBytes: await dataStore.getBgmPoolUsageBytesOnDemand(),
         bgmPoolLimitBytes: rewardConfig.bgmPoolLimitBytes,
       });
     },
@@ -1754,11 +1759,7 @@ export function createUsersRouter(io: Server): Router {
       const { mediaType, sizeBytes } = parsed.data;
       const requiredPerm = mediaType === 'bgm' ? 'bgm:manage' : 'profile:edit';
       if (
-        !hasPermission(
-          auth.role,
-          requiredPerm,
-          dataStore.getPermissionMatrix(),
-        )
+        !hasPermission(auth.role, requiredPerm, dataStore.getPermissionMatrix())
       ) {
         res.status(403).json({ error: 'Permission denied' });
         return;
@@ -1770,10 +1771,8 @@ export function createUsersRouter(io: Server): Router {
         return;
       }
 
-      let normalizedMime = parsed.data.mimeType
-        .toLowerCase()
-        .split(';', 1)[0]
-        ?.trim() ?? '';
+      let normalizedMime =
+        parsed.data.mimeType.toLowerCase().split(';', 1)[0]?.trim() ?? '';
 
       if (mediaType === 'avatar') {
         if (!isPublicImageMimeType(normalizedMime)) {
@@ -1791,7 +1790,8 @@ export function createUsersRouter(io: Server): Router {
       } else if (mediaType === 'profile_background') {
         if (!isProfileBackgroundMimeType(normalizedMime)) {
           res.status(415).json({
-            error: 'Choose a valid JPEG, PNG, GIF, WebP, AVIF, MP4, or WebM file',
+            error:
+              'Choose a valid JPEG, PNG, GIF, WebP, AVIF, MP4, or WebM file',
           });
           return;
         }
@@ -1823,7 +1823,7 @@ export function createUsersRouter(io: Server): Router {
           });
           return;
         }
-        const currentPoolUsage = dataStore.getBgmPoolUsageBytes();
+        const currentPoolUsage = await dataStore.getBgmPoolUsageBytesOnDemand();
         const existingOwnerBytes = currentUser.bgm?.sizeBytes ?? 0;
         if (
           currentPoolUsage - existingOwnerBytes + sizeBytes >
@@ -1896,11 +1896,7 @@ export function createUsersRouter(io: Server): Router {
       const requiredPerm =
         payload.scope === 'bgm' ? 'bgm:manage' : 'profile:edit';
       if (
-        !hasPermission(
-          auth.role,
-          requiredPerm,
-          dataStore.getPermissionMatrix(),
-        )
+        !hasPermission(auth.role, requiredPerm, dataStore.getPermissionMatrix())
       ) {
         res.status(403).json({ error: 'Permission denied' });
         return;
@@ -1913,7 +1909,7 @@ export function createUsersRouter(io: Server): Router {
       }
 
       if (payload.scope === 'avatar') {
-        const previousAvatars = dataStore.listOwnerMediaMetadata(
+        const previousAvatars = await dataStore.listOwnerMediaMetadataOnDemand(
           auth.sub,
           'avatar',
         );
@@ -1955,7 +1951,7 @@ export function createUsersRouter(io: Server): Router {
       }
 
       if (payload.scope === 'profile_background') {
-        const previousMedia = dataStore.listOwnerMediaMetadata(
+        const previousMedia = await dataStore.listOwnerMediaMetadataOnDemand(
           auth.sub,
           'profile_background',
         );
@@ -2003,7 +1999,10 @@ export function createUsersRouter(io: Server): Router {
         return;
       }
       const rewardConfig = dataStore.getRewardConfig();
-      const previousMedia = dataStore.listOwnerMediaMetadata(auth.sub, 'bgm');
+      const previousMedia = await dataStore.listOwnerMediaMetadataOnDemand(
+        auth.sub,
+        'bgm',
+      );
       const updated = await dataStore.updateUser(auth.sub, (user) => {
         user.bgm = {
           title: parsed.data.title!,
@@ -2042,7 +2041,7 @@ export function createUsersRouter(io: Server): Router {
       }
       res.json({
         user: toPublicUser(updated),
-        bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),
+        bgmPoolUsedBytes: await dataStore.getBgmPoolUsageBytesOnDemand(),
         bgmPoolLimitBytes: rewardConfig.bgmPoolLimitBytes,
       });
     },
@@ -2054,7 +2053,10 @@ export function createUsersRouter(io: Server): Router {
     requirePermission('bgm:manage'),
     async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
-      const previousMedia = dataStore.listOwnerMediaMetadata(auth.sub, 'bgm');
+      const previousMedia = await dataStore.listOwnerMediaMetadataOnDemand(
+        auth.sub,
+        'bgm',
+      );
       const updated = await dataStore.updateUser(auth.sub, (u) => {
         delete u.bgm;
       });
@@ -2074,7 +2076,7 @@ export function createUsersRouter(io: Server): Router {
       }
       res.json({
         user: toPublicUser(updated),
-        bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),
+        bgmPoolUsedBytes: await dataStore.getBgmPoolUsageBytesOnDemand(),
       });
     },
   );

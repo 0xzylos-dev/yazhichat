@@ -98,7 +98,7 @@ export const ComposerMessageInput = forwardRef<
       onChange={handleInput}
       onSelect={onSelectionChange}
       onKeyUp={onSelectionChange}
-      onMouseUp={(_event: MouseEvent<HTMLInputElement>) => onSelectionChange()}
+      onMouseUp={() => onSelectionChange()}
       onBlur={onBlur}
       onFocus={onFocus}
       onKeyDown={onKeyDown}

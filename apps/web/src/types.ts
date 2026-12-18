@@ -84,6 +84,7 @@ export type AppPage =
   | 'staff-room'
   | 'pm'
   | 'leaderboards'
+  | 'games'
   | 'reports'
   | 'queries'
   | 'profile'
@@ -196,6 +197,7 @@ export interface MessageAttachment {
   position?: number;
   youtubeId?: string;
   previewUrl?: string;
+  expiresAt?: string;
 }
 
 export interface ReplyRef {

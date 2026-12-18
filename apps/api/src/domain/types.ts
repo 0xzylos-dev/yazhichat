@@ -277,6 +277,7 @@ export interface MessageAttachment {
   position?: number;
   youtubeId?: string;
   previewUrl?: string;
+  expiresAt?: string;
 }
 
 export interface ReplyRef {

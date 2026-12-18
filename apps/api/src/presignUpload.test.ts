@@ -77,7 +77,7 @@ describe('Presigned R2 upload endpoints & fallback', async () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         mimeType: 'image/png',
-        sizeBytes: 2 * 1024 * 1024,
+        sizeBytes: 5 * 1024 * 1024 + 1,
         purpose: 'public-chat',
       })
       .expect(413);

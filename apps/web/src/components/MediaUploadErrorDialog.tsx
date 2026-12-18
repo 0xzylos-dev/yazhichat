@@ -38,7 +38,7 @@ export function MediaUploadErrorDialog({
         <h2 id="media-upload-error-title">File can’t be attached</h2>
         <p id="media-upload-error-message">{message}</p>
         <p className="media-upload-error-limit">
-          Maximum size: 5 MB per photo, audio, or video file.
+          Photos: 5 MB · Videos: 7.5 MB · Audio: 2 minutes
         </p>
         <div className="media-upload-error-actions">
           <button

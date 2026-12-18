@@ -243,9 +243,7 @@ function ReplyMediaPreview({
       aria-hidden="true"
     >
       <MediaIcon size={19} />
-      {(attachment.kind === 'audio' || attachment.kind === 'video') && (
-        <Play size={9} fill="currentColor" />
-      )}
+      {attachment.kind === 'video' && <Play size={9} fill="currentColor" />}
     </span>
   );
 }
@@ -960,8 +958,10 @@ export function PublicChatView({
       if (
         event.target instanceof Node &&
         !composerRef.current?.contains(event.target) &&
-        !(event.target instanceof Element &&
-          event.target.closest('.youtube-playlist-menu'))
+        !(
+          event.target instanceof Element &&
+          event.target.closest('.youtube-playlist-menu')
+        )
       ) {
         setActivePopover(null);
       }
@@ -1061,18 +1061,18 @@ export function PublicChatView({
     };
   }, [openMessageActionsId]);
 
-  const latestPublicMessage = messages[messages.length - 1];
+  const latestPublicMessageId = messages[messages.length - 1]?.id;
 
   useEffect(() => {
     const el = feedRef.current;
-    if (!el || !latestPublicMessage) return;
+    if (!el || !latestPublicMessageId) return;
 
     const frame = window.requestAnimationFrame(() => {
       el.scrollTop = el.scrollHeight;
       setIsAtBottom(true);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [latestPublicMessage?.id]);
+  }, [latestPublicMessageId]);
 
   function handleFeedScroll() {
     const el = feedRef.current;
@@ -1241,7 +1241,7 @@ export function PublicChatView({
     for (const file of selected) {
       const error = getChatMediaUploadError(file);
       if (error) {
-        errors.push(`${file.name}: ${error}`);
+        errors.push(error);
       } else {
         allowed.push(file);
       }
@@ -2126,7 +2126,6 @@ export function PublicChatView({
                         ) : (
                           <Icon size={17} aria-hidden="true" />
                         )}
-                        <span title={media.title}>{media.title}</span>
                         <button
                           type="button"
                           className="mini-action-btn"
@@ -2154,7 +2153,6 @@ export function PublicChatView({
                               : ImageIcon;
                         return <Icon size={17} aria-hidden="true" />;
                       })()}
-                      <span title={file.name}>{file.name}</span>
                       <button
                         type="button"
                         className="mini-action-btn"
@@ -2268,7 +2266,7 @@ export function PublicChatView({
                       mediaFiles.length + uploadedMedia.length >=
                         MAX_MEDIA_ATTACHMENTS
                     }
-                    title="Add media from device (maximum 5 MB for every media type)"
+                    title="Add media: photos 5 MB, videos 7.5 MB, audio 2 minutes"
                     aria-label="Add media from device"
                   >
                     <Plus size={16} />

@@ -386,7 +386,6 @@ export function YouTubePlaylistPicker({
     }
   }
 
-  const playlistIds = new Set(items.map((item) => item.videoId));
   const canManagePlaylist =
     playlistScope === 'personal-favorites' || canManageMainLounge;
 

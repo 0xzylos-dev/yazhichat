@@ -341,6 +341,8 @@ function StaffRoleDropdown({
 
 interface ModerationOverview {
   reports: ReportItem[];
+  nextCursor?: string;
+  openReportsCount: number;
   auditEvents: AuditEventItem[];
   users: Array<PublicUserSummary & { previousNonStaffRole?: Role }>;
   onlineUsers: OnlineUserPresence[];
@@ -350,6 +352,7 @@ interface ModerationOverview {
   permissionMatrix: PermissionMatrixEntry[] | null;
   mediaPool: {
     items: MediaMetadataItem[];
+    nextCursor?: string;
     bgmPoolUsedBytes: number;
     bgmPoolLimitBytes: number;
   } | null;
@@ -769,6 +772,76 @@ export function StaffConsoleView({
       setAccountInsightsLoading(false);
     }
   }, [onNotify, session.token, session.user.role]);
+
+  const loadMoreReportHistory = useCallback(async () => {
+    if (!data?.nextCursor) return;
+    try {
+      const cursor = encodeURIComponent(data.nextCursor);
+      const page = await apiRequest<{
+        reports: ReportItem[];
+        nextCursor?: string;
+      }>(`/api/moderation/reports?includeResolved=true&cursor=${cursor}`, {
+        token: session.token,
+      });
+      setData((current) => {
+        if (!current) return current;
+        const ids = new Set(current.reports.map((report) => report.id));
+        return {
+          ...current,
+          reports: [
+            ...current.reports,
+            ...page.reports.filter((report) => !ids.has(report.id)),
+          ],
+          nextCursor: page.nextCursor,
+        };
+      });
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not load older reports',
+        'error',
+      );
+    }
+  }, [data?.nextCursor, onNotify, session.token]);
+
+  const loadMoreMediaPool = useCallback(async () => {
+    const cursor = data?.mediaPool?.nextCursor;
+    if (!cursor) return;
+    try {
+      const page = await apiRequest<{
+        items: MediaMetadataItem[];
+        nextCursor?: string;
+        bgmPoolUsedBytes: number;
+        bgmPoolLimitBytes: number;
+      }>(
+        `/api/moderation/owner/media-pool?cursor=${encodeURIComponent(cursor)}`,
+        {
+          token: session.token,
+        },
+      );
+      setData((current) => {
+        if (!current?.mediaPool) return current;
+        const ids = new Set(current.mediaPool.items.map((item) => item.id));
+        return {
+          ...current,
+          mediaPool: {
+            ...current.mediaPool,
+            items: [
+              ...current.mediaPool.items,
+              ...page.items.filter((item) => !ids.has(item.id)),
+            ],
+            nextCursor: page.nextCursor,
+            bgmPoolUsedBytes: page.bgmPoolUsedBytes,
+            bgmPoolLimitBytes: page.bgmPoolLimitBytes,
+          },
+        };
+      });
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not load older media',
+        'error',
+      );
+    }
+  }, [data?.mediaPool?.nextCursor, onNotify, session.token]);
 
   useEffect(() => {
     void loadOverview();
@@ -1374,9 +1447,7 @@ export function StaffConsoleView({
                   <Flag size={12} aria-hidden="true" />
                   Open reports
                 </span>
-                <strong>
-                  {data.reports.filter((r) => r.status === 'open').length}
-                </strong>
+                <strong>{data.openReportsCount}</strong>
               </div>
               <div className="staff-console-stat">
                 <span className="staff-console-stat-label">
@@ -1661,6 +1732,16 @@ export function StaffConsoleView({
                 </div>
               );
             })}
+            {data.nextCursor && (
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ justifySelf: 'center' }}
+                onClick={() => void loadMoreReportHistory()}
+              >
+                Load older reports
+              </button>
+            )}
           </div>
         )}
 
@@ -2922,6 +3003,16 @@ export function StaffConsoleView({
                 </tbody>
               </table>
             </div>
+            {data.mediaPool.nextCursor && (
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ alignSelf: 'center' }}
+                onClick={() => void loadMoreMediaPool()}
+              >
+                Load older media
+              </button>
+            )}
           </section>
         )}
 

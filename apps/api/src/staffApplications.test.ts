@@ -4,6 +4,25 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { signSessionToken } from './domain/security.js';
 import { dataStore } from './store/dataStore.js';
+import { deletePrivateStaffApplicationAudio } from './storage/mediaStorage.js';
+
+function recordingWav(seconds: number): Buffer {
+  const dataBytes = seconds * 16_000;
+  const audio = Buffer.alloc(44 + dataBytes);
+  audio.write('RIFF', 0);
+  audio.writeUInt32LE(36 + dataBytes, 4);
+  audio.write('WAVEfmt ', 8);
+  audio.writeUInt32LE(16, 16);
+  audio.writeUInt16LE(1, 20);
+  audio.writeUInt16LE(1, 22);
+  audio.writeUInt32LE(8_000, 24);
+  audio.writeUInt32LE(16_000, 28);
+  audio.writeUInt16LE(2, 32);
+  audio.writeUInt16LE(16, 34);
+  audio.write('data', 36);
+  audio.writeUInt32LE(dataBytes, 40);
+  return audio;
+}
 
 const applicationEvents: Array<{
   room: string;
@@ -103,21 +122,18 @@ describe('Staff applications', () => {
         .post('/api/staff-applications')
         .set('Authorization', `Bearer ${applicantToken}`)
         .set('Content-Type', 'application/octet-stream')
-        .set('X-File-Type', 'audio/webm')
+        .set('X-File-Type', 'audio/wav')
         .set('X-Staff-Role', 'DJ')
         .set('X-Recording-Duration', '2')
-        .send(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+        .send(recordingWav(2));
       expect(noVacancy.status).toBe(409);
 
-      const audio = Buffer.concat([
-        Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
-        Buffer.alloc(1024),
-      ]);
+      const audio = recordingWav(2);
       const submission = await request(app)
         .post('/api/staff-applications')
         .set('Authorization', `Bearer ${applicantToken}`)
         .set('Content-Type', 'application/octet-stream')
-        .set('X-File-Type', 'audio/webm')
+        .set('X-File-Type', 'audio/wav')
         .set('X-Staff-Role', 'MODERATOR')
         .set('X-Recording-Duration', '2')
         .send(audio);
@@ -147,7 +163,7 @@ describe('Staff applications', () => {
         .get(`/api/staff-applications/${applicationId}/audio`)
         .set('Authorization', `Bearer ${ownerToken}`);
       expect(ownerAudio.status).toBe(200);
-      expect(ownerAudio.headers['content-type']).toContain('audio/webm');
+      expect(ownerAudio.headers['content-type']).toContain('audio/wav');
       expect(ownerAudio.body).toEqual(audio);
 
       const review = await request(app)
@@ -187,13 +203,18 @@ describe('Staff applications', () => {
       const archive = await request(app)
         .delete(`/api/staff-applications/${applicationId}`)
         .set('Authorization', `Bearer ${ownerToken}`);
-      expect(archive.status).toBe(200);
-      applicationId = undefined;
+      expect(archive.status).toBe(409);
     } finally {
       if (applicationId) {
-        await request(app)
-          .delete(`/api/staff-applications/${applicationId}`)
-          .set('Authorization', `Bearer ${ownerToken}`);
+        const submission = dataStore.getStaffApplicationSubmission(applicationId);
+        if (submission) {
+          await deletePrivateStaffApplicationAudio(
+            submission.audioId,
+            submission.audioKey,
+            'audio/wav',
+          );
+          await dataStore.deleteStaffApplicationSubmission(applicationId);
+        }
       }
       await dataStore.updateSiteSettings(originalSettings);
     }

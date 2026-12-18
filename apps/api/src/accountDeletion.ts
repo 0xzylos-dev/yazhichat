@@ -1,6 +1,7 @@
 import type { Server } from 'socket.io';
 import { publicRoom } from './realtime/publicRoom.js';
 import { dataStore } from './store/dataStore.js';
+import { isStaffApplicationWithinRetention } from './domain/staffApplicationRetention.js';
 import {
   deleteStoredProfileAvatar,
   deleteStoredProfileBackground,
@@ -23,13 +24,19 @@ export async function finalizeUserAccountDeletion(
     return false;
   }
 
-  const ownedBackgrounds = dataStore.listOwnerMediaMetadata(
+  const ownedBackgrounds = await dataStore.listOwnerMediaMetadataOnDemand(
     userId,
     'profile_background',
   );
-  const ownedBgm = dataStore.listOwnerMediaMetadata(userId, 'bgm');
-  const ownedAvatars = dataStore.listOwnerMediaMetadata(userId, 'avatar');
-  const conversations = dataStore.listConversationsForUser(userId);
+  const ownedBgm = await dataStore.listOwnerMediaMetadataOnDemand(
+    userId,
+    'bgm',
+  );
+  const ownedAvatars = await dataStore.listOwnerMediaMetadataOnDemand(
+    userId,
+    'avatar',
+  );
+  const conversations = await dataStore.listConversationsForUserOnDemand(userId);
   const friendRequests = dataStore.listFriendRequests(userId);
   const friends = dataStore.listFriends(userId);
   const applications = dataStore
@@ -60,6 +67,7 @@ export async function finalizeUserAccountDeletion(
     }
   }
   for (const application of applications) {
+    if (isStaffApplicationWithinRetention(application.submittedAt)) continue;
     if (!isProfileBgmMimeType(application.mimeType)) {
       throw new Error(
         `Staff application ${application.id} has an invalid audio type`,
@@ -81,7 +89,7 @@ export async function finalizeUserAccountDeletion(
     io.to(`user:${recipientId}`).emit('pm:conversation_deleted', {
       peerId: userId,
       deletedBy: userId,
-      totalUnread: dataStore.getTotalUnreadPmCount(recipientId),
+      totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(recipientId),
     });
   }
   const affectedFriendIds = new Set([

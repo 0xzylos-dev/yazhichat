@@ -1,6 +1,6 @@
 import type { MessageAttachment } from '../types';
 
-const URL_PATTERN = /https?:\/\/[^\s<>"{}|\\^`\[\]]+/gi;
+const URL_PATTERN = /https?:\/\/[^\s<>"{}|\\^`[\]]+/gi;
 const TRAILING_URL_PUNCTUATION = /[),.!?;:]+$/;
 
 function normalizeUrl(value: string): string {

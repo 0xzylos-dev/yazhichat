@@ -397,7 +397,7 @@ export async function processPublicMessageSend(
     }
 
     for (const mediaId of mediaIds) {
-      const media = dataStore.getMediaMetadataById(mediaId);
+      const media = await dataStore.getMediaMetadataByIdOnDemand(mediaId);
       if (
         !media ||
         media.ownerId !== sender.userId ||

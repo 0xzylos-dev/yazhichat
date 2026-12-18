@@ -146,6 +146,8 @@ const UserSchema = new Schema(
     },
     gold: { type: Number, default: 0 },
     goldEarnedTotal: { type: Number, default: undefined },
+    activeGameId: { type: String, default: undefined, select: false },
+    gameFeeReservedId: { type: String, default: undefined, select: false },
     goldEarnedToday: { type: Number, default: 0 },
     goldMessageEarnedToday: { type: Number, default: 0 },
     goldLastEarnedDate: { type: String, default: '' },
@@ -290,6 +292,8 @@ const UserSchema = new Schema(
   },
 );
 UserSchema.index({ status: 1, role: 1 });
+UserSchema.index({ activeGameId: 1 }, { sparse: true });
+UserSchema.index({ gameFeeReservedId: 1 }, { sparse: true });
 
 const FemaleVoiceVerificationSubmissionSchema = new Schema(
   {
@@ -443,6 +447,12 @@ PublicMessageSchema.pre('validate', function validateMessageContent() {
 });
 PublicMessageSchema.index({ loungeDate: 1, createdAt: -1 });
 PublicMessageSchema.index({ expiresAt: 1 });
+PublicMessageSchema.index({ 'attachments.expiresAt': 1 }, { sparse: true });
+PublicMessageSchema.index(
+  { 'replyTo.attachments.expiresAt': 1 },
+  { sparse: true },
+);
+PublicMessageSchema.index({ createdAt: 1 });
 
 const FriendRequestSchema = new Schema(
   {
@@ -602,7 +612,8 @@ const SupportQuerySchema = new Schema(
   },
   { versionKey: false },
 );
-SupportQuerySchema.index({ senderId: 1, updatedAt: -1 });
+SupportQuerySchema.index({ senderId: 1, updatedAt: -1, _id: -1 });
+SupportQuerySchema.index({ updatedAt: -1, _id: -1 });
 
 const UserNotificationSchema = new Schema(
   {
@@ -851,6 +862,63 @@ const RankedPeriodSettlementSchema = new Schema(
   { versionKey: false },
 );
 
+const GameSessionSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    gameType: { type: String, enum: ['tic-tac-toe'], required: true },
+    initiatorId: { type: String, required: true, index: true },
+    targetId: { type: String },
+    visibility: { type: String, enum: ['direct', 'open'], required: true },
+    status: {
+      type: String,
+      enum: [
+        'pending',
+        'choosing_player',
+        'active',
+        'completed',
+        'cancelled',
+        'expired',
+      ],
+      required: true,
+      index: true,
+    },
+    declinedBy: { type: [String], default: [] },
+    acceptedBy: { type: String },
+    participants: { type: [String], default: [], index: true },
+    expiresAt: { type: String, required: true, index: true },
+    createdAt: { type: String, required: true },
+    updatedAt: { type: String, required: true },
+    board: { type: [Schema.Types.Mixed], default: [] },
+    currentTurnId: { type: String },
+    winnerId: { type: String },
+    result: { type: String, enum: ['win', 'draw'] },
+    moveCount: { type: Number, default: 0 },
+    version: { type: Number, default: 0 },
+  },
+  { versionKey: false },
+);
+GameSessionSchema.index({ status: 1, expiresAt: 1 });
+GameSessionSchema.index({ participants: 1, status: 1 });
+
+const GamePlayerStatsSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    overallWins: { type: Number, default: 0 },
+    overallPoints: { type: Number, default: 0 },
+    overallGames: { type: Number, default: 0 },
+    overallDraws: { type: Number, default: 0 },
+    ticTacToeWins: { type: Number, default: 0 },
+    ticTacToePoints: { type: Number, default: 0 },
+    ticTacToeGames: { type: Number, default: 0 },
+    ticTacToeDraws: { type: Number, default: 0 },
+    bingoWins: { type: Number, default: 0 },
+    bingoPoints: { type: Number, default: 0 },
+    bingoGames: { type: Number, default: 0 },
+    bingoDraws: { type: Number, default: 0 },
+  },
+  { versionKey: false },
+);
+
 export const UserModel = mongoose.model('User', UserSchema);
 export const FemaleVoiceVerificationSubmissionModel = mongoose.model(
   'FemaleVoiceVerificationSubmission',
@@ -915,4 +983,12 @@ export const RankedDailyActivityModel = mongoose.model(
 export const RankedPeriodSettlementModel = mongoose.model(
   'RankedPeriodSettlement',
   RankedPeriodSettlementSchema,
+);
+export const GameSessionModel = mongoose.model(
+  'GameSession',
+  GameSessionSchema,
+);
+export const GamePlayerStatsModel = mongoose.model(
+  'GamePlayerStats',
+  GamePlayerStatsSchema,
 );

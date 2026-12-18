@@ -20,6 +20,7 @@ import { createChatRouter } from './routes/chat.js';
 import { createCommunityRouter } from './routes/community.js';
 import { createLeaderboardsRouter } from './routes/leaderboards.js';
 import { createGiftsRouter } from './routes/gifts.js';
+import { createGamesRouter } from './routes/games.js';
 import { createFmRouter } from './routes/fm.js';
 import { createFemaleVerificationRouter } from './routes/femaleVerification.js';
 import { createStaffApplicationsRouter } from './routes/staffApplications.js';
@@ -187,6 +188,7 @@ export function createApp(io?: Server): Application {
   app.use('/api/users', createUsersRouter(socketIo));
   app.use('/api/notifications', createNotificationsRouter());
   app.use('/api/gifts', createGiftsRouter(socketIo));
+  app.use('/api/games', createGamesRouter(socketIo));
   app.use('/api/fm', createFmRouter());
   app.use('/api/verification', createFemaleVerificationRouter(socketIo));
   app.use('/api/staff-applications', createStaffApplicationsRouter(socketIo));

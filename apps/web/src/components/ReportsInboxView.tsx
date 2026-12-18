@@ -17,6 +17,7 @@ import {
 
 interface ReportsResponse {
   reports: ReportItem[];
+  nextCursor?: string;
   higherStaffOnline?: boolean;
 }
 
@@ -697,6 +698,8 @@ export function ReportsInboxView({
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [higherStaffOnline, setHigherStaffOnline] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | undefined>();
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
   const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
   const [selectedActions, setSelectedActions] = useState<
@@ -730,6 +733,7 @@ export function ReportsInboxView({
           (report) => report.status === 'open' && !report.actionHistory?.length,
         ),
       );
+      setNextCursor(response.nextCursor);
       setHigherStaffOnline(response.higherStaffOnline ?? false);
       setLoadError('');
     } catch (error) {
@@ -740,6 +744,35 @@ export function ReportsInboxView({
       setLoading(false);
     }
   }, [onNotify, session.token]);
+
+  const loadMoreReports = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const response = await apiRequest<ReportsResponse>(
+        `/api/moderation/reports?cursor=${encodeURIComponent(nextCursor)}`,
+        { token: session.token },
+      );
+      const nextReports = response.reports.filter(
+        (report) => report.status === 'open' && !report.actionHistory?.length,
+      );
+      setReports((current) => {
+        const ids = new Set(current.map((report) => report.id));
+        return [
+          ...current,
+          ...nextReports.filter((report) => !ids.has(report.id)),
+        ];
+      });
+      setNextCursor(response.nextCursor);
+      setHigherStaffOnline(response.higherStaffOnline ?? false);
+    } catch (error) {
+      const message = getErrorMessage(error, 'Could not load older reports');
+      setLoadError(message);
+      onNotify(message, 'error');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, nextCursor, onNotify, session.token]);
 
   useEffect(() => {
     void refresh();
@@ -1316,6 +1349,17 @@ export function ReportsInboxView({
             );
           })}
         </div>
+      )}
+
+      {!loading && nextCursor && (
+        <button
+          type="button"
+          className="reports-action-btn"
+          onClick={() => void loadMoreReports()}
+          disabled={loadingMore}
+        >
+          {loadingMore ? 'Loading older reports…' : 'Load older reports'}
+        </button>
       )}
     </section>
   );

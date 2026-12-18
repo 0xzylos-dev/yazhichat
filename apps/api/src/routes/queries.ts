@@ -67,33 +67,45 @@ export function createQueriesRouter(io: Server) {
     res.status(201).json({ query });
   });
 
-  router.get('/mine', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/mine', requireAuth, async (req: AuthenticatedRequest, res) => {
     if (!requireRegisteredAccount(req, res)) return;
-    res.json({
-      queries: dataStore.listSupportQueriesForSender(req.auth!.sub),
+    const page = await dataStore.listSupportQueriesPage({
+      senderId: req.auth!.sub,
+      cursor:
+        typeof req.query.cursor === 'string' ? req.query.cursor : undefined,
     });
+    res.json(page);
   });
 
-  router.get('/inbox', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/inbox', requireAuth, async (req: AuthenticatedRequest, res) => {
     if (!isQueryStaff(req.auth!.role)) {
       res.status(403).json({
         error: 'Only the owner and admins can view support queries',
       });
       return;
     }
-    res.json({ queries: dataStore.listSupportQueries() });
+    res.json(
+      await dataStore.listSupportQueriesPage({
+        cursor:
+          typeof req.query.cursor === 'string' ? req.query.cursor : undefined,
+      }),
+    );
   });
 
-  router.get('/unread-count', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (isQueryStaff(req.auth!.role)) {
-      res.json({ count: dataStore.getOpenSupportQueryCount() });
-      return;
-    }
-    if (!requireRegisteredAccount(req, res)) return;
-    res.json({
-      count: dataStore.getUnreadSupportQueryCount(req.auth!.sub),
-    });
-  });
+  router.get(
+    '/unread-count',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      if (isQueryStaff(req.auth!.role)) {
+        res.json({ count: await dataStore.getOpenSupportQueryCount() });
+        return;
+      }
+      if (!requireRegisteredAccount(req, res)) return;
+      res.json({
+        count: await dataStore.getUnreadSupportQueryCount(req.auth!.sub),
+      });
+    },
+  );
 
   router.post(
     '/read-replies',

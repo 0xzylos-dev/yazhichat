@@ -367,11 +367,22 @@ function enrichReportProfiles(report: ReportItem): ReportItem {
   };
 }
 
-function getReviewableReports(actorRole: Role): ReportItem[] {
-  return dataStore
-    .listReports()
-    .filter((report) => canReviewReport(actorRole, report))
-    .map(enrichReportProfiles);
+async function getReviewableReports(
+  actorRole: Role,
+  cursor?: string,
+  allStatuses = false,
+): Promise<{ reports: ReportItem[]; nextCursor?: string }> {
+  const page = await dataStore.listReportsPage({
+    status: allStatuses ? undefined : 'open',
+    cursor,
+    limit: 50,
+  });
+  return {
+    reports: page.reports
+      .filter((report) => canReviewReport(actorRole, report))
+      .map(enrichReportProfiles),
+    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+  };
 }
 
 function canPerformModerationAction(
@@ -451,15 +462,16 @@ function emitHigherStaffAction(
   }
 }
 
-function findLinkedReport(
+async function findLinkedReport(
   reportId: string | undefined,
   targetUserId: string,
   actorRole: Role,
-):
+): Promise<
   | { ok: true; report?: ReportItem }
-  | { ok: false; status: number; error: string } {
+  | { ok: false; status: number; error: string }
+> {
   if (!reportId) return { ok: true };
-  const report = dataStore.listReports().find((item) => item.id === reportId);
+  const report = await dataStore.getReportById(reportId);
   if (!report) return { ok: false, status: 404, error: 'Report not found' };
   if (report.targetUserId !== targetUserId) {
     return {
@@ -887,23 +899,36 @@ export function createModerationRouter(io: Server): Router {
     },
   );
 
-  router.get('/my-reports', requireAuth, (req: AuthenticatedRequest, res) => {
-    const reporterId = req.auth!.sub;
-    res.json({
-      reports: dataStore
-        .listReports()
-        .filter((report) => report.reporterId === reporterId)
-        .map(enrichReportProfiles),
-    });
-  });
+  router.get(
+    '/my-reports',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const page = await dataStore.listReportsPage({
+        reporterId: req.auth!.sub,
+        hasActions: req.query.outcomesOnly === 'true',
+        cursor:
+          typeof req.query.cursor === 'string' ? req.query.cursor : undefined,
+        limit: 50,
+      });
+      res.json({
+        ...page,
+        reports: page.reports.map(enrichReportProfiles),
+      });
+    },
+  );
 
   router.get(
     '/reports',
     requireAuth,
     requirePermission('moderation:reports'),
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
+      const page = await getReviewableReports(
+        req.auth!.role,
+        typeof req.query.cursor === 'string' ? req.query.cursor : undefined,
+        req.query.includeResolved === 'true',
+      );
       res.json({
-        reports: getReviewableReports(req.auth!.role),
+        ...page,
         higherStaffOnline:
           req.auth!.role === 'PATROL' && hasHigherStaffOnline(),
       });
@@ -915,7 +940,7 @@ export function createModerationRouter(io: Server): Router {
     '/overview',
     requireAuth,
     requirePermission('moderation:reports'),
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       res.set('Cache-Control', 'no-store');
       const auth = req.auth!;
       const matrix = dataStore.getPermissionMatrix();
@@ -931,7 +956,8 @@ export function createModerationRouter(io: Server): Router {
       });
 
       res.json({
-        reports: getReviewableReports(auth.role),
+        ...(await getReviewableReports(auth.role, undefined, true)),
+        openReportsCount: await dataStore.countOpenReports(),
         auditEvents: dataStore.listAuditEvents(100),
         users,
         onlineUsers: publicRoom.listOnlineUsers(),
@@ -945,11 +971,27 @@ export function createModerationRouter(io: Server): Router {
           : null,
         mediaPool: hasPermission(auth.role, 'media:manage_pool', matrix)
           ? {
-              items: dataStore.listMediaMetadata(),
-              bgmPoolUsedBytes: dataStore.getBgmPoolUsageBytes(),
+              ...(await dataStore.listMediaMetadataPage()),
+              bgmPoolUsedBytes: await dataStore.getBgmPoolUsageBytesOnDemand(),
               bgmPoolLimitBytes: dataStore.getRewardConfig().bgmPoolLimitBytes,
             }
           : null,
+      });
+    },
+  );
+
+  router.get(
+    '/owner/media-pool',
+    requireAuth,
+    requirePermission('media:manage_pool'),
+    async (req: AuthenticatedRequest, res) => {
+      const page = await dataStore.listMediaMetadataPage(
+        typeof req.query.cursor === 'string' ? req.query.cursor : undefined,
+      );
+      res.set('Cache-Control', 'no-store').json({
+        ...page,
+        bgmPoolUsedBytes: await dataStore.getBgmPoolUsageBytesOnDemand(),
+        bgmPoolLimitBytes: dataStore.getRewardConfig().bgmPoolLimitBytes,
       });
     },
   );
@@ -1213,9 +1255,7 @@ export function createModerationRouter(io: Server): Router {
         return;
       }
 
-      const report = dataStore
-        .listReports()
-        .find((item) => item.id === String(req.params.id));
+      const report = await dataStore.getReportById(String(req.params.id));
       if (!report) {
         res.status(404).json({ error: 'Report not found' });
         return;
@@ -1416,7 +1456,7 @@ export function createModerationRouter(io: Server): Router {
         });
         return;
       }
-      const linkedReport = findLinkedReport(
+      const linkedReport = await findLinkedReport(
         parsed.data.reportId,
         target.id,
         auth.role,
@@ -1565,7 +1605,7 @@ export function createModerationRouter(io: Server): Router {
         res.status(400).json({ error: 'Invalid restriction parameters' });
         return;
       }
-      const linkedReport = findLinkedReport(
+      const linkedReport = await findLinkedReport(
         parsed.data.reportId,
         target.id,
         auth.role,
@@ -1684,7 +1724,7 @@ export function createModerationRouter(io: Server): Router {
         res.status(400).json({ error: 'A kick reason is required' });
         return;
       }
-      const linkedReport = findLinkedReport(
+      const linkedReport = await findLinkedReport(
         parsed.data.reportId,
         target.id,
         auth.role,
@@ -1793,7 +1833,7 @@ export function createModerationRouter(io: Server): Router {
         res.status(400).json({ error: 'Ban reason is required' });
         return;
       }
-      const linkedReport = findLinkedReport(
+      const linkedReport = await findLinkedReport(
         parsed.data.reportId,
         target.id,
         auth.role,

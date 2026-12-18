@@ -169,10 +169,10 @@ export function createPmRouter(io: Server): Router {
 
   router.use(requireAuth, requirePermission('pm:access'));
 
-  router.get('/conversations', (req: AuthenticatedRequest, res) => {
+  router.get('/conversations', async (req: AuthenticatedRequest, res) => {
     const auth = req.auth!;
     const includeDirectory = req.query.includeDirectory !== '0';
-    const conversations = dataStore.listConversationsForUser(auth.sub);
+    const conversations = await dataStore.listConversationsForUserOnDemand(auth.sub);
     const directory = includeDirectory
       ? dataStore
           .listUsers()
@@ -189,7 +189,7 @@ export function createPmRouter(io: Server): Router {
       conversations,
       directory,
       maxMessagesPerConversation: MAX_PM_MESSAGES_PER_CONVERSATION,
-      totalUnread: dataStore.getTotalUnreadPmCount(auth.sub),
+      totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(auth.sub),
     });
   });
 
@@ -250,7 +250,7 @@ export function createPmRouter(io: Server): Router {
         peer,
         messages,
         maxMessagesPerConversation: MAX_PM_MESSAGES_PER_CONVERSATION,
-        totalUnread: dataStore.getTotalUnreadPmCount(auth.sub),
+        totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(auth.sub),
       });
     },
   );
@@ -269,7 +269,7 @@ export function createPmRouter(io: Server): Router {
       }
       res.json({
         ok: true,
-        totalUnread: dataStore.getTotalUnreadPmCount(auth.sub),
+        totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(auth.sub),
       });
     },
   );
@@ -282,7 +282,7 @@ export function createPmRouter(io: Server): Router {
       await dataStore.clearConversationForUser(auth.sub, peerId);
       res.json({
         ok: true,
-        totalUnread: dataStore.getTotalUnreadPmCount(auth.sub),
+        totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(auth.sub),
       });
     },
   );
@@ -306,8 +306,8 @@ export function createPmRouter(io: Server): Router {
         return;
       }
 
-      const ownerUnread = dataStore.getTotalUnreadPmCount(auth.sub);
-      const peerUnread = dataStore.getTotalUnreadPmCount(peerId);
+      const ownerUnread = await dataStore.getTotalUnreadPmCountOnDemand(auth.sub);
+      const peerUnread = await dataStore.getTotalUnreadPmCountOnDemand(peerId);
       io.to(`user:${auth.sub}`).emit('pm:conversation_deleted', {
         peerId,
         deletedBy: auth.sub,
@@ -467,6 +467,7 @@ export function createPmRouter(io: Server): Router {
 
       const clientMessageId = parsed.data.clientMessageId ?? randomUUID();
       if (peerIsOnline) {
+        await dataStore.getConversationForParticipants(sender.id, peer.id);
         const deliveryStartedAt = performance.now();
         const realtime = dataStore.createRealtimePrivateMessage(
           sender.id,
@@ -484,7 +485,7 @@ export function createPmRouter(io: Server): Router {
         const payload = { message: realtime.message, sender, clientMessageId };
         io.to(`user:${peer.id}`).emit('pm:receive', {
           ...payload,
-          totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
+          totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(peer.id),
         });
         io.to(`user:${sender.id}`).emit('pm:sent', payload);
         res.setHeader(
@@ -523,7 +524,7 @@ export function createPmRouter(io: Server): Router {
 
       io.to(`user:${peer.id}`).emit('pm:receive', {
         ...payload,
-        totalUnread: dataStore.getTotalUnreadPmCount(peer.id),
+        totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(peer.id),
       });
       io.to(`user:${sender.id}`).emit('pm:sent', payload);
 

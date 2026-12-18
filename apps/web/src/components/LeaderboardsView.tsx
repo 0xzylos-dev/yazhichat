@@ -6,12 +6,15 @@ import {
   Award,
   Flame,
   Gift,
+  Gamepad2,
+  Grid2X2,
   Heart,
   Info,
   MessageCircle,
   Sparkles,
   Star,
   Trophy,
+  Ticket,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
@@ -123,41 +126,99 @@ interface LeaderboardRow {
   currentStreak?: number;
 }
 
+type GameLeaderboardCategory = 'overall' | 'tic-tac-toe' | 'bingo';
+type LeaderboardViewCategory = LeaderboardCategory | Exclude<GameLeaderboardCategory, 'overall'>;
+type GameLeaderboardMetric = 'wins' | 'points';
+
+const GAME_CATEGORIES: Array<{
+  id: GameLeaderboardCategory;
+  label: string;
+  metricLabel: string;
+  icon: React.ReactNode;
+}> = [
+  {
+    id: 'overall',
+    label: 'Overall Games',
+    metricLabel: 'Wins',
+    icon: <Gamepad2 size={14} />,
+  },
+  {
+    id: 'tic-tac-toe',
+    label: 'Tic-Tac-Toe',
+    metricLabel: 'Wins',
+    icon: <Grid2X2 size={14} />,
+  },
+  {
+    id: 'bingo',
+    label: 'Bingo',
+    metricLabel: 'Wins',
+    icon: <Ticket size={14} />,
+  },
+];
+
 export function LeaderboardsView({
   session,
   onOpenProfile,
   onClose,
+  mode = 'community',
 }: {
   session: SessionState;
   onOpenProfile: (userId: string) => void;
   onClose: () => void;
+  mode?: 'community' | 'games';
 }) {
-  const [category, setCategory] = useState<LeaderboardCategory>('overall');
+  const [category, setCategory] = useState<LeaderboardViewCategory>('overall');
   const [period, setPeriod] = useState<LeaderboardPeriod>('weekly');
+  const [gameMetric, setGameMetric] = useState<GameLeaderboardMetric>('wins');
   const [entries, setEntries] = useState<LeaderboardRow[]>([]);
+  const [loadError, setLoadError] = useState('');
   const [rulesOpen, setRulesOpen] = useState(false);
 
   useEffect(() => {
     if (rulesOpen) return;
+    setLoadError('');
 
-    apiRequest<{ entries: LeaderboardRow[] }>(
-      `/api/leaderboards?category=${category}&period=${period}`,
-    )
+    const request =
+      mode === 'games'
+        ? apiRequest<{ entries: LeaderboardRow[] }>(
+            `/api/games/leaderboard?game=${category}&metric=${gameMetric}`,
+            { token: session.token },
+          )
+        : apiRequest<{ entries: LeaderboardRow[] }>(
+            `/api/leaderboards?category=${category}&period=${period}`,
+          );
+    request
       .then((res) => {
         setEntries(res.entries);
       })
-      .catch(() => undefined);
-  }, [category, period, rulesOpen]);
+      .catch((error: unknown) => {
+        setLoadError(
+          error instanceof Error ? error.message : 'Could not load leaderboard',
+        );
+      });
+  }, [category, gameMetric, mode, period, rulesOpen, session.token]);
 
-  const activeCategory = CATEGORIES.find((c) => c.id === category)!;
+  const categoryOptions = mode === 'games' ? GAME_CATEGORIES : CATEGORIES;
+  const activeCategory = categoryOptions.find((c) => c.id === category)!;
+  const activeMetricLabel =
+    mode === 'games'
+      ? gameMetric === 'wins'
+        ? 'Wins'
+        : 'Points'
+      : activeCategory.metricLabel;
   const podium = entries.slice(0, 3);
   const remainingEntries = entries.slice(3);
-  const scoreUnit =
-    category === 'overall' || category === 'ranked'
+  const scoreUnit = mode === 'games'
+    ? ''
+    : category === 'overall' || category === 'ranked'
       ? 'pts'
       : category === 'xp'
         ? 'XP'
         : '';
+  const categoryRule =
+    mode === 'games'
+      ? 'Wins and points are based on completed matches. A win is worth 3 points and each player receives 1 point for a draw.'
+      : CATEGORY_RULES[category as LeaderboardCategory];
   const scoreLabel = (score: number) =>
     category === 'level'
       ? score === 0
@@ -191,10 +252,14 @@ export function LeaderboardsView({
                 fontSize: 20,
               }}
             >
-              {rulesOpen ? 'Leaderboard Rules' : 'Leaderboard'}
+              {rulesOpen
+                ? 'Leaderboard Rules'
+                : mode === 'games'
+                  ? 'Game Leaderboard'
+                  : 'Leaderboard'}
             </h2>
             <div className="leaderboards-header-actions">
-              {!rulesOpen && (
+              {!rulesOpen && mode !== 'games' && (
                 <button
                   type="button"
                   className="leaderboard-rules-toggle"
@@ -229,7 +294,7 @@ export function LeaderboardsView({
             role="group"
             aria-label="Leaderboard category"
           >
-            {CATEGORIES.map((c) => (
+            {categoryOptions.map((c) => (
               <button
                 key={c.id}
                 type="button"
@@ -253,7 +318,26 @@ export function LeaderboardsView({
               </button>
             ))}
           </div>
-          {!rulesOpen && (
+          {!rulesOpen && mode === 'games' && (
+            <div
+              className="leaderboard-period-tabs"
+              role="group"
+              aria-label="Game leaderboard metric"
+            >
+              {(['wins', 'points'] as const).map((metric) => (
+                <button
+                  key={metric}
+                  type="button"
+                  className={`leaderboard-period-pill ${gameMetric === metric ? 'active' : ''}`}
+                  onClick={() => setGameMetric(metric)}
+                  aria-pressed={gameMetric === metric}
+                >
+                  {metric === 'wins' ? 'Wins' : 'Points'}
+                </button>
+              ))}
+            </div>
+          )}
+          {!rulesOpen && mode !== 'games' && (
             <div
               className="leaderboard-period-tabs"
               role="group"
@@ -294,10 +378,15 @@ export function LeaderboardsView({
               Choose a category above to see how its ranking works.
             </p>
             <h4>{activeCategory.label}</h4>
-            <p>{CATEGORY_RULES[category]}</p>
+            <p>{categoryRule}</p>
           </section>
         ) : (
           <>
+            {loadError && (
+              <p className="leaderboard-load-error" role="alert">
+                {loadError}
+              </p>
+            )}
             <div
               className="leaderboard-top-three"
               aria-label="Top three members"
@@ -351,7 +440,7 @@ export function LeaderboardsView({
                           ? `Longest streak: ${row.score} days. Current streak: ${row.currentStreak ?? 0} days`
                           : category === 'gold'
                             ? `Current Gold balance ${currentGoldLabel(row)}. Overall Gold earned ${earnedGoldLabel(row)}`
-                            : `${scoreLabel(row.score)} ${activeCategory.metricLabel}`
+                            : `${scoreLabel(row.score)} ${activeMetricLabel}`
                       }
                     >
                       <span>
@@ -390,7 +479,7 @@ export function LeaderboardsView({
                         ? 'Streak'
                         : category === 'gold'
                           ? 'Current Gold · Earned Overall'
-                          : activeCategory.metricLabel}
+                          : activeMetricLabel}
                     </th>
                   </tr>
                 </thead>

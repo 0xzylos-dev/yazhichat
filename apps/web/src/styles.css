@@ -4611,6 +4611,14 @@ img.reply-quote-thumbnail,
   object-fit: cover;
 }
 
+.chat-gif-open {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
 .giphy-message-attachment {
   margin: 0;
   background: var(--bg-elevated);
@@ -5383,7 +5391,7 @@ img.reply-quote-thumbnail,
   display: flex;
   align-items: center;
   gap: 10px;
-  width: min(320px, 100%);
+  width: fit-content;
   min-height: 54px;
   padding: 8px 10px;
   border: 1px solid var(--border-subtle);
@@ -8388,6 +8396,11 @@ button.community-feed-profile-link {
   display: flex;
   flex-direction: column;
   gap: 0;
+}
+
+.query-load-more {
+  align-self: center;
+  margin: 10px 0 18px;
 }
 
 .query-list.has-items {

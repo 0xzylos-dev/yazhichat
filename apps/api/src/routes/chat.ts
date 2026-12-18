@@ -13,8 +13,10 @@ import {
   createPresignedR2Upload,
   deleteStoredPublicChatMedia,
   detectPublicChatMediaMimeType,
+  getChatAudioDuration,
   isPublicChatMediaMimeType,
   MAX_PUBLIC_AUDIO_BYTES,
+  MAX_CHAT_AUDIO_SECONDS,
   MAX_PUBLIC_CHAT_MEDIA_BYTES,
   MAX_PUBLIC_IMAGE_BYTES,
   MAX_COMMUNITY_FEED_IMAGE_BYTES,
@@ -39,6 +41,11 @@ import type {
 import { staffRoom } from '../realtime/staffRoom.js';
 
 const mediaUploadLimiter = new SlidingWindowLimiter();
+
+export function resetMediaUploadLimiterForTests(): void {
+  if (config.NODE_ENV !== 'test') throw new Error('Test environment required');
+  mediaUploadLimiter.clear();
+}
 const youtubeSearchLimiter = new SlidingWindowLimiter();
 const staffRoomMessageLimiter = new SlidingWindowLimiter();
 const staffRoomMessageSchema = z.object({
@@ -180,7 +187,7 @@ function parseChatMediaBody(
       error.type === 'entity.too.large'
     ) {
       res.status(413).json({
-        error: `Media exceeds the ${Math.round(MAX_PUBLIC_CHAT_MEDIA_BYTES / 1024 / 1024)} MB upload limit`,
+        error: 'Media exceeds the upload transport limit',
       });
       return;
     }
@@ -397,15 +404,22 @@ export function createChatRouter(io: Server): Router {
           ? MAX_PUBLIC_AUDIO_BYTES
           : MAX_PUBLIC_VIDEO_BYTES;
       if (req.body.length > maxBytes) {
-        const maxMegabytes = mimeType.startsWith('image/')
-          ? String(maxImageBytes / 1024 / 1024)
-          : mimeType.startsWith('audio/')
-            ? '3.5'
-            : '5';
+        const maxMegabytes = maxBytes / 1024 / 1024;
         res.status(413).json({
           error: `${mimeType.startsWith('image/') ? 'Photos' : mimeType.startsWith('audio/') ? 'Audio' : 'Video'} must be ${maxMegabytes} MB or smaller`,
         });
         return;
+      }
+      if (mimeType.startsWith('audio/')) {
+        const duration = await getChatAudioDuration(req.body, mimeType);
+        if (duration === null || duration > MAX_CHAT_AUDIO_SECONDS) {
+          res
+            .status(400)
+            .json({
+              error: 'Audio must have a valid duration of 2 minutes or less',
+            });
+          return;
+        }
       }
 
       const title = mediaTitleFromRequest(req);
@@ -498,14 +512,16 @@ export function createChatRouter(io: Server): Router {
           ? MAX_PUBLIC_AUDIO_BYTES
           : MAX_PUBLIC_VIDEO_BYTES;
       if (parsed.data.sizeBytes > maxBytes) {
-        const maxMegabytes = mimeType.startsWith('image/')
-          ? String(maxImageBytes / 1024 / 1024)
-          : mimeType.startsWith('audio/')
-            ? '3.5'
-            : '5';
+        const maxMegabytes = maxBytes / 1024 / 1024;
         res.status(413).json({
           error: `${mimeType.startsWith('image/') ? 'Photos' : mimeType.startsWith('audio/') ? 'Audio' : 'Video'} must be ${maxMegabytes} MB or smaller`,
         });
+        return;
+      }
+
+      // Audio must be inspected by the API before it can be committed.
+      if (mimeType.startsWith('audio/')) {
+        res.json({ mode: 'proxy' as const });
         return;
       }
 
@@ -1022,7 +1038,7 @@ export function createChatRouter(io: Server): Router {
       return;
     }
 
-    const media = dataStore.getMediaMetadataById(mediaId);
+    const media = await dataStore.getMediaMetadataByIdOnDemand(mediaId);
     if (
       !media ||
       !['public_chat', 'community_feed'].includes(media.mediaType) ||
@@ -1085,7 +1101,7 @@ export function createChatRouter(io: Server): Router {
         return;
       }
 
-      const media = dataStore.getMediaMetadataById(mediaId);
+      const media = await dataStore.getMediaMetadataByIdOnDemand(mediaId);
       if (
         !media ||
         media.ownerId !== req.auth!.sub ||

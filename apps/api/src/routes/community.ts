@@ -133,13 +133,13 @@ function presentCommunityFeedPost(post: CommunityFeedPost, viewerId: string) {
   };
 }
 
-function getImageAttachments(
+async function getImageAttachments(
   imageIds: string[],
   authorId: string,
   res: Response,
-): CommunityFeedImage[] | null {
-  const imageMetadata = imageIds.map((id) =>
-    dataStore.getMediaMetadataById(id),
+): Promise<CommunityFeedImage[] | null> {
+  const imageMetadata = await Promise.all(
+    imageIds.map((id) => dataStore.getMediaMetadataByIdOnDemand(id)),
   );
   if (
     imageMetadata.some(
@@ -336,7 +336,11 @@ export function createCommunityRouter(io?: Server): Router {
 
       const author = getPostableUser(req, res);
       if (!author) return;
-      const images = getImageAttachments(parsed.data.imageIds, author.id, res);
+      const images = await getImageAttachments(
+        parsed.data.imageIds,
+        author.id,
+        res,
+      );
       if (!images) return;
       const post = await dataStore.createCommunityFeedPost(
         'friends_wall',
@@ -378,7 +382,11 @@ export function createCommunityRouter(io?: Server): Router {
 
     const author = getPostableUser(req, res);
     if (!author) return;
-    const images = getImageAttachments(parsed.data.imageIds, author.id, res);
+    const images = await getImageAttachments(
+      parsed.data.imageIds,
+      author.id,
+      res,
+    );
     if (!images) return;
     const post = await dataStore.createCommunityFeedPost(
       'news',

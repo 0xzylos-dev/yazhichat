@@ -29,7 +29,8 @@ function getDateKeyInTimeZone(date: Date, timeZone: string): string {
     month: '2-digit',
     day: '2-digit',
   }).formatToParts(date);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value;
+  const part = (type: string) =>
+    parts.find((item) => item.type === type)?.value;
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
@@ -85,11 +86,11 @@ export function createLeaderboardsRouter(): Router {
   router.get(
     '/rewards/overview',
     requireAuth,
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
       const rewardConfig = dataStore.getRewardConfig();
       const achievements = dataStore.getAchievements();
-      const bgmPoolUsedBytes = dataStore.getBgmPoolUsageBytes();
+      const bgmPoolUsedBytes = await dataStore.getBgmPoolUsageBytesOnDemand();
 
       if (auth.isGuest) {
         res.json({
@@ -138,7 +139,8 @@ export function createLeaderboardsRouter(): Router {
         lastCheckinDate: user.dailyCheckinDate ?? null,
         canRestoreStreak:
           user.dailyCheckinDate === restoreDate && currentStreakDays > 0,
-        missedCheckinDate: user.dailyCheckinDate === restoreDate ? yesterday : null,
+        missedCheckinDate:
+          user.dailyCheckinDate === restoreDate ? yesterday : null,
         rewardConfig,
         achievements,
         claimedAchievementIds: user.claimedAchievementIds ?? [],
@@ -302,7 +304,8 @@ export function createLeaderboardsRouter(): Router {
           u.gold -= 2500;
           u.streakDays += 2;
         } else {
-          u.streakDays = u.dailyCheckinDate === yesterday ? u.streakDays + 1 : 1;
+          u.streakDays =
+            u.dailyCheckinDate === yesterday ? u.streakDays + 1 : 1;
         }
         u.dailyCheckinDate = today;
         u.dailyCheckinDates = [

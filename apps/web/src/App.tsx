@@ -73,6 +73,16 @@ const LeaderboardsView = lazy(() =>
     ({ LeaderboardsView: component }) => ({ default: component }),
   ),
 );
+const GameRoomPage = lazy(() =>
+  import('./components/GameRoomPage').then(({ GameRoomPage: component }) => ({
+    default: component,
+  })),
+);
+const GameChallengePrompt = lazy(() =>
+  import('./components/GameRoomPage').then(
+    ({ GameChallengePrompt: component }) => ({ default: component }),
+  ),
+);
 const PrivateMessagesView = lazy(() =>
   import('./components/PrivateMessagesView').then(
     ({ PrivateMessagesView: component }) => ({ default: component }),
@@ -610,13 +620,18 @@ export function App() {
     },
     [session?.user.id],
   );
+  const verificationUserId = session?.user.id;
+  const verificationToken = session?.token;
+  const verificationRole = session?.user.role;
+  const verificationGender = session?.user.gender;
+  const verificationIsGuest = session?.isGuest;
   useEffect(() => {
-    if (!session || session.isGuest) return;
+    if (!verificationUserId || !verificationToken || verificationIsGuest) return;
     let active = true;
-    const userId = session.user.id;
-    const token = session.token;
+    const userId = verificationUserId;
+    const token = verificationToken;
     const isReviewer =
-      session.user.role === 'OWNER' || session.user.role === 'ADMIN';
+      verificationRole === 'OWNER' || verificationRole === 'ADMIN';
 
     if (isReviewer) {
       void apiRequest<{
@@ -640,7 +655,7 @@ export function App() {
         );
     }
 
-    if (session.user.gender === 'WOMAN') {
+    if (verificationGender === 'WOMAN') {
       void apiRequest<{
         status: FemaleVerificationStatus;
         reviewedAt?: string;
@@ -670,16 +685,16 @@ export function App() {
       active = false;
     };
   }, [
-    session?.isGuest,
-    session?.token,
-    session?.user.gender,
-    session?.user.id,
-    session?.user.role,
+    verificationIsGuest,
+    verificationToken,
+    verificationGender,
+    verificationUserId,
+    verificationRole,
   ]);
   const [siteSettings, setSiteSettings] = useState<SiteSettingsData>(
     DEFAULT_SITE_SETTINGS,
   );
-  const [siteSettingsLoaded, setSiteSettingsLoaded] = useState(false);
+  const [, setSiteSettingsLoaded] = useState(false);
   const [stickers, setStickers] = useState<StickerPackItem[]>([]);
 
   const [profileTargetId, setProfileTargetId] = useState<string>('');
@@ -1020,6 +1035,21 @@ export function App() {
     },
     [session?.user.id],
   );
+  const updateGameGold = useCallback((gold: number) => {
+    setSession((current) => {
+      if (!current) return current;
+      const next = {
+        ...current,
+        user: { ...current.user, gold },
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+  const notifyGameRoom = useCallback(
+    (message: string) => notify(message),
+    [notify],
+  );
 
   const sessionToken = session?.token;
   async function sendOwnerMessage(event: FormEvent<HTMLFormElement>) {
@@ -1273,20 +1303,28 @@ export function App() {
   const refreshMyReportOutcomes = useCallback(async () => {
     if (!session?.token) return;
     try {
-      const response = await apiRequest<{ reports: ReportItem[] }>(
-        '/api/moderation/my-reports',
-        { token: session.token },
-      );
-      for (const report of response.reports) {
-        for (const action of report.actionHistory ?? []) {
-          notifyReportOutcome(
-            report.id,
-            report.targetUsername,
-            report.targetProfile,
-            action,
-          );
+      let cursor: string | undefined;
+      do {
+        const query = new URLSearchParams({ outcomesOnly: 'true' });
+        if (cursor) query.set('cursor', cursor);
+        const response = await apiRequest<{
+          reports: ReportItem[];
+          nextCursor?: string;
+        }>(`/api/moderation/my-reports?${query.toString()}`, {
+          token: session.token,
+        });
+        for (const report of response.reports) {
+          for (const action of report.actionHistory ?? []) {
+            notifyReportOutcome(
+              report.id,
+              report.targetUsername,
+              report.targetProfile,
+              action,
+            );
+          }
         }
-      }
+        cursor = response.nextCursor;
+      } while (cursor);
     } catch (error) {
       notify(
         error instanceof Error
@@ -1751,7 +1789,7 @@ export function App() {
     } catch (error) {
       console.error('Unable to save notification history.', error);
     }
-  }, [notifications, session?.user.id]);
+  }, [notifications, session?.isGuest, session?.user.id]);
 
   const syncNotificationsWithServer = useCallback(async () => {
     const token = session?.token;
@@ -2013,7 +2051,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [session?.isGuest, session?.token, session?.user.id]);
+  }, [session?.isGuest, session?.permissions, session?.token, session?.user.id]);
 
   // Socket.IO realtime connection tied to current session token
   useEffect(() => {
@@ -3557,6 +3595,55 @@ export function App() {
               <button
                 ref={!isStaff ? firstNavShortcutRef : undefined}
                 type="button"
+                className={`nav-shortcut-btn ${
+                  page === 'games' ? 'active' : ''
+                }`}
+                title="Game Room"
+                aria-label="Game Room"
+                onClick={() => navigateFromExpandedNav('games')}
+                tabIndex={navExpanded ? 0 : -1}
+              >
+                <Gamepad2 size={19} />
+                <span className="nav-rail-label">Game Room</span>
+              </button>
+              <button
+                type="button"
+                className={`nav-shortcut-btn ${navDrawerPage === 'friends_wall' ? 'active' : ''}`}
+                onClick={() => openNavigationDrawerPage('friends_wall')}
+                title={
+                  communityUnread.friends_wall > 0
+                    ? `Friends Wall, ${communityUnread.friends_wall} unread`
+                    : 'Friends Wall'
+                }
+                aria-label="Friends Wall"
+                tabIndex={navExpanded ? 0 : -1}
+              >
+                <Users size={19} />
+                <span className="nav-rail-label">Friends Wall</span>
+                {communityUnread.friends_wall > 0 && (
+                  <span className="nav-shortcut-unread" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                className={`nav-shortcut-btn ${navDrawerPage === 'news' ? 'active' : ''}`}
+                onClick={() => openNavigationDrawerPage('news')}
+                title={
+                  communityUnread.news > 0
+                    ? `News Broadcast, ${communityUnread.news} unread`
+                    : 'News Broadcast'
+                }
+                aria-label="News Broadcast"
+                tabIndex={navExpanded ? 0 : -1}
+              >
+                <Megaphone size={19} />
+                <span className="nav-rail-label">News Broadcast</span>
+                {communityUnread.news > 0 && (
+                  <span className="nav-shortcut-unread" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
                 className={`nav-shortcut-btn ${page === 'leaderboards' ? 'active' : ''}`}
                 onClick={() => navigateFromExpandedNav('leaderboards')}
                 title="Leaderboard"
@@ -3565,6 +3652,28 @@ export function App() {
               >
                 <Trophy size={19} />
                 <span className="nav-rail-label">Leaderboard</span>
+              </button>
+              <button
+                type="button"
+                className={`nav-shortcut-btn ${navDrawerPage === 'rewards' ? 'active' : ''}`}
+                onClick={() => openNavigationDrawerPage('rewards')}
+                title={
+                  rewardNotificationCounts.unclaimedCount > 0
+                    ? `Rewards, ${rewardNotificationCounts.unclaimedCount} unclaimed`
+                    : 'Rewards'
+                }
+                aria-label={
+                  rewardNotificationCounts.unclaimedCount > 0
+                    ? `Rewards, ${rewardNotificationCounts.unclaimedCount} unclaimed`
+                    : 'Rewards'
+                }
+                tabIndex={navExpanded ? 0 : -1}
+              >
+                <Award size={19} />
+                <span className="nav-rail-label">Rewards</span>
+                {rewardNotificationCounts.unclaimedCount > 0 && (
+                  <span className="nav-shortcut-unread" aria-hidden="true" />
+                )}
               </button>
               {((session.user.gender === 'WOMAN' &&
                 session.user.femaleVerificationStatus !== 'verified') ||
@@ -3601,28 +3710,6 @@ export function App() {
                   )}
                 </button>
               )}
-              <button
-                type="button"
-                className={`nav-shortcut-btn ${navDrawerPage === 'rewards' ? 'active' : ''}`}
-                onClick={() => openNavigationDrawerPage('rewards')}
-                title={
-                  rewardNotificationCounts.unclaimedCount > 0
-                    ? `Rewards, ${rewardNotificationCounts.unclaimedCount} unclaimed`
-                    : 'Rewards'
-                }
-                aria-label={
-                  rewardNotificationCounts.unclaimedCount > 0
-                    ? `Rewards, ${rewardNotificationCounts.unclaimedCount} unclaimed`
-                    : 'Rewards'
-                }
-                tabIndex={navExpanded ? 0 : -1}
-              >
-                <Award size={19} />
-                <span className="nav-rail-label">Rewards</span>
-                {rewardNotificationCounts.unclaimedCount > 0 && (
-                  <span className="nav-shortcut-unread" aria-hidden="true" />
-                )}
-              </button>
               {session?.user.role === 'OWNER' && (
                 <button
                   type="button"
@@ -3662,42 +3749,6 @@ export function App() {
                     <span className="nav-rail-label">Staff Application</span>
                   </button>
                 )}
-              <button
-                type="button"
-                className={`nav-shortcut-btn ${navDrawerPage === 'friends_wall' ? 'active' : ''}`}
-                onClick={() => openNavigationDrawerPage('friends_wall')}
-                title={
-                  communityUnread.friends_wall > 0
-                    ? `Friends Wall, ${communityUnread.friends_wall} unread`
-                    : 'Friends Wall'
-                }
-                aria-label="Friends Wall"
-                tabIndex={navExpanded ? 0 : -1}
-              >
-                <Users size={19} />
-                <span className="nav-rail-label">Friends Wall</span>
-                {communityUnread.friends_wall > 0 && (
-                  <span className="nav-shortcut-unread" aria-hidden="true" />
-                )}
-              </button>
-              <button
-                type="button"
-                className={`nav-shortcut-btn ${navDrawerPage === 'news' ? 'active' : ''}`}
-                onClick={() => openNavigationDrawerPage('news')}
-                title={
-                  communityUnread.news > 0
-                    ? `News Broadcast, ${communityUnread.news} unread`
-                    : 'News Broadcast'
-                }
-                aria-label="News Broadcast"
-                tabIndex={navExpanded ? 0 : -1}
-              >
-                <Megaphone size={19} />
-                <span className="nav-rail-label">News Broadcast</span>
-                {communityUnread.news > 0 && (
-                  <span className="nav-shortcut-unread" aria-hidden="true" />
-                )}
-              </button>
               <button
                 type="button"
                 className={`nav-shortcut-btn ${navDrawerPage === 'premium' ? 'active' : ''}`}
@@ -3756,17 +3807,6 @@ export function App() {
                   <span className="nav-rail-label">Rooms (coming soon)</span>
                 </button>
               )}
-              <button
-                type="button"
-                className="nav-shortcut-btn nav-placeholder-btn"
-                title="Games — coming soon"
-                aria-label="Games — coming soon"
-                disabled
-                tabIndex={navExpanded ? 0 : -1}
-              >
-                <Gamepad2 size={19} />
-                <span className="nav-rail-label">Games (coming soon)</span>
-              </button>
               <button
                 type="button"
                 className="nav-shortcut-btn nav-collapse-btn"
@@ -4161,6 +4201,13 @@ export function App() {
             </div>
           }
         >
+          <GameChallengePrompt
+            session={session}
+            socket={socket}
+            onNotify={notifyGameRoom}
+            onGoldChange={updateGameGold}
+            onOpenGame={() => setPage('games')}
+          />
           {page === 'chat' && (
             <PublicChatView
               session={session}
@@ -4220,6 +4267,19 @@ export function App() {
               onClose={() => setPage('chat')}
               onOpenProfile={(uid) => {
                 setProfileTargetId(uid);
+                setPage('profile');
+              }}
+            />
+          )}
+
+          {page === 'games' && (
+            <GameRoomPage
+              session={session}
+              socket={socket}
+              onNotify={notifyGameRoom}
+              onGoldChange={updateGameGold}
+              onOpenProfile={(userId) => {
+                setProfileTargetId(userId);
                 setPage('profile');
               }}
             />

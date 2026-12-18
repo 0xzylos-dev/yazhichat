@@ -16,13 +16,37 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { parseBuffer } from 'music-metadata';
 import { config, isR2Configured } from '../config.js';
 
-export const MAX_PUBLIC_CHAT_MEDIA_BYTES = 5 * 1024 * 1024;
-export const MAX_PUBLIC_IMAGE_BYTES = MAX_PUBLIC_CHAT_MEDIA_BYTES;
-export const MAX_COMMUNITY_FEED_IMAGE_BYTES = 2.5 * 1024 * 1024;
-export const MAX_PUBLIC_AUDIO_BYTES = MAX_PUBLIC_CHAT_MEDIA_BYTES;
-export const MAX_PUBLIC_VIDEO_BYTES = MAX_PUBLIC_CHAT_MEDIA_BYTES;
+// The audio ceiling bounds the proxy request; duration is the product limit.
+export const MAX_PUBLIC_AUDIO_BYTES = 128 * 1024 * 1024;
+export const MAX_PUBLIC_CHAT_MEDIA_BYTES = MAX_PUBLIC_AUDIO_BYTES;
+export const MAX_PUBLIC_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_COMMUNITY_FEED_IMAGE_BYTES = 2 * 1024 * 1024;
+export const MAX_PUBLIC_VIDEO_BYTES = 7.5 * 1024 * 1024;
+export const MAX_CHAT_AUDIO_SECONDS = 120;
+
+export async function getChatAudioDuration(
+  buffer: Buffer,
+  mimeType: string,
+): Promise<number | null> {
+  try {
+    const metadata = await parseBuffer(
+      buffer,
+      { mimeType },
+      { duration: true, skipCovers: true },
+    );
+    const duration = metadata.format.duration;
+    return typeof duration === 'number' &&
+      Number.isFinite(duration) &&
+      duration > 0
+      ? duration
+      : null;
+  } catch {
+    return null;
+  }
+}
 export const MAX_PROFILE_AVATAR_BYTES = 2 * 1024 * 1024;
 export const MAX_PROFILE_BACKGROUND_IMAGE_BYTES = 3 * 1024 * 1024;
 export const MAX_PROFILE_BACKGROUND_VIDEO_BYTES = 3 * 1024 * 1024;

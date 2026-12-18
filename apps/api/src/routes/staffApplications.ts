@@ -3,6 +3,7 @@ import type { Server } from 'socket.io';
 import { z } from 'zod';
 import {
   deletePrivateStaffApplicationAudio,
+  getChatAudioDuration,
   detectProfileBgmMimeType,
   isProfileBgmMimeType,
   normalizeProfileBgmMimeType,
@@ -12,8 +13,9 @@ import {
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
 import { STAFF_APPLICATION_ROLES } from '../domain/types.js';
+import { isStaffApplicationWithinRetention } from '../domain/staffApplicationRetention.js';
 
-const MAX_APPLICATION_AUDIO_BYTES = 10 * 1024 * 1024;
+const MAX_APPLICATION_AUDIO_BYTES = 5 * 1024 * 1024 - 1;
 const MAX_APPLICATION_DURATION_SECONDS = 120;
 const roleSchema = z.enum(STAFF_APPLICATION_ROLES);
 const reviewSchema = z.object({
@@ -105,7 +107,7 @@ export function createStaffApplicationsRouter(io: Server): Router {
         return;
       }
       if (req.body.length > MAX_APPLICATION_AUDIO_BYTES) {
-        res.status(413).json({ error: 'Recording must be 10 MB or smaller' });
+        res.status(413).json({ error: 'Recording must be below 5 MB' });
         return;
       }
       const requestedMimeType = normalizeProfileBgmMimeType(
@@ -116,6 +118,21 @@ export function createStaffApplicationsRouter(io: Server): Router {
         res
           .status(400)
           .json({ error: 'Unsupported or invalid audio recording' });
+        return;
+      }
+      const actualDuration = await getChatAudioDuration(
+        req.body,
+        detectedMimeType,
+      );
+      if (
+        actualDuration === null ||
+        actualDuration > MAX_APPLICATION_DURATION_SECONDS
+      ) {
+        res
+          .status(400)
+          .json({
+            error: 'Recording must have a valid duration of 2 minutes or less',
+          });
         return;
       }
 
@@ -132,7 +149,7 @@ export function createStaffApplicationsRouter(io: Server): Router {
           audioKey: storedAudio.objectKey,
           mimeType: detectedMimeType,
           sizeBytes: req.body.length,
-          durationSeconds,
+          durationSeconds: actualDuration,
         });
         for (const owner of dataStore.listUsers()) {
           if (owner.role === 'OWNER') {
@@ -314,6 +331,12 @@ export function createStaffApplicationsRouter(io: Server): Router {
         dataStore.getStaffApplicationSubmission(applicationId);
       if (!application) {
         res.status(404).json({ error: 'Application not found' });
+        return;
+      }
+      if (isStaffApplicationWithinRetention(application.submittedAt)) {
+        res
+          .status(409)
+          .json({ error: 'Recordings must be retained for at least 30 days' });
         return;
       }
       if (!isProfileBgmMimeType(application.mimeType)) {

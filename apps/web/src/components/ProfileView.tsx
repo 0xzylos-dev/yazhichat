@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LottieLight } from 'lottie-react';
 import {
@@ -647,7 +647,7 @@ export function ProfileView({
   if (canWarnProfile) {
     profileModerationOptions.push({ value: 'warn', label: 'Warn' });
   }
-  const currentPreferences: UserPreferences = {
+  const currentPreferences = useMemo<UserPreferences>(() => ({
     soundEnabled: true,
     mentionAlerts: true,
     autoPlayProfileBgm: false,
@@ -686,7 +686,7 @@ export function ProfileView({
     loungeUsernameFont: session.preferences?.loungeUsernameFont ?? 'default',
     loungeMessageColor: session.preferences?.loungeMessageColor ?? '#182b43',
     loungeMessageFont: session.preferences?.loungeMessageFont ?? 'default',
-  };
+  }), [session.preferences]);
 
   useEffect(() => {
     if (!profile?.deletionScheduledAt) return;
@@ -729,6 +729,7 @@ export function ProfileView({
 
   useEffect(() => {
     if (!avatarViewerOpen) return;
+    const trigger = avatarViewerTriggerRef.current;
     avatarViewerCloseButtonRef.current?.focus();
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -739,11 +740,11 @@ export function ProfileView({
     return () => {
       document.removeEventListener('keydown', closeOnEscape);
       document.body.style.overflow = previousOverflow;
-      avatarViewerTriggerRef.current?.focus();
+      trigger?.focus();
     };
   }, [avatarViewerOpen]);
 
-  function applyProfileQuickAction(action: ProfileQuickAction) {
+  const applyProfileQuickAction = useCallback((action: ProfileQuickAction) => {
     setShowSettings(action.action === 'settings');
     setSettingsSection('account');
     setSoundSettingsOpen(action.action === 'sounds');
@@ -753,7 +754,7 @@ export function ProfileView({
     } else {
       setActiveSheet(null);
     }
-  }
+  }, [currentPreferences]);
 
   useEffect(() => {
     stopBgmPlayback();
@@ -1376,7 +1377,7 @@ export function ProfileView({
 
     handledQuickActionRef.current = quickAction.requestId;
     applyProfileQuickAction(quickAction);
-  }, [quickAction, profile?.id, targetUserId, session.user.id]);
+  }, [quickAction, profile?.id, targetUserId, session.user.id, applyProfileQuickAction]);
 
   useEffect(() => {
     if (!quickAction) {

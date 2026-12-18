@@ -9,6 +9,10 @@ import type {
 } from '../domain/types.js';
 import { createSeedPublicMessages } from '../store/seedData.js';
 import { config } from '../config.js';
+import {
+  expirePublicVideos,
+  PUBLIC_VIDEO_RETENTION_MS,
+} from '../domain/publicVideoRetention.js';
 
 export const MAX_PUBLIC_MESSAGES = 500;
 
@@ -36,8 +40,8 @@ export class PublicRoomState {
   private socketCountByUser = new Map<string, number>();
   private presenceByUser = new Map<string, OnlineUserPresence>();
   private socketsVersion = 0;
-  private cachedMentionKnownUsers: Pick<UserRecord, 'id' | 'username'>[] | null =
-    null;
+  private cachedMentionKnownUsers:
+    Pick<UserRecord, 'id' | 'username'>[] | null = null;
   private cachedMentionSocketsVersion = -1;
   private cachedMentionUsersByUsername = new Map<
     string,
@@ -60,7 +64,32 @@ export class PublicRoomState {
   }
 
   replaceMessages(messages: PublicMessage[]): void {
-    this.messages = messages.slice(-MAX_PUBLIC_MESSAGES);
+    const recent = messages.slice(-MAX_PUBLIC_MESSAGES);
+    const postedAt = new Map(
+      recent.map((message) => [message.id, message.createdAt]),
+    );
+    this.messages = recent.map((message) =>
+      expirePublicVideos(
+        message,
+        Date.now(),
+        message.replyTo ? postedAt.get(message.replyTo.messageId) : undefined,
+      ),
+    );
+  }
+
+  expireVideos(now = Date.now()): PublicMessage[] {
+    const changed: PublicMessage[] = [];
+    this.messages = this.messages.map((message) => {
+      const next = expirePublicVideos(message, now);
+      if (
+        next.attachments.length !== message.attachments.length ||
+        next.replyTo?.attachments?.length !==
+          message.replyTo?.attachments?.length
+      )
+        changed.push(next);
+      return next;
+    });
+    return changed;
   }
 
   resetMessages(): void {
@@ -72,13 +101,26 @@ export class PublicRoomState {
   }
 
   createMessage(input: NewPublicMessage): PublicMessage {
+    const createdAt = new Date().toISOString();
     return {
       id: `pub_${randomUUID()}`,
       ...input,
       likes: 0,
       likedBy: [],
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + config.CHAT_HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+      attachments: input.attachments.map((attachment) =>
+        attachment.kind === 'video'
+          ? {
+              ...attachment,
+              expiresAt: new Date(
+                Date.parse(createdAt) + PUBLIC_VIDEO_RETENTION_MS,
+              ).toISOString(),
+            }
+          : attachment,
+      ),
+      createdAt,
+      expiresAt: new Date(
+        Date.now() + config.CHAT_HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+      ).toISOString(),
     };
   }
 
@@ -147,17 +189,21 @@ export class PublicRoomState {
     this.socketsById.delete(socketId);
     if (!existing) return null;
     this.socketsVersion += 1;
-    const remainingCount = (this.socketCountByUser.get(existing.presence.userId) ?? 1) - 1;
+    const remainingCount =
+      (this.socketCountByUser.get(existing.presence.userId) ?? 1) - 1;
     if (remainingCount <= 0) {
       this.socketCountByUser.delete(existing.presence.userId);
       this.presenceByUser.delete(existing.presence.userId);
     } else {
       this.socketCountByUser.set(existing.presence.userId, remainingCount);
-      if (this.presenceByUser.get(existing.presence.userId) === existing.presence) {
+      if (
+        this.presenceByUser.get(existing.presence.userId) === existing.presence
+      ) {
         const remaining = Array.from(this.socketsById.values()).find(
           (entry) => entry.presence.userId === existing.presence.userId,
         );
-        if (remaining) this.presenceByUser.set(existing.presence.userId, remaining.presence);
+        if (remaining)
+          this.presenceByUser.set(existing.presence.userId, remaining.presence);
       }
     }
     // Clear typing if no other sockets remain for this user
@@ -214,11 +260,7 @@ export class PublicRoomState {
     return this.presenceByUser.get(userId);
   }
 
-  setTyping(
-    userId: string,
-    username: string,
-    isTyping: boolean,
-  ): void {
+  setTyping(userId: string, username: string, isTyping: boolean): void {
     if (!isTyping) {
       this.typingUsers.delete(userId);
       return;
@@ -281,9 +323,9 @@ export class PublicRoomState {
         }
       }
       this.cachedMentionUsersByUsername = usersByUsername;
-      this.cachedMentionSortedUsernames = Array.from(usersByUsername.keys()).sort(
-        (a, b) => b.length - a.length,
-      );
+      this.cachedMentionSortedUsernames = Array.from(
+        usersByUsername.keys(),
+      ).sort((a, b) => b.length - a.length);
       this.cachedMentionKnownUsers = knownUsers;
       this.cachedMentionSocketsVersion = this.socketsVersion;
     }

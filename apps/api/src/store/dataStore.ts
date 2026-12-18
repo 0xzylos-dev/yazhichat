@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { config } from '../config.js';
+import {
+  isStaffApplicationWithinRetention,
+  STAFF_APPLICATION_RETENTION_MS,
+} from '../domain/staffApplicationRetention.js';
+import { PUBLIC_VIDEO_RETENTION_MS } from '../domain/publicVideoRetention.js';
 import { getLevelProgress } from '../domain/levels.js';
 import {
   DEFAULT_PERMISSION_MATRIX,
@@ -882,12 +887,26 @@ export class DataStore {
       });
     }
 
-    const presetMedia = this.mediaItems.filter(
-      (item) =>
-        item.mediaType === 'bgm' &&
-        item.status === 'active' &&
-        item.url.startsWith('preset://'),
-    );
+    const presetMedia =
+      this.mode === 'mongodb'
+        ? (
+            await MediaMetadataModel.find({
+              mediaType: 'bgm',
+              status: 'active',
+              url: /^preset:\/\//,
+            })
+              .select('_id ownerId')
+              .lean()
+          ).map((item) => ({
+            id: String(item._id),
+            ownerId: item.ownerId,
+          }))
+        : this.mediaItems.filter(
+            (item) =>
+              item.mediaType === 'bgm' &&
+              item.status === 'active' &&
+              item.url.startsWith('preset://'),
+          );
     for (const item of presetMedia) {
       await this.removeMediaMetadata(item.id, item.ownerId);
     }
@@ -895,6 +914,30 @@ export class DataStore {
 
   getStorageMode(): 'memory' | 'mongodb' {
     return this.mode;
+  }
+
+  getGameGoldContext(userId: string): {
+    balance: number;
+    earnedTotal: number;
+  } | null {
+    const user = this.users.get(userId);
+    if (!user) return null;
+    return {
+      balance: user.gold,
+      earnedTotal: this.getGoldEarnedTotal(user),
+    };
+  }
+
+  async applyGameGoldBalance(
+    userId: string,
+    balance: number,
+    earnedTotal: number,
+  ): Promise<void> {
+    const user = this.users.get(userId);
+    if (!user) return;
+    user.gold = balance;
+    user.goldEarnedTotal = earnedTotal;
+    await this.recordRankedActivity(user, {});
   }
 
   async listPublicMessagesForLoungeDate(
@@ -927,6 +970,64 @@ export class DataStore {
       _id: message.id,
       loungeDate: getPublicLoungeDateKey(new Date(message.createdAt)),
     });
+  }
+
+  async expirePublicVideoAttachments(now = new Date()): Promise<void> {
+    if (this.mode !== 'mongodb') return;
+    const timestamp = now.toISOString();
+    const legacyCutoff = new Date(
+      now.getTime() - PUBLIC_VIDEO_RETENTION_MS,
+    ).toISOString();
+    await Promise.all([
+      PublicMessageModel.collection.updateMany(
+        { 'attachments.expiresAt': { $lte: timestamp } },
+        {
+          $pull: {
+            attachments: { kind: 'video', expiresAt: { $lte: timestamp } },
+          },
+        } as never,
+      ),
+      PublicMessageModel.collection.updateMany(
+        { 'replyTo.attachments.expiresAt': { $lte: timestamp } },
+        {
+          $pull: {
+            'replyTo.attachments': {
+              kind: 'video',
+              expiresAt: { $lte: timestamp },
+            },
+          },
+        } as never,
+      ),
+      PublicMessageModel.collection.updateMany(
+        {
+          createdAt: { $lte: legacyCutoff },
+          attachments: {
+            $elemMatch: { kind: 'video', expiresAt: { $exists: false } },
+          },
+        },
+        {
+          $pull: {
+            attachments: { kind: 'video', expiresAt: { $exists: false } },
+          },
+        } as never,
+      ),
+      PublicMessageModel.collection.updateMany(
+        {
+          createdAt: { $lte: legacyCutoff },
+          'replyTo.attachments': {
+            $elemMatch: { kind: 'video', expiresAt: { $exists: false } },
+          },
+        },
+        {
+          $pull: {
+            'replyTo.attachments': {
+              kind: 'video',
+              expiresAt: { $exists: false },
+            },
+          },
+        } as never,
+      ),
+    ]);
   }
 
   async cleanupExpiredConversationMessages(
@@ -1263,12 +1364,8 @@ export class DataStore {
       docs,
       requestDocs,
       friendshipDocs,
-      convDocs,
       feedPostDocs,
-      supportQueryDocs,
-      reportDocs,
       auditDocs,
-      mediaDocs,
       giftDocs,
       rankedDailyDocs,
       settlementDocs,
@@ -1283,12 +1380,8 @@ export class DataStore {
       UserModel.find().lean(),
       FriendRequestModel.find().lean(),
       FriendshipModel.find().lean(),
-      PrivateConversationModel.find().lean(),
       CommunityFeedPostModel.find().sort({ createdAt: -1 }).limit(500).lean(),
-      SupportQueryModel.find().sort({ updatedAt: -1 }).lean(),
-      ReportModel.find().sort({ createdAt: -1 }).lean(),
       AuditEventModel.find().sort({ createdAt: -1 }).limit(250).lean(),
-      MediaMetadataModel.find().lean(),
       GiftModel.find().sort({ createdAt: -1 }).limit(5000).lean(),
       RankedDailyActivityModel.find().lean(),
       RankedPeriodSettlementModel.find().lean(),
@@ -1378,18 +1471,8 @@ export class DataStore {
       }),
     );
 
-    this.conversations = new Map(
-      convDocs.map((doc) => {
-        const rec = {
-          ...doc,
-          id: String(doc._id),
-          unreadCounts: doc.unreadCounts ?? {},
-          clearedBefore: doc.clearedBefore ?? {},
-        } as unknown as PrivateConversationRecord;
-        return [rec.id, rec];
-      }),
-    );
-    this.rebuildConversationIndex();
+    this.conversations.clear();
+    this.conversationIdsByUser.clear();
 
     // Mongo-backed PM history is queried per conversation. Loading every PM
     // into this process makes startup time and memory grow with account age.
@@ -1410,35 +1493,20 @@ export class DataStore {
         }) as unknown as CommunityFeedPost,
     );
 
-    this.supportQueries = new Map(
-      supportQueryDocs.map((doc) => {
-        const query = {
-          ...doc,
-          id: String(doc._id),
-          replies: doc.replies ?? [],
-          senderLastViewedAt: doc.senderLastViewedAt ?? doc.createdAt,
-        } as unknown as SupportQueryItem;
-        return [query.id, query];
-      }),
-    );
+    // Support queries are fetched in bounded pages by the inbox and sender
+    // views. Keeping the full ticket history here makes startup memory grow
+    // with the lifetime of the service.
+    this.supportQueries.clear();
 
-    this.reports = reportDocs.map(
-      (d) =>
-        ({
-          ...d,
-          id: String(d._id),
-          attachments: d.attachments ?? [],
-          actionHistory: d.actionHistory ?? [],
-        }) as unknown as ReportItem,
-    );
+    // Reports are fetched from MongoDB in bounded pages by moderation views.
+    this.reports = [];
 
     this.auditEvents = auditDocs.map(
       (d) => ({ ...d, id: String(d._id) }) as unknown as AuditEventItem,
     );
 
-    this.mediaItems = mediaDocs.map(
-      (d) => ({ ...d, id: String(d._id) }) as unknown as MediaMetadataItem,
-    );
+    // Media metadata is queried by id, owner, or paginated pool view.
+    this.mediaItems = [];
 
     this.gifts = giftDocs.map(
       (doc) => ({ ...doc, id: String(doc._id) }) as unknown as GiftRecord,
@@ -1846,6 +1914,48 @@ export class DataStore {
         this.conversationIdsByUser.set(userId, ids);
       }
     }
+  }
+
+  private rememberConversation(conversation: PrivateConversationRecord): void {
+    this.conversations.delete(conversation.id);
+    this.conversations.set(conversation.id, conversation);
+    this.indexConversation(conversation);
+    while (this.conversations.size > 500) {
+      const oldestId = this.conversations.keys().next().value;
+      if (!oldestId) break;
+      const oldest = this.conversations.get(oldestId);
+      this.conversations.delete(oldestId);
+      if (oldest) this.unindexConversation(oldest);
+    }
+  }
+
+  async getConversationOnDemand(
+    conversationId: string,
+  ): Promise<PrivateConversationRecord | undefined> {
+    const cached = this.conversations.get(conversationId);
+    if (cached) {
+      this.conversations.delete(conversationId);
+      this.conversations.set(conversationId, cached);
+      return cached;
+    }
+    if (this.mode !== 'mongodb') return undefined;
+    const doc = await PrivateConversationModel.findById(conversationId).lean();
+    if (!doc) return undefined;
+    const conversation = {
+      ...doc,
+      id: String(doc._id),
+      unreadCounts: doc.unreadCounts ?? {},
+      clearedBefore: doc.clearedBefore ?? {},
+    } as unknown as PrivateConversationRecord;
+    this.rememberConversation(conversation);
+    return conversation;
+  }
+
+  getConversationForParticipants(
+    userA: string,
+    userB: string,
+  ): Promise<PrivateConversationRecord | undefined> {
+    return this.getConversationOnDemand(makeConversationId(userA, userB));
   }
 
   private indexConversation(conversation: PrivateConversationRecord): void {
@@ -3159,7 +3269,14 @@ export class DataStore {
       await UserNotificationModel.deleteMany({ userId });
       await SupportQueryModel.deleteMany({ senderId: userId });
       await FemaleVoiceVerificationSubmissionModel.deleteMany({ userId });
-      await StaffApplicationSubmissionModel.deleteMany({ userId });
+      await StaffApplicationSubmissionModel.deleteMany({
+        userId,
+        submittedAt: {
+          $lte: new Date(
+            Date.now() - STAFF_APPLICATION_RETENTION_MS,
+          ).toISOString(),
+        },
+      });
       await RankedDailyActivityModel.deleteMany({ userId });
       await RankedPeriodSettlementModel.updateMany(
         { 'awards.userId': userId },
@@ -3191,7 +3308,10 @@ export class DataStore {
       }
     }
     for (const [submissionId, submission] of this.staffApplicationSubmissions) {
-      if (submission.userId === userId) {
+      if (
+        submission.userId === userId &&
+        !isStaffApplicationWithinRetention(submission.submittedAt)
+      ) {
         this.staffApplicationSubmissions.delete(submissionId);
       }
     }
@@ -3602,17 +3722,89 @@ export class DataStore {
     };
   }
 
-  listSupportQueriesForSender(senderId: string): SupportQueryItem[] {
-    return [...this.supportQueries.values()]
-      .filter((query) => query.senderId === senderId)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((query) => structuredClone(query));
+  private parseSupportQueryCursor(
+    cursor?: string,
+  ): { updatedAt: string; id: string } | undefined {
+    if (!cursor) return undefined;
+    try {
+      const [updatedAt, id] = JSON.parse(
+        Buffer.from(cursor, 'base64url').toString('utf8'),
+      ) as [string, string];
+      return updatedAt && id ? { updatedAt, id } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
-  listSupportQueries(): SupportQueryItem[] {
-    return [...this.supportQueries.values()]
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((query) => structuredClone(query));
+  async listSupportQueriesPage(
+    options: { senderId?: string; cursor?: string; limit?: number } = {},
+  ): Promise<{ queries: SupportQueryItem[]; nextCursor?: string }> {
+    const limit = Math.max(1, Math.min(100, options.limit ?? 50));
+    const cursor = this.parseSupportQueryCursor(options.cursor);
+    if (this.mode === 'mongodb') {
+      const filter: Record<string, unknown> = {};
+      if (options.senderId) filter.senderId = options.senderId;
+      if (cursor) {
+        filter.$or = [
+          { updatedAt: { $lt: cursor.updatedAt } },
+          { updatedAt: cursor.updatedAt, _id: { $lt: cursor.id } },
+        ];
+      }
+      const docs = await SupportQueryModel.find(filter)
+        .sort({ updatedAt: -1, _id: -1 })
+        .limit(limit + 1)
+        .lean();
+      const hasMore = docs.length > limit;
+      const page = docs.slice(0, limit).map(
+        (doc) =>
+          ({
+            ...doc,
+            id: String(doc._id),
+            replies: doc.replies ?? [],
+            senderLastViewedAt: doc.senderLastViewedAt ?? doc.createdAt,
+          }) as unknown as SupportQueryItem,
+      );
+      const last = page.at(-1);
+      return {
+        queries: page,
+        ...(hasMore && last
+          ? {
+              nextCursor: Buffer.from(
+                JSON.stringify([last.updatedAt, last.id]),
+              ).toString('base64url'),
+            }
+          : {}),
+      };
+    }
+
+    const all = [...this.supportQueries.values()]
+      .filter(
+        (query) => !options.senderId || query.senderId === options.senderId,
+      )
+      .sort(
+        (left, right) =>
+          right.updatedAt.localeCompare(left.updatedAt) ||
+          right.id.localeCompare(left.id),
+      );
+    const afterCursor = cursor
+      ? all.filter(
+          (query) =>
+            query.updatedAt < cursor.updatedAt ||
+            (query.updatedAt === cursor.updatedAt && query.id < cursor.id),
+        )
+      : all;
+    const page = afterCursor.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      queries: structuredClone(page),
+      ...(last && afterCursor.length > limit
+        ? {
+            nextCursor: Buffer.from(
+              JSON.stringify([last.updatedAt, last.id]),
+            ).toString('base64url'),
+          }
+        : {}),
+    };
   }
 
   async syncUserNotifications(
@@ -3739,13 +3931,35 @@ export class DataStore {
     }
   }
 
-  getOpenSupportQueryCount(): number {
+  async getOpenSupportQueryCount(): Promise<number> {
+    if (this.mode === 'mongodb') {
+      return SupportQueryModel.countDocuments({ status: 'open' });
+    }
     return [...this.supportQueries.values()].filter(
       (query) => query.status === 'open',
     ).length;
   }
 
-  getUnreadSupportQueryCount(senderId: string): number {
+  async getUnreadSupportQueryCount(senderId: string): Promise<number> {
+    if (this.mode === 'mongodb') {
+      return SupportQueryModel.countDocuments({
+        senderId,
+        $expr: {
+          $gt: [
+            {
+              $max: {
+                $map: {
+                  input: { $ifNull: ['$replies', []] },
+                  as: 'reply',
+                  in: '$$reply.createdAt',
+                },
+              },
+            },
+            { $ifNull: ['$senderLastViewedAt', '$createdAt'] },
+          ],
+        },
+      });
+    }
     return [...this.supportQueries.values()].filter(
       (query) =>
         query.senderId === senderId &&
@@ -3791,7 +4005,7 @@ export class DataStore {
     if (this.mode === 'mongodb') {
       await SupportQueryModel.create({ ...query, _id: query.id });
     }
-    this.supportQueries.set(query.id, query);
+    if (this.mode !== 'mongodb') this.supportQueries.set(query.id, query);
     return structuredClone(query);
   }
 
@@ -3800,9 +4014,6 @@ export class DataStore {
     author: UserRecord,
     content: string,
   ): Promise<SupportQueryItem | undefined> {
-    const existing = this.supportQueries.get(queryId);
-    if (!existing) return undefined;
-
     const reply: SupportQueryReply = {
       id: `reply_${randomUUID().replace(/-/g, '')}`,
       authorId: author.id,
@@ -3827,14 +4038,13 @@ export class DataStore {
         ...persisted,
         id: String(persisted._id),
         replies: persisted.replies ?? [],
-        senderLastViewedAt:
-          persisted.senderLastViewedAt ??
-          existing.senderLastViewedAt ??
-          existing.createdAt,
+        senderLastViewedAt: persisted.senderLastViewedAt ?? persisted.createdAt,
       } as unknown as SupportQueryItem;
-      this.supportQueries.set(queryId, updated);
       return structuredClone(updated);
     }
+
+    const existing = this.supportQueries.get(queryId);
+    if (!existing) return undefined;
 
     const updated: SupportQueryItem = {
       ...existing,
@@ -4390,13 +4600,16 @@ export class DataStore {
   }
 
   // --- Private Messaging (100-message cap per conversation) ---
-  listConversationsForUser(userId: string): Array<{
-    conversationId: string;
-    peer: PublicUserSummary;
-    unreadCount: number;
-    lastMessageText: string;
-    lastMessageAt: string;
-  }> {
+  async listConversationsForUserOnDemand(userId: string): Promise<
+    Array<{
+      conversationId: string;
+      peer: PublicUserSummary;
+      unreadCount: number;
+      lastMessageText: string;
+      lastMessageAt: string;
+    }>
+  > {
+    if (this.mode !== 'mongodb') return this.listConversationsForUser(userId);
     const results: Array<{
       conversationId: string;
       peer: PublicUserSummary;
@@ -4405,8 +4618,23 @@ export class DataStore {
       lastMessageAt: string;
     }> = [];
 
-    for (const conversationId of this.conversationIdsByUser.get(userId) ?? []) {
-      const conv = this.conversations.get(conversationId);
+    const conversations = (
+      await PrivateConversationModel.find({
+        participants: userId,
+      })
+        .sort({ updatedAt: -1, _id: -1 })
+        .lean()
+    ).map(
+      (doc) =>
+        ({
+          ...doc,
+          id: String(doc._id),
+          unreadCounts: doc.unreadCounts ?? {},
+          clearedBefore: doc.clearedBefore ?? {},
+        }) as unknown as PrivateConversationRecord,
+    );
+
+    for (const conv of conversations) {
       if (!conv) continue;
       const peerId = conv.participants.find((p) => p !== userId);
       if (!peerId) continue;
@@ -4431,6 +4659,48 @@ export class DataStore {
 
     return results.sort((a, b) =>
       b.lastMessageAt.localeCompare(a.lastMessageAt),
+    );
+  }
+
+  listConversationsForUser(userId: string): Array<{
+    conversationId: string;
+    peer: PublicUserSummary;
+    unreadCount: number;
+    lastMessageText: string;
+    lastMessageAt: string;
+  }> {
+    const results: Array<{
+      conversationId: string;
+      peer: PublicUserSummary;
+      unreadCount: number;
+      lastMessageText: string;
+      lastMessageAt: string;
+    }> = [];
+    for (const conversationId of this.conversationIdsByUser.get(userId) ?? []) {
+      const conv = this.conversations.get(conversationId);
+      if (!conv) continue;
+      const peerId = conv.participants.find(
+        (participant) => participant !== userId,
+      );
+      if (!peerId) continue;
+      const peer = this.users.get(peerId);
+      const guestPeer = peer ? undefined : this.getGuestSummaryById(peerId);
+      const peerSummary = peer ? toPublicUser(peer, peerId) : guestPeer;
+      if (!peerSummary) continue;
+      const clearedAt = conv.clearedBefore[userId];
+      const hasVisibleMessage = !clearedAt || conv.lastMessageAt > clearedAt;
+      results.push({
+        conversationId: conv.id,
+        peer: peerSummary,
+        unreadCount: conv.unreadCounts[userId] ?? 0,
+        lastMessageText: hasVisibleMessage
+          ? conv.lastMessageText
+          : 'No messages yet',
+        lastMessageAt: hasVisibleMessage ? conv.lastMessageAt : conv.updatedAt,
+      });
+    }
+    return results.sort((left, right) =>
+      right.lastMessageAt.localeCompare(left.lastMessageAt),
     );
   }
 
@@ -4512,8 +4782,7 @@ export class DataStore {
       );
     }
 
-    const clearedAt =
-      this.conversations.get(conversationId)?.clearedBefore[userId];
+    const clearedAt = (await this.getConversationOnDemand(conversationId))?.clearedBefore[userId];
     const doc = await PrivateMessageModel.findOne({
       _id: messageId,
       conversationId,
@@ -4549,7 +4818,7 @@ export class DataStore {
     }
 
     const convId = makeConversationId(userId, peerId);
-    const conv = this.conversations.get(convId);
+    const conv = await this.getConversationOnDemand(convId);
     const createdAt: { $gt?: string; $gte?: string } = {};
     const clearedAt = conv?.clearedBefore[userId];
     if (clearedAt) createdAt.$gt = clearedAt;
@@ -4958,6 +5227,7 @@ export class DataStore {
     reachedLevel: number | null;
   }> {
     const convId = makeConversationId(senderId, recipientId);
+    await this.getConversationOnDemand(convId);
     const idempotencyKey = clientMessageId
       ? `${senderId}:${clientMessageId}`
       : '';
@@ -5112,7 +5382,7 @@ export class DataStore {
     peerId: string,
   ): Promise<string | null> {
     const convId = makeConversationId(userId, peerId);
-    const conv = this.conversations.get(convId);
+    const conv = await this.getConversationOnDemand(convId);
     if (!conv) return null;
     // Most thread opens are repeat visits with no unread items. Avoid two
     // MongoDB writes on every such open; only persist a read transition when
@@ -5160,7 +5430,7 @@ export class DataStore {
     peerId: string,
   ): Promise<void> {
     const convId = makeConversationId(userId, peerId);
-    const conv = this.conversations.get(convId);
+    const conv = await this.getConversationOnDemand(convId);
     if (!conv) return;
     const now = new Date().toISOString();
     conv.clearedBefore[userId] = now;
@@ -5183,7 +5453,7 @@ export class DataStore {
     peerId: string,
   ): Promise<boolean> {
     const convId = makeConversationId(userId, peerId);
-    const conversation = this.conversations.get(convId);
+    const conversation = await this.getConversationOnDemand(convId);
     if (
       !conversation ||
       !conversation.participants.includes(userId) ||
@@ -5222,6 +5492,46 @@ export class DataStore {
     return total;
   }
 
+  async getTotalUnreadPmCountOnDemand(userId: string): Promise<number> {
+    if (this.mode !== 'mongodb') return this.getTotalUnreadPmCount(userId);
+    const cachedConversationIds = [...(this.conversationIdsByUser.get(userId) ?? [])];
+    const activeGuestIds = [...this.guestSessions.entries()]
+      .filter(([, guest]) => guest.expiresAt > Date.now())
+      .map(([id]) => id);
+    const [result] = await PrivateConversationModel.aggregate<{
+      total: number;
+    }>([
+      { $match: { participants: userId, _id: { $nin: cachedConversationIds } } },
+      {
+        $project: {
+          peerId: {
+            $arrayElemAt: [
+              {
+                $filter: {
+                  input: '$participants',
+                  as: 'participant',
+                  cond: { $ne: ['$$participant', userId] },
+                },
+              },
+              0,
+            ],
+          },
+          unread: { $ifNull: [`$unreadCounts.${userId}`, 0] },
+        },
+      },
+      {
+        $match: {
+          $or: [
+            { peerId: { $not: /^guest_/ } },
+            { peerId: { $in: activeGuestIds } },
+          ],
+        },
+      },
+      { $group: { _id: null, total: { $sum: '$unread' } } },
+    ]);
+    return (result?.total ?? 0) + this.getTotalUnreadPmCount(userId);
+  }
+
   // --- Media Metadata & BGM Pool ---
   listMediaMetadata(): MediaMetadataItem[] {
     return this.mediaItems.filter((m) => m.status === 'active');
@@ -5245,10 +5555,112 @@ export class DataStore {
     );
   }
 
+  async getMediaMetadataByIdOnDemand(
+    id: string,
+  ): Promise<MediaMetadataItem | undefined> {
+    if (this.mode !== 'mongodb') return this.getMediaMetadataById(id);
+    const item = await MediaMetadataModel.findOne({
+      _id: id,
+      status: 'active',
+    }).lean();
+    return item
+      ? ({ ...item, id: String(item._id) } as MediaMetadataItem)
+      : undefined;
+  }
+
+  async listOwnerMediaMetadataOnDemand(
+    ownerId: string,
+    mediaType: MediaMetadataItem['mediaType'],
+  ): Promise<MediaMetadataItem[]> {
+    if (this.mode !== 'mongodb') {
+      return this.listOwnerMediaMetadata(ownerId, mediaType);
+    }
+    const docs = await MediaMetadataModel.find({
+      ownerId,
+      mediaType,
+      status: 'active',
+    })
+      .sort({ createdAt: -1, _id: -1 })
+      .lean();
+    return docs.map(
+      (doc) => ({ ...doc, id: String(doc._id) }) as MediaMetadataItem,
+    );
+  }
+
+  async listMediaMetadataPage(
+    cursor?: string,
+    limit = 100,
+  ): Promise<{ items: MediaMetadataItem[]; nextCursor?: string }> {
+    const safeLimit = Math.max(1, Math.min(200, limit));
+    if (this.mode !== 'mongodb') {
+      const sorted = this.listMediaMetadata().sort(
+        (left, right) =>
+          right.createdAt.localeCompare(left.createdAt) ||
+          right.id.localeCompare(left.id),
+      );
+      const offset = cursor ? Number.parseInt(cursor, 10) || 0 : 0;
+      const items = sorted.slice(offset, offset + safeLimit);
+      return {
+        items,
+        ...(offset + safeLimit < sorted.length
+          ? { nextCursor: String(offset + safeLimit) }
+          : {}),
+      };
+    }
+
+    let after: { createdAt: string; id: string } | undefined;
+    if (cursor) {
+      try {
+        const [createdAt, id] = JSON.parse(
+          Buffer.from(cursor, 'base64url').toString('utf8'),
+        ) as [string, string];
+        if (createdAt && id) after = { createdAt, id };
+      } catch {
+        after = undefined;
+      }
+    }
+    const filter: Record<string, unknown> = { status: 'active' };
+    if (after) {
+      filter.$or = [
+        { createdAt: { $lt: after.createdAt } },
+        { createdAt: after.createdAt, _id: { $lt: after.id } },
+      ];
+    }
+    const docs = await MediaMetadataModel.find(filter)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(safeLimit + 1)
+      .lean();
+    const items = docs
+      .slice(0, safeLimit)
+      .map((doc) => ({ ...doc, id: String(doc._id) }) as MediaMetadataItem);
+    const last = items.at(-1);
+    return {
+      items,
+      ...(docs.length > safeLimit && last
+        ? {
+            nextCursor: Buffer.from(
+              JSON.stringify([last.createdAt, last.id]),
+            ).toString('base64url'),
+          }
+        : {}),
+    };
+  }
+
   getBgmPoolUsageBytes(): number {
     return this.mediaItems
       .filter((m) => m.mediaType === 'bgm' && m.status === 'active')
       .reduce((acc, item) => acc + item.sizeBytes, 0);
+  }
+
+  async getBgmPoolUsageBytesOnDemand(): Promise<number> {
+    if (this.mode !== 'mongodb') return this.getBgmPoolUsageBytes();
+    const [result] = await MediaMetadataModel.aggregate<{
+      total: number;
+    }>([
+      { $match: { mediaType: 'bgm', status: 'active' } },
+      { $group: { _id: null, total: { $sum: '$sizeBytes' } } },
+    ]);
+    return result?.total ?? 0;
   }
 
   async registerMediaMetadata(
@@ -5269,7 +5681,6 @@ export class DataStore {
         }
       }
     }
-    this.mediaItems.unshift(item);
     if (this.mode === 'mongodb') {
       if (
         item.mediaType === 'avatar' ||
@@ -5286,6 +5697,8 @@ export class DataStore {
         );
       }
       await MediaMetadataModel.create({ ...item, _id: item.id });
+    } else {
+      this.mediaItems.unshift(item);
     }
     return item;
   }
@@ -5294,6 +5707,16 @@ export class DataStore {
     id: string,
     ownerId: string,
   ): Promise<MediaMetadataItem | undefined> {
+    if (this.mode === 'mongodb') {
+      const removed = await MediaMetadataModel.findOneAndUpdate(
+        { _id: id, ownerId, status: 'active' },
+        { $set: { status: 'removed' } },
+        { new: true },
+      ).lean();
+      return removed
+        ? ({ ...removed, id: String(removed._id) } as MediaMetadataItem)
+        : undefined;
+    }
     const item = this.mediaItems.find(
       (media) =>
         media.id === id &&
@@ -5301,34 +5724,142 @@ export class DataStore {
         media.status === 'active',
     );
     if (!item) return undefined;
-
-    if (this.mode === 'mongodb') {
-      await MediaMetadataModel.updateOne(
-        { _id: id, ownerId, status: 'active' },
-        { $set: { status: 'removed' } },
-      );
-    }
     item.status = 'removed';
     return item;
   }
 
   async removeOwnerBgm(ownerId: string): Promise<void> {
-    for (const existing of this.mediaItems) {
-      if (existing.ownerId === ownerId && existing.mediaType === 'bgm') {
-        existing.status = 'removed';
-      }
-    }
     if (this.mode === 'mongodb') {
       await MediaMetadataModel.updateMany(
         { ownerId, mediaType: 'bgm', status: 'active' },
         { $set: { status: 'removed' } },
       );
+    } else {
+      for (const existing of this.mediaItems) {
+        if (existing.ownerId === ownerId && existing.mediaType === 'bgm') {
+          existing.status = 'removed';
+        }
+      }
     }
   }
 
   // --- Reports & Audit Trail ---
   listReports(): ReportItem[] {
     return this.reports;
+  }
+
+  async getReportById(reportId: string): Promise<ReportItem | undefined> {
+    if (this.mode !== 'mongodb') {
+      return this.reports.find((report) => report.id === reportId);
+    }
+    const doc = await ReportModel.findById(reportId).lean();
+    return doc
+      ? ({
+          ...doc,
+          id: String(doc._id),
+          attachments: doc.attachments ?? [],
+          actionHistory: doc.actionHistory ?? [],
+        } as unknown as ReportItem)
+      : undefined;
+  }
+
+  async countOpenReports(): Promise<number> {
+    if (this.mode === 'mongodb') {
+      return ReportModel.countDocuments({ status: 'open' });
+    }
+    return this.reports.filter((report) => report.status === 'open').length;
+  }
+
+  async listReportsPage(
+    options: {
+      reporterId?: string;
+      status?: ReportItem['status'];
+      hasActions?: boolean;
+      cursor?: string;
+      limit?: number;
+    } = {},
+  ): Promise<{ reports: ReportItem[]; nextCursor?: string }> {
+    const limit = Math.max(1, Math.min(100, options.limit ?? 50));
+    let cursor: { createdAt: string; id: string } | undefined;
+    if (options.cursor) {
+      try {
+        const [createdAt, id] = JSON.parse(
+          Buffer.from(options.cursor, 'base64url').toString('utf8'),
+        ) as [string, string];
+        if (createdAt && id) cursor = { createdAt, id };
+      } catch {
+        cursor = undefined;
+      }
+    }
+
+    if (this.mode === 'mongodb') {
+      const filter: Record<string, unknown> = {};
+      if (options.reporterId) filter.reporterId = options.reporterId;
+      if (options.status) filter.status = options.status;
+      if (options.hasActions) filter['actionHistory.0'] = { $exists: true };
+      if (cursor) {
+        filter.$or = [
+          { createdAt: { $lt: cursor.createdAt } },
+          { createdAt: cursor.createdAt, _id: { $lt: cursor.id } },
+        ];
+      }
+      const docs = await ReportModel.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(limit + 1)
+        .lean();
+      const page = docs.slice(0, limit).map(
+        (doc) =>
+          ({
+            ...doc,
+            id: String(doc._id),
+            attachments: doc.attachments ?? [],
+            actionHistory: doc.actionHistory ?? [],
+          }) as unknown as ReportItem,
+      );
+      const last = page.at(-1);
+      return {
+        reports: page,
+        ...(docs.length > limit && last
+          ? {
+              nextCursor: Buffer.from(
+                JSON.stringify([last.createdAt, last.id]),
+              ).toString('base64url'),
+            }
+          : {}),
+      };
+    }
+
+    const all = this.reports
+      .filter(
+        (report) =>
+          (!options.reporterId || report.reporterId === options.reporterId) &&
+          (!options.status || report.status === options.status) &&
+          (!options.hasActions || Boolean(report.actionHistory?.length)),
+      )
+      .sort(
+        (left, right) =>
+          right.createdAt.localeCompare(left.createdAt) ||
+          right.id.localeCompare(left.id),
+      );
+    const afterCursor = cursor
+      ? all.filter(
+          (report) =>
+            report.createdAt < cursor.createdAt ||
+            (report.createdAt === cursor.createdAt && report.id < cursor.id),
+        )
+      : all;
+    const page = afterCursor.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      reports: structuredClone(page),
+      ...(afterCursor.length > limit && last
+        ? {
+            nextCursor: Buffer.from(
+              JSON.stringify([last.createdAt, last.id]),
+            ).toString('base64url'),
+          }
+        : {}),
+    };
   }
 
   async createReport(
@@ -5341,9 +5872,10 @@ export class DataStore {
       status: 'open',
       createdAt: new Date().toISOString(),
     };
-    this.reports.unshift(full);
     if (this.mode === 'mongodb') {
       await ReportModel.create({ ...full, _id: full.id });
+    } else {
+      this.reports.unshift(full);
     }
     return full;
   }
@@ -5352,21 +5884,29 @@ export class DataStore {
     reportId: string,
     action: Omit<ReportActionItem, 'createdAt'>,
   ): Promise<ReportItem | null> {
-    const report = this.reports.find((item) => item.id === reportId);
-    if (!report) return null;
-
     const fullAction: ReportActionItem = {
       ...action,
       createdAt: new Date().toISOString(),
     };
-    report.actionHistory ??= [];
-    report.actionHistory.push(fullAction);
     if (this.mode === 'mongodb') {
-      await ReportModel.updateOne(
+      const updated = await ReportModel.findOneAndUpdate(
         { _id: reportId },
         { $push: { actionHistory: fullAction } },
-      );
+        { new: true },
+      ).lean();
+      return updated
+        ? ({
+            ...updated,
+            id: String(updated._id),
+            attachments: updated.attachments ?? [],
+            actionHistory: updated.actionHistory ?? [],
+          } as unknown as ReportItem)
+        : null;
     }
+    const report = this.reports.find((item) => item.id === reportId);
+    if (!report) return null;
+    report.actionHistory ??= [];
+    report.actionHistory.push(fullAction);
     return report;
   }
 
@@ -5376,25 +5916,35 @@ export class DataStore {
     resolvedBy: string,
     resolutionNote?: string,
   ): Promise<ReportItem | null> {
-    const found = this.reports.find((r) => r.id === reportId);
-    if (!found) return null;
-    found.status = status;
-    found.resolvedBy = resolvedBy;
-    found.resolutionNote = resolutionNote;
-    found.resolvedAt = new Date().toISOString();
     if (this.mode === 'mongodb') {
-      await ReportModel.updateOne(
+      const resolvedAt = new Date().toISOString();
+      const updated = await ReportModel.findOneAndUpdate(
         { _id: reportId },
         {
           $set: {
             status,
             resolvedBy,
             resolutionNote,
-            resolvedAt: found.resolvedAt,
+            resolvedAt,
           },
         },
-      );
+        { new: true },
+      ).lean();
+      return updated
+        ? ({
+            ...updated,
+            id: String(updated._id),
+            attachments: updated.attachments ?? [],
+            actionHistory: updated.actionHistory ?? [],
+          } as unknown as ReportItem)
+        : null;
     }
+    const found = this.reports.find((r) => r.id === reportId);
+    if (!found) return null;
+    found.status = status;
+    found.resolvedBy = resolvedBy;
+    found.resolutionNote = resolutionNote;
+    found.resolvedAt = new Date().toISOString();
     return found;
   }
 

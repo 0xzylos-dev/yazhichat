@@ -3,7 +3,7 @@ import { BriefcaseBusiness, Mic, Square, Upload } from 'lucide-react';
 import { apiRequest, apiUpload } from '../lib/api';
 import type { SessionState, StaffApplicationRole } from '../types';
 
-const MAX_RECORDING_BYTES = 10 * 1024 * 1024;
+const MAX_RECORDING_BYTES = 5 * 1024 * 1024 - 1;
 const MAX_RECORDING_SECONDS = 120;
 const ROLE_LABELS: Record<StaffApplicationRole, string> = {
   ADMIN: 'Admin',
@@ -146,7 +146,7 @@ export function StaffApplicationView({
         recordingBytesRef.current += event.data.size;
         if (recordingBytesRef.current > MAX_RECORDING_BYTES) {
           setError(
-            'Recording reached the 10 MB limit. Please record a shorter message.',
+            'Recording reached the 5 MB limit. Please record a shorter message.',
           );
           stopRecording();
           return;
@@ -207,7 +207,7 @@ export function StaffApplicationView({
   async function submitApplication() {
     if (!selectedRole || !recordingBlob || isSubmitting) return;
     if (recordingBlob.size > MAX_RECORDING_BYTES) {
-      setError('Recording must be 10 MB or smaller.');
+      setError('Recording must be below 5 MB.');
       return;
     }
     const mimeType = recordingBlob.type.split(';', 1)[0] || 'audio/webm';
@@ -323,7 +323,7 @@ export function StaffApplicationView({
               <div className="staff-application-instructions">
                 <p>
                   Record why you are a good fit for the selected role. The voice
-                  recording can be up to 2 minutes and must be 10 MB or smaller.
+                  recording can be up to 2 minutes and must be below 5 MB.
                 </p>
                 <p>
                   Misusing a staff role for any reason, including personal

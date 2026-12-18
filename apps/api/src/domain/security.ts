@@ -273,6 +273,10 @@ export function parseSafeAttachmentsFromText(
 export class SlidingWindowLimiter {
   private readonly buckets = new Map<string, number[]>();
 
+  clear(): void {
+    this.buckets.clear();
+  }
+
   consume(key: string, maxRequests: number, windowMs: number): boolean {
     const now = Date.now();
     const cutoff = now - windowMs;

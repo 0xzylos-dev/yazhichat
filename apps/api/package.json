@@ -7,7 +7,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run --maxWorkers=1 --no-file-parallelism"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1178.0",
@@ -19,6 +19,7 @@
     "express-rate-limit": "^8.0.0",
     "helmet": "^8.0.0",
     "mongoose": "^9.0.0",
+    "music-metadata": "^13.6.1",
     "socket.io": "^4.8.0",
     "zod": "^4.0.0"
   },

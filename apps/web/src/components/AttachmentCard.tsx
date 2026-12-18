@@ -25,11 +25,77 @@ export function AttachmentCard({
           : stickers.find((sticker) => sticker.id === attachment.stickerId)
               ?.url) ?? attachment.url)
       : attachment.url;
-  const fileMediaKind = getFileMediaKind(attachment.mimeType, attachment.url);
+  const fileMediaKind =
+    attachment.kind === 'audio' || attachment.kind === 'video'
+      ? attachment.kind
+      : getFileMediaKind(attachment.mimeType, attachment.url);
   const [imageOpen, setImageOpen] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const closeImageButtonRef = useRef<HTMLButtonElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const imageSource =
+    attachment.kind === 'gif' &&
+    attachment.provider === 'giphy' &&
+    attachment.providerId
+      ? `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`
+      : attachment.url;
+
+  function openImage() {
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setImageFailed(false);
+    setImageOpen(true);
+  }
+
+  function renderImageViewer() {
+    return (
+      imageOpen &&
+      createPortal(
+        <div
+          className="chat-image-viewer-backdrop"
+          data-preserve-nav-drawer
+          onPointerDown={(event) => event.stopPropagation()}
+          onMouseDown={(event) => {
+            event.stopPropagation();
+            if (event.target === event.currentTarget) setImageOpen(false);
+          }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <section
+            className="chat-image-viewer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Shared image"
+          >
+            <button
+              ref={closeImageButtonRef}
+              type="button"
+              className="chat-image-viewer-close"
+              onClick={() => setImageOpen(false)}
+              aria-label="Close image"
+            >
+              <X size={20} />
+            </button>
+            {imageFailed ? (
+              <p className="chat-image-viewer-error" role="alert">
+                This image could not be loaded.
+              </p>
+            ) : (
+              <img
+                className="chat-image-viewer-image"
+                src={imageSource}
+                alt="Shared image"
+                onError={() => setImageFailed(true)}
+              />
+            )}
+          </section>
+        </div>,
+        document.body,
+      )
+    );
+  }
 
   function makeStickerClickable(content: ReactNode) {
     if (!onStickerClick) return content;
@@ -85,24 +151,21 @@ export function AttachmentCard({
     attachment.provider === 'giphy' &&
     attachment.providerId
   ) {
-    const embedUrl = `https://giphy.com/embed/${encodeURIComponent(attachment.providerId)}`;
     return (
       <figure className="gif-attachment giphy-message-attachment">
-        {attachment.previewUrl ? (
+        <button
+          type="button"
+          className="chat-gif-open"
+          onClick={openImage}
+          aria-label="View GIF fullscreen"
+        >
           <img
-            src={attachment.previewUrl}
-            alt={attachment.title ?? 'GIPHY GIF'}
+            src={attachment.previewUrl || imageSource}
+            alt="Shared GIF"
             loading="lazy"
           />
-        ) : (
-          <iframe
-            src={embedUrl}
-            title={attachment.title ?? 'GIPHY GIF'}
-            loading="lazy"
-            allowFullScreen
-            referrerPolicy="strict-origin-when-cross-origin"
-          />
-        )}
+        </button>
+        {renderImageViewer()}
         <figcaption className="giphy-message-attribution">
           {attachment.attribution &&
             (attachment.attributionUrl ? (
@@ -146,11 +209,15 @@ export function AttachmentCard({
   if (attachment.kind === 'gif') {
     return (
       <div className="gif-attachment">
-        <img
-          src={attachment.url}
-          alt={attachment.title ?? 'Shared media'}
-          loading="lazy"
-        />
+        <button
+          type="button"
+          className="chat-gif-open"
+          onClick={openImage}
+          aria-label="View GIF fullscreen"
+        >
+          <img src={imageSource} alt="Shared GIF" loading="lazy" />
+        </button>
+        {renderImageViewer()}
       </div>
     );
   }
@@ -161,14 +228,7 @@ export function AttachmentCard({
         <button
           type="button"
           className="chat-media-image-mask"
-          onClick={() => {
-            returnFocusRef.current =
-              document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : null;
-            setImageFailed(false);
-            setImageOpen(true);
-          }}
+          onClick={openImage}
           aria-label="View shared image"
         >
           <Images
@@ -226,7 +286,7 @@ export function AttachmentCard({
   }
 
   if (attachment.kind === 'youtube' && attachment.youtubeId) {
-    const title = attachment.title ?? 'YouTube video';
+    const title = 'YouTube video';
     return (
       <div className="youtube-card">
         <button
@@ -259,17 +319,12 @@ export function AttachmentCard({
             </span>
           </span>
         </button>
-        <div className="youtube-meta">
-          <span title={title}>{title}</span>
-        </div>
       </div>
     );
   }
 
   if (fileMediaKind) {
-    const title =
-      attachment.title ??
-      (fileMediaKind === 'audio' ? 'Audio file' : 'Video file');
+    const title = fileMediaKind === 'audio' ? 'Audio' : 'Video';
     const Icon = fileMediaKind === 'audio' ? Volume2 : Video;
 
     return (
@@ -283,6 +338,7 @@ export function AttachmentCard({
             title,
             url: attachment.url,
             provider: 'file',
+            expiresAt: attachment.expiresAt,
           })
         }
         aria-label={`Play ${fileMediaKind}: ${title}`}
@@ -291,7 +347,6 @@ export function AttachmentCard({
           <Icon size={18} />
           <Play size={11} fill="currentColor" />
         </span>
-        <span className="chat-media-attachment-title">{title}</span>
       </button>
     );
   }

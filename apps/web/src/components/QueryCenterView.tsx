@@ -42,6 +42,8 @@ export function QueryCenterView({
   const [expandedQueryId, setExpandedQueryId] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | undefined>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const composeTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -56,12 +58,16 @@ export function QueryCenterView({
     }
     setLoading(true);
     setError('');
+    setNextCursor(undefined);
     try {
-      const response = await apiRequest<{ queries: SupportQueryItem[] }>(
-        isInbox ? '/api/queries/inbox' : '/api/queries/mine',
-        { token: session.token },
-      );
+      const response = await apiRequest<{
+        queries: SupportQueryItem[];
+        nextCursor?: string;
+      }>(isInbox ? '/api/queries/inbox' : '/api/queries/mine', {
+        token: session.token,
+      });
       setQueries(response.queries);
+      setNextCursor(response.nextCursor);
       if (!isInbox) {
         await apiRequest('/api/queries/read-replies', {
           method: 'POST',
@@ -78,6 +84,35 @@ export function QueryCenterView({
       setLoading(false);
     }
   }, [isInbox, onNotify, onSenderQueriesRead, session.isGuest, session.token]);
+
+  const loadMoreQueries = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const endpoint = isInbox ? '/api/queries/inbox' : '/api/queries/mine';
+      const response = await apiRequest<{
+        queries: SupportQueryItem[];
+        nextCursor?: string;
+      }>(`${endpoint}?cursor=${encodeURIComponent(nextCursor)}`, {
+        token: session.token,
+      });
+      setQueries((current) => {
+        const ids = new Set(current.map((query) => query.id));
+        return [
+          ...current,
+          ...response.queries.filter((query) => !ids.has(query.id)),
+        ];
+      });
+      setNextCursor(response.nextCursor);
+    } catch (err) {
+      const text =
+        err instanceof Error ? err.message : 'Unable to load older queries';
+      setError(text);
+      onNotify(text, 'error');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [isInbox, loadingMore, nextCursor, onNotify, session.token]);
 
   useEffect(() => {
     void loadQueries();
@@ -377,6 +412,16 @@ export function QueryCenterView({
                 </article>
               );
             })
+          )}
+          {nextCursor && (
+            <button
+              type="button"
+              className="btn-secondary query-load-more"
+              onClick={() => void loadMoreQueries()}
+              disabled={loadingMore}
+            >
+              {loadingMore ? 'Loading…' : 'Load older queries'}
+            </button>
           )}
         </div>
       </div>

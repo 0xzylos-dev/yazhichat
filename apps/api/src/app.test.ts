@@ -1,8 +1,9 @@
 import request from 'supertest';
 import type { Server } from 'socket.io';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.js';
 import { config } from './config.js';
+import { resetMediaUploadLimiterForTests } from './routes/chat.js';
 import { PublicMessageModel } from './models/mongoose.js';
 import { getLevelProgress } from './domain/levels.js';
 import { verifySessionToken } from './domain/security.js';
@@ -38,6 +39,7 @@ import {
 const app = createApp();
 
 describe('YazhiChat API architecture & permissions', () => {
+  beforeEach(() => resetMediaUploadLimiterForTests());
   beforeAll(async () => {
     await dataStore.init(false);
     publicRoom.seed(dataStore.listUsers());
@@ -345,7 +347,9 @@ describe('YazhiChat API architecture & permissions', () => {
           gender: 'WOMAN',
         });
       expect(registration.status).toBe(201);
-      expect(registration.body.user.femaleVerificationStatus).toBe('unverified');
+      expect(registration.body.user.femaleVerificationStatus).toBe(
+        'unverified',
+      );
       const userToken = registration.body.token as string;
 
       const deniedList = await request(app)
@@ -392,7 +396,8 @@ describe('YazhiChat API architecture & permissions', () => {
       expect(submission.status).toBe(201);
       expect(submission.body.status).toBe('pending');
       expect(
-        dataStore.getUserById(registration.body.user.id)?.femaleVerificationStatus,
+        dataStore.getUserById(registration.body.user.id)
+          ?.femaleVerificationStatus,
       ).toBe('pending');
 
       const reusedChallenge = await request(app)
@@ -405,12 +410,10 @@ describe('YazhiChat API architecture & permissions', () => {
         });
       expect(reusedChallenge.status).toBe(409);
 
-      const ownerLogin = await request(app)
-        .post('/api/auth/login')
-        .send({
-          identifier: 'zylos@gmail.com',
-          password: '1234567890',
-        });
+      const ownerLogin = await request(app).post('/api/auth/login').send({
+        identifier: 'zylos@gmail.com',
+        password: '1234567890',
+      });
       expect(ownerLogin.status).toBe(200);
       const ownerToken = ownerLogin.body.token as string;
       const pending = await request(app)
@@ -418,7 +421,9 @@ describe('YazhiChat API architecture & permissions', () => {
         .set('Authorization', `Bearer ${ownerToken}`);
       expect(pending.status).toBe(200);
       expect(pending.body.submissions).toHaveLength(1);
-      expect(pending.body.submissions[0].audioBase64).toBe(audio.toString('base64'));
+      expect(pending.body.submissions[0].audioBase64).toBe(
+        audio.toString('base64'),
+      );
 
       const submissionId = pending.body.submissions[0].id as string;
       const selfReview = await request(app)
@@ -709,7 +714,7 @@ describe('YazhiChat API architecture & permissions', () => {
     ]);
     expect(
       stickers.filter((sticker) => sticker.pack === 'Sticker Pack 0'),
-    ).toHaveLength(49);
+    ).toHaveLength(70);
     expect(
       stickers.find((sticker) => sticker.pack === 'Sticker Pack 0')?.url,
     ).toBe('/stickers/stickerpack0/001.webp');
@@ -1932,7 +1937,7 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(memberInboxAfterKick.status).toBe(403);
 
     const reportsAfterKick = await request(app)
-      .get('/api/moderation/reports')
+      .get('/api/moderation/reports?includeResolved=true')
       .set('Authorization', `Bearer ${owner.token}`);
     const kickedReport = (
       reportsAfterKick.body.reports as Array<{
@@ -3524,7 +3529,7 @@ describe('YazhiChat API architecture & permissions', () => {
       expect(tooLargeImage.status).toBe(413);
       expect(tooLargeImage.body.error).toContain('5 MB');
 
-      const maxFeedImage = Buffer.alloc(2.5 * 1024 * 1024);
+      const maxFeedImage = Buffer.alloc(2 * 1024 * 1024);
       png.copy(maxFeedImage);
       const feedWithinLimit = await request(app)
         .post('/api/chat/media?purpose=community-feed')
@@ -3535,7 +3540,7 @@ describe('YazhiChat API architecture & permissions', () => {
       expect(feedWithinLimit.status).toBe(201);
       feedBoundaryMediaId = feedWithinLimit.body.attachment.id as string;
 
-      const oversizedFeedImage = Buffer.alloc(2.5 * 1024 * 1024 + 1);
+      const oversizedFeedImage = Buffer.alloc(2 * 1024 * 1024 + 1);
       png.copy(oversizedFeedImage);
       const tooLargeFeedImage = await request(app)
         .post('/api/chat/media?purpose=community-feed')
@@ -3544,7 +3549,7 @@ describe('YazhiChat API architecture & permissions', () => {
         .set('X-File-Type', 'image/png')
         .send(oversizedFeedImage);
       expect(tooLargeFeedImage.status).toBe(413);
-      expect(tooLargeFeedImage.body.error).toContain('2.5 MB');
+      expect(tooLargeFeedImage.body.error).toContain('2 MB');
       const feedImageChatShare = await request(app)
         .post('/api/chat/public-messages')
         .set('Authorization', `Bearer ${token}`)
@@ -3626,14 +3631,28 @@ describe('YazhiChat API architecture & permissions', () => {
     }
   });
 
-  it('enforces the same upload size limit for audio and video', async () => {
+  it('enforces chat audio duration and video size limits', async () => {
     const login = await request(app)
       .post('/api/auth/login')
       .send({ identifier: 'zylos@gmail.com', password: '1234567890' });
     const token = login.body.token as string;
-    const audio = Buffer.from([
-      0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-    ]);
+    const makeWav = (seconds: number) => {
+      const audio = Buffer.alloc(44 + seconds * 16000);
+      audio.write('RIFF', 0);
+      audio.writeUInt32LE(audio.length - 8, 4);
+      audio.write('WAVEfmt ', 8);
+      audio.writeUInt32LE(16, 16);
+      audio.writeUInt16LE(1, 20);
+      audio.writeUInt16LE(1, 22);
+      audio.writeUInt32LE(8000, 24);
+      audio.writeUInt32LE(16000, 28);
+      audio.writeUInt16LE(2, 32);
+      audio.writeUInt16LE(16, 34);
+      audio.write('data', 36);
+      audio.writeUInt32LE(audio.length - 44, 40);
+      return audio;
+    };
+    const audio = makeWav(1);
     const mov = Buffer.alloc(16);
     mov.writeUInt32BE(mov.length, 0);
     mov.write('ftyp', 4, 'ascii');
@@ -3643,23 +3662,23 @@ describe('YazhiChat API architecture & permissions', () => {
     let messageId: string | undefined;
 
     try {
-      const oversizedAudio = Buffer.alloc(5 * 1024 * 1024 + 1);
-      audio.copy(oversizedAudio);
+      const oversizedAudio = makeWav(121);
       const tooLargeAudio = await request(app)
         .post('/api/chat/media')
         .set('Authorization', `Bearer ${token}`)
         .set('Content-Type', 'application/octet-stream')
-        .set('X-File-Type', 'audio/mpeg')
+        .set('X-File-Type', 'audio/wav')
         .send(oversizedAudio);
-      expect(tooLargeAudio.status).toBe(413);
-      expect(tooLargeAudio.body.error).toContain('5 MB');
+      expect(tooLargeAudio.status).toBe(400);
+      expect(tooLargeAudio.body.error).toContain('2 minutes');
 
-      const oversizedVideo = Buffer.alloc(5 * 1024 * 1024 + 1);
+      const oversizedVideo = Buffer.alloc(7.5 * 1024 * 1024 + 1);
+      mov.copy(oversizedVideo);
       const tooLargeVideo = await request(app)
         .post('/api/chat/media')
         .set('Authorization', `Bearer ${token}`)
         .set('Content-Type', 'application/octet-stream')
-        .set('X-File-Type', 'video/mp4')
+        .set('X-File-Type', 'video/quicktime')
         .send(oversizedVideo);
       expect(tooLargeVideo.status).toBe(413);
 
@@ -3667,18 +3686,18 @@ describe('YazhiChat API architecture & permissions', () => {
         .post('/api/chat/media')
         .set('Authorization', `Bearer ${token}`)
         .set('Content-Type', 'application/octet-stream')
-        .set('X-File-Type', 'audio/mpeg')
+        .set('X-File-Type', 'audio/wav')
         .set('X-File-Name', encodeURIComponent('track.mp3'))
         .send(audio);
       expect(uploadedAudio.status).toBe(201);
-      expect(uploadedAudio.body.attachment.mimeType).toBe('audio/mpeg');
+      expect(uploadedAudio.body.attachment.mimeType).toBe('audio/wav');
       mediaIds.push(uploadedAudio.body.attachment.id as string);
 
       const servedAudio = await request(app).get(
         uploadedAudio.body.attachment.url as string,
       );
       expect(servedAudio.status).toBe(200);
-      expect(servedAudio.headers['content-type']).toContain('audio/mpeg');
+      expect(servedAudio.headers['content-type']).toContain('audio/wav');
       expect(Buffer.from(servedAudio.body).equals(audio)).toBe(true);
 
       const partialAudio = await request(app)
@@ -3719,7 +3738,7 @@ describe('YazhiChat API architecture & permissions', () => {
       expect(shared.status).toBe(201);
       expect(shared.body.message.attachments).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ kind: 'audio', mimeType: 'audio/mpeg' }),
+          expect.objectContaining({ kind: 'audio', mimeType: 'audio/wav' }),
           expect.objectContaining({
             kind: 'video',
             mimeType: 'video/quicktime',

@@ -22,10 +22,13 @@ message remains delivered even when its history write is dropped. Read receipts 
 their database updates complete. Message expiry is controlled by `CHAT_HISTORY_RETENTION_DAYS`
 (default 7) and `CHAT_UNREAD_MAX_RETENTION_DAYS` (default 30).
 
-Public and private chat uploads support JPEG, PNG, GIF, WebP, or AVIF images up to 1.5 MB,
-MP3, M4A, OGG, WAV, FLAC, AAC, or WebM audio up to 3.5 MB, and MP4, MOV, or WebM video up to
-5 MB. Public messages allow up to four uploaded media files. Profile pictures are limited to
-1 MB, profile music to 1.5 MB, and profile backgrounds to 2.5 MB. The API validates file
+Public and private chat uploads support JPEG, PNG, GIF, WebP, or AVIF images up to 5 MB,
+audio up to 2 minutes, and MP4, MOV, or WebM video up to 7.5 MB. Lounge video attachments
+expire 2 hours after posting; private video follows private message retention. Audio is checked
+by the API and has a 128 MB transport safety ceiling. Public messages allow up to four uploaded
+media files. Community posts allow one image up to 2 MB. Profile pictures are limited to
+2 MB, profile music and backgrounds to 3 MB. Staff application recordings must be under 5 MB
+and at most 2 minutes and are retained for at least 30 days. The API validates file
 signatures and stores binaries outside MongoDB. Global playback continues when navigating between
 the lounge, private messages, and other pages.
 Underage blocks use a signed HttpOnly device cookie instead of a client-provided identifier.

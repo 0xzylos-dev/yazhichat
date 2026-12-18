@@ -264,20 +264,22 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
                 <span className="reply-quote-media-list" aria-hidden="true">
                   {replyAttachments.slice(0, 3).map((attachment, index) => {
                     const mediaUrl =
-                      attachment.previewUrl ||
-                      (attachment.kind === 'youtube' && attachment.youtubeId
-                        ? `https://i.ytimg.com/vi/${attachment.youtubeId}/hqdefault.jpg`
-                        : '') ||
-                      (attachment.kind === 'sticker' && attachment.stickerId
-                        ? stickersById.get(attachment.stickerId)?.url
-                        : undefined) ||
-                      (['sticker', 'gif'].includes(attachment.kind)
-                        ? attachment.url ||
-                          (attachment.provider === 'giphy' &&
-                          attachment.providerId
-                            ? `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`
-                            : '')
-                        : '');
+                      attachment.kind === 'audio'
+                        ? ''
+                        : attachment.previewUrl ||
+                          (attachment.kind === 'youtube' && attachment.youtubeId
+                            ? `https://i.ytimg.com/vi/${attachment.youtubeId}/hqdefault.jpg`
+                            : '') ||
+                          (attachment.kind === 'sticker' && attachment.stickerId
+                            ? stickersById.get(attachment.stickerId)?.url
+                            : undefined) ||
+                          (['sticker', 'gif'].includes(attachment.kind)
+                            ? attachment.url ||
+                              (attachment.provider === 'giphy' &&
+                              attachment.providerId
+                                ? `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`
+                                : '')
+                            : '');
                     return mediaUrl ? (
                       <img
                         key={`${m.replyTo!.messageId}-${index}`}
@@ -378,8 +380,24 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
         </span>
         {isMe && (
           <span
-            title={isSending ? 'Sending' : m.readAt ? 'Seen' : m.deliveredAt ? 'Delivered' : 'Sent'}
-            aria-label={isSending ? 'Sending' : m.readAt ? 'Seen' : m.deliveredAt ? 'Delivered' : 'Sent'}
+            title={
+              isSending
+                ? 'Sending'
+                : m.readAt
+                  ? 'Seen'
+                  : m.deliveredAt
+                    ? 'Delivered'
+                    : 'Sent'
+            }
+            aria-label={
+              isSending
+                ? 'Sending'
+                : m.readAt
+                  ? 'Seen'
+                  : m.deliveredAt
+                    ? 'Delivered'
+                    : 'Sent'
+            }
           >
             {isSending ? (
               <span aria-hidden="true">…</span>
@@ -560,8 +578,9 @@ export function PrivateMessagesView({
     };
   }, [profileActionsOpen]);
 
+  const selectedPeerId = selectedPeer?.id;
   useEffect(() => {
-    const mobileThreadActive = Boolean(mobileThreadOpen && selectedPeer);
+    const mobileThreadActive = Boolean(mobileThreadOpen && selectedPeerId);
     onMobileThreadOpenChange(mobileThreadActive);
     if (!mobileThreadActive || window.innerWidth >= 768) return;
 
@@ -577,7 +596,7 @@ export function PrivateMessagesView({
     };
     window.addEventListener('popstate', handleMobileBack);
     return () => window.removeEventListener('popstate', handleMobileBack);
-  }, [mobileThreadOpen, selectedPeer?.id, onMobileThreadOpenChange]);
+  }, [mobileThreadOpen, selectedPeerId, onMobileThreadOpenChange]);
 
   useEffect(() => {
     if (!activePopover) return;
@@ -586,8 +605,10 @@ export function PrivateMessagesView({
       if (
         event.target instanceof Node &&
         !composerRef.current?.contains(event.target) &&
-        !(event.target instanceof Element &&
-          event.target.closest('.youtube-playlist-menu'))
+        !(
+          event.target instanceof Element &&
+          event.target.closest('.youtube-playlist-menu')
+        )
       ) {
         setActivePopover(null);
       }
@@ -865,7 +886,9 @@ export function PrivateMessagesView({
       const withoutPending = pendingId
         ? cached.filter((existing) => existing.id !== pendingId)
         : cached;
-      const wasAlreadyKnown = withoutPending.some((existing) => existing.id === msg.id);
+      const wasAlreadyKnown = withoutPending.some(
+        (existing) => existing.id === msg.id,
+      );
       if (!wasAlreadyKnown) {
         cachePmThread(cacheKey, [...withoutPending.slice(-99), msg]);
       } else if (pendingId) {
@@ -912,7 +935,9 @@ export function PrivateMessagesView({
         }
       }
       const unreadDelta =
-        !wasAlreadyKnown && msg.recipientId === session.user.id && selectedPeer?.id !== peerId
+        !wasAlreadyKnown &&
+        msg.recipientId === session.user.id &&
+        selectedPeer?.id !== peerId
           ? 1
           : 0;
       if (msg.recipientId === session.user.id) {
@@ -1001,12 +1026,19 @@ export function PrivateMessagesView({
       if (cached) cachePmThread(cacheKey, updateReadState(cached));
     };
 
-    const handleDelivered = (payload: { messageId: string; deliveredAt: string }) => {
-      const updateDelivered = (items: PrivateMessageItem[]) => items.map((message) =>
-        message.id === payload.messageId
-          ? { ...message, deliveredAt: message.deliveredAt ?? payload.deliveredAt }
-          : message,
-      );
+    const handleDelivered = (payload: {
+      messageId: string;
+      deliveredAt: string;
+    }) => {
+      const updateDelivered = (items: PrivateMessageItem[]) =>
+        items.map((message) =>
+          message.id === payload.messageId
+            ? {
+                ...message,
+                deliveredAt: message.deliveredAt ?? payload.deliveredAt,
+              }
+            : message,
+        );
       setMessages(updateDelivered);
       if (selectedPeer) {
         const key = `${session.user.id}:${selectedPeer.id}`;
@@ -2273,8 +2305,7 @@ export function PrivateMessagesView({
                             replyTarget.text,
                             replyTarget.attachments,
                           ).slice(0, 100) ||
-                            (replyTarget.attachments[0]?.title ??
-                              `${replyTarget.attachments[0]?.kind ?? 'Media'} attachment`)}
+                            `${replyTarget.attachments[0]?.kind ?? 'Media'} attachment`}
                         </small>
                       </span>
                       <button
@@ -2319,11 +2350,6 @@ export function PrivateMessagesView({
                             return <Icon size={17} aria-hidden="true" />;
                           })()
                         )}
-                        <span
-                          title={uploadedMedia?.title ?? pendingMedia?.name}
-                        >
-                          {uploadedMedia?.title ?? pendingMedia?.name}
-                        </span>
                         <button
                           type="button"
                           className="mini-action-btn"
@@ -2407,7 +2433,7 @@ export function PrivateMessagesView({
                         className="tool-pill composer-icon-btn"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={sending || isMuted || Boolean(uploadedMedia)}
-                        title="Add media from device (maximum 5 MB for every media type)"
+                        title="Add media: photos 5 MB, videos 7.5 MB, audio 2 minutes"
                         aria-label="Add media from device"
                       >
                         <Plus size={16} />

@@ -36,7 +36,20 @@ export default tseslint.config(
     rules: {
       'react-refresh/only-export-components': [
         'warn',
-        { allowConstantExport: true },
+        {
+          allowConstantExport: true,
+          allowExportNames: [
+            'MEMBER_DIRECTORY_AGE_RANGES',
+            'MEMBER_DIRECTORY_GENDERS',
+            'MEMBER_DIRECTORY_ROLES',
+            'genderLabel',
+            'getDefaultModerationDuration',
+            'getModerationDurationMinutes',
+            'prefetchPmConversations',
+            'roleDisplayName',
+            'STAFF_USER_REWARD_TIERS',
+          ],
+        },
       ],
     },
   },
