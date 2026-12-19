@@ -29,6 +29,10 @@ import { getPublicChatDisplayPreferences } from '../domain/types.js';
 import type { OnlineUserPresence } from '../domain/types.js';
 import { isLikeEligibleMessage, publicRoom } from '../realtime/publicRoom.js';
 import { staffRoom } from '../realtime/staffRoom.js';
+import {
+  attachCommunityRoomHandlers,
+  handleCommunityRoomDisconnect,
+} from '../realtime/communityRoomSocket.js';
 import { processPublicMessageSend } from '../realtime/publicSend.js';
 import {
   dataStore,
@@ -134,6 +138,7 @@ export function attachSocketGateway(io: Server): void {
 
   io.on('connection', (socket: AuthedSocket) => {
     const session = socket.data.session;
+    attachCommunityRoomHandlers(io, socket, session);
     const maintenanceMode = dataStore.getSiteSettings().maintenanceMode;
     if (!maintenanceMode) void socket.join('public');
     if (socket.data.deviceHash) {
@@ -487,33 +492,19 @@ export function attachSocketGateway(io: Server): void {
           return;
         }
 
-        const matrix = dataStore.getPermissionMatrix();
         const durableUser = session.isGuest
           ? undefined
           : dataStore.getUserById(session.sub);
         const actorRole = durableUser?.role ?? session.role;
 
-        const isOwn = msg.senderId === session.sub;
-        if (isOwn) {
-          if (!hasPermission(actorRole, 'public_chat:delete_own', matrix)) {
-            ack?.({
-              ok: false,
-              error: 'Missing permission to delete own message',
-            });
-            return;
-          }
-        } else {
-          if (
-            !hasPermission(actorRole, 'public_chat:delete_any', matrix) ||
-            !canActOnTarget(actorRole, msg.senderRole)
-          ) {
-            ack?.({
-              ok: false,
-              error:
-                'Forbidden: cannot delete messages from equal or higher authority',
-            });
-            return;
-          }
+        if (actorRole !== 'OWNER' && actorRole !== 'ADMIN') {
+          ack?.({
+            ok: false,
+            error: 'Only owners and admins can delete lounge messages',
+          });
+          return;
+        }
+        if (msg.senderId !== session.sub) {
           await dataStore.recordAudit({
             actorId: session.sub,
             actorUsername: session.username,
@@ -826,6 +817,7 @@ export function attachSocketGateway(io: Server): void {
     });
 
     socket.on('disconnect', () => {
+      handleCommunityRoomDisconnect(io, socket.id);
       const removed = publicRoom.unregisterSocket(socket.id);
       if (removed) {
         const isOffline = !publicRoom.isUserOnline(removed.userId);

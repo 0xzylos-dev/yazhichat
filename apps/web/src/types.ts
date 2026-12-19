@@ -80,6 +80,7 @@ export type GenderIdentity =
 export type FemaleVerificationStatus = 'unverified' | 'pending' | 'verified';
 
 export type AppPage =
+  | 'rooms'
   | 'chat'
   | 'staff-room'
   | 'pm'

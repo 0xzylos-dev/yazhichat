@@ -253,7 +253,6 @@ interface PublicMessageRowProps {
   sessionUserId: string;
   myUsernameLower: string;
   sessionIsGuest: boolean;
-  sessionRole: Role;
   socketConnected: boolean;
   canDeleteAny: boolean;
   senderChatDisplay: ChatDisplayPreferences;
@@ -279,7 +278,6 @@ const PublicMessageRow = memo(function PublicMessageRow({
   sessionUserId,
   myUsernameLower,
   sessionIsGuest,
-  sessionRole,
   socketConnected,
   canDeleteAny,
   senderChatDisplay,
@@ -309,10 +307,7 @@ const PublicMessageRow = memo(function PublicMessageRow({
     msg.senderId !== sessionUserId &&
     msg.mentions.some((m) => m.userId === sessionUserId);
   const isOwn = msg.senderId === sessionUserId;
-  const canDelete =
-    isOwn ||
-    (canDeleteAny &&
-      AUTHORITY_LEVEL[sessionRole] > AUTHORITY_LEVEL[msg.senderRole]);
+  const canDelete = canDeleteAny;
   const inlineStickers = msg.attachments.filter(
     (attachment) =>
       attachment.kind === 'sticker' && Number.isInteger(attachment.position),
@@ -702,6 +697,7 @@ interface PublicChatViewProps {
   onMessageDelivered: (msg: PublicMessage) => void;
   onReportMessage: (msg: PublicMessage) => void;
   onNotify: (text: string, kind?: 'info' | 'error') => void;
+  communityRoomId?: 'adults_only' | 'late_night_thoughts';
 }
 
 interface MemberSheetTarget {
@@ -768,6 +764,7 @@ export function PublicChatView({
   onMessageDelivered,
   onReportMessage,
   onNotify,
+  communityRoomId,
 }: PublicChatViewProps) {
   const chatDisplayByUserId = useMemo(() => {
     const preferences = new Map<string, ChatDisplayPreferences>();
@@ -943,7 +940,8 @@ export function PublicChatView({
   const messageActionsRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const canDeleteAny = session.permissions.includes('public_chat:delete_any');
+  const canDeleteAny =
+    session.user.role === 'OWNER' || session.user.role === 'ADMIN';
   const canModerateMute = session.permissions.includes('moderation:mute');
   const isMuted = session.user.status === 'muted';
 
@@ -1574,8 +1572,8 @@ export function PublicChatView({
 
     if (socket?.connected) {
       socket.emit(
-        'public:send',
-        payload,
+        communityRoomId ? 'community_room:send' : 'public:send',
+        communityRoomId ? { ...payload, roomId: communityRoomId } : payload,
         async (ack: { ok: boolean; error?: string }) => {
           setSending(false);
           if (ack?.ok && !extra) {
@@ -1779,7 +1777,6 @@ export function PublicChatView({
                 sessionUserId={session.user.id}
                 myUsernameLower={myUsernameLower}
                 sessionIsGuest={session.isGuest}
-                sessionRole={session.user.role}
                 socketConnected={socketConnected}
                 canDeleteAny={canDeleteAny}
                 senderChatDisplay={senderChatDisplay}

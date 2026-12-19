@@ -18,6 +18,7 @@ import { publicRoom } from './realtime/publicRoom.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createChatRouter } from './routes/chat.js';
 import { createCommunityRouter } from './routes/community.js';
+import { createCommunitiesRouter } from './routes/communities.js';
 import { createLeaderboardsRouter } from './routes/leaderboards.js';
 import { createGiftsRouter } from './routes/gifts.js';
 import { createGamesRouter } from './routes/games.js';
@@ -183,6 +184,7 @@ export function createApp(io?: Server): Application {
   app.use('/api/auth', createAuthRouter(socketIo));
   app.use('/api/chat', createChatRouter(socketIo));
   app.use('/api/community', createCommunityRouter(socketIo));
+  app.use('/api/communities', createCommunitiesRouter(socketIo));
   app.use('/api/pm', createPmRouter(socketIo));
   app.use('/api/queries', createQueriesRouter(socketIo));
   app.use('/api/users', createUsersRouter(socketIo));

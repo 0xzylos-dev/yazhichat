@@ -63,6 +63,7 @@ const userNotificationSchema = z
       'gold_received',
       'mute',
       'warning',
+      'confession',
     ]),
     gift: z
       .object({
@@ -79,6 +80,7 @@ const userNotificationSchema = z
       .optional(),
     brandLogo: z.boolean().optional(),
     targetPage: z.string().max(80).optional(),
+    targetConfessionId: z.string().min(1).max(128).optional(),
   })
   .strict();
 

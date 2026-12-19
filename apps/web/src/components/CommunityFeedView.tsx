@@ -27,6 +27,10 @@ import {
   getChatMediaUploadError,
   uploadChatMediaWithPresign,
 } from '../lib/chatMediaUpload';
+import {
+  COMMUNITY_FEED_REACTIONS,
+  CommunityPostInteractions,
+} from './CommunityPostInteractions';
 import type {
   CommunityFeedKind,
   CommunityFeedPost,
@@ -52,18 +56,6 @@ interface CommunityFeedViewProps {
 const STAFF_ROLES = new Set(['OWNER', 'ADMIN', 'MODERATOR']);
 const MAX_FEED_IMAGES = 1;
 const MAX_FEED_IMAGE_BYTES = 2 * 1024 * 1024;
-const FEED_REACTIONS: Array<{
-  type: CommunityReactionType;
-  emoji: string;
-  label: string;
-}> = [
-  { type: 'like', emoji: '👍', label: 'Likes' },
-  { type: 'dislike', emoji: '👎', label: 'Dislikes' },
-  { type: 'fire', emoji: '🔥', label: 'Fire' },
-  { type: 'heart', emoji: '❤️', label: 'Hearts' },
-  { type: 'laugh', emoji: '😂', label: 'Laughs' },
-  { type: 'wow', emoji: '😮', label: 'Wows' },
-];
 
 function CommunityFeedReactionPanel({
   post,
@@ -81,7 +73,7 @@ function CommunityFeedReactionPanel({
   const reactionCounts =
     post.reactionCounts ??
     Object.fromEntries(
-      FEED_REACTIONS.map(({ type }) => [
+      COMMUNITY_FEED_REACTIONS.map(({ type }) => [
         type,
         post.reactions.filter((reaction) => reaction.reaction === type).length,
       ]),
@@ -113,7 +105,7 @@ function CommunityFeedReactionPanel({
         role="group"
         aria-label="Reaction categories"
       >
-        {FEED_REACTIONS.map(({ type, emoji, label }) => (
+        {COMMUNITY_FEED_REACTIONS.map(({ type, emoji, label }) => (
           <button
             type="button"
             key={type}
@@ -317,13 +309,15 @@ function CommunityFeedPostCard({
   const reactionCounts =
     post.reactionCounts ??
     Object.fromEntries(
-      FEED_REACTIONS.map(({ type }) => [
+      COMMUNITY_FEED_REACTIONS.map(({ type }) => [
         type,
         post.reactions.filter((reaction) => reaction.reaction === type).length,
       ]),
     );
   const firstActiveReaction =
-    FEED_REACTIONS.find(({ type }) => (reactionCounts[type] ?? 0) > 0)?.type ??
+    COMMUNITY_FEED_REACTIONS.find(
+      ({ type }) => (reactionCounts[type] ?? 0) > 0,
+    )?.type ??
     'like';
   const authorIdentity = (
     <>
@@ -421,62 +415,39 @@ function CommunityFeedPostCard({
               ))}
             </div>
           )}
-          <div className="community-feed-interactions">
-            <div className="community-feed-reaction-buttons">
-              {FEED_REACTIONS.map(({ type, emoji }) => (
-                <button
-                  key={type}
-                  type="button"
-                  className={`community-feed-reaction${post.viewerReaction === type ? ' active' : ''}`}
-                  onClick={() => void updateReaction(type)}
-                  aria-label={`${type} reaction, ${reactionCounts[type] ?? 0}`}
-                  aria-pressed={post.viewerReaction === type}
-                  title={`${type} · ${reactionCounts[type] ?? 0}`}
-                >
-                  <span aria-hidden="true">{emoji}</span>
-                  {(reactionCounts[type] ?? 0) > 0 && (
-                    <span>{reactionCounts[type]}</span>
-                  )}
-                </button>
-              ))}
-              {post.allowComments && (
-                <button
-                  type="button"
-                  className={`community-feed-comment-toggle${commentsOpen ? ' active' : ''}`}
-                  onClick={() => {
-                    rememberFocus();
-                    setCommentsOpen(true);
-                  }}
-                  aria-label={`${commentsOpen ? 'Hide' : 'Show'} ${post.comments.length} comments`}
-                  aria-expanded={commentsOpen}
-                  aria-haspopup="dialog"
-                >
-                  <MessageCircle size={16} aria-hidden="true" />
-                  {post.comments.length > 0 && (
-                    <span>{post.comments.length}</span>
-                  )}
-                </button>
-              )}
-              {canEditPost && (
-                <button
-                  type="button"
-                  className="community-feed-edit-toggle"
-                  onClick={() => {
-                    rememberFocus();
-                    setEditTitle(post.title ?? '');
-                    setEditContent(post.content);
-                    setEditOpen(true);
-                  }}
-                  aria-label="Edit post"
-                  title="Edit post"
-                  aria-haspopup="dialog"
-                >
-                  <Pencil size={14} aria-hidden="true" />
-                  <span>Edit</span>
-                </button>
-              )}
-            </div>
-          </div>
+          <CommunityPostInteractions
+            reactionOptions={COMMUNITY_FEED_REACTIONS}
+            reactionCounts={reactionCounts}
+            selectedReaction={post.viewerReaction}
+            onReact={(reaction) => void updateReaction(reaction)}
+            showComments={post.allowComments}
+            commentsCount={post.comments.length}
+            commentsOpen={commentsOpen}
+            commentsDialog
+            onToggleComments={() => {
+              rememberFocus();
+              setCommentsOpen(true);
+            }}
+          >
+            {canEditPost && (
+              <button
+                type="button"
+                className="community-feed-edit-toggle"
+                onClick={() => {
+                  rememberFocus();
+                  setEditTitle(post.title ?? '');
+                  setEditContent(post.content);
+                  setEditOpen(true);
+                }}
+                aria-label="Edit post"
+                title="Edit post"
+                aria-haspopup="dialog"
+              >
+                <Pencil size={14} aria-hidden="true" />
+                <span>Edit</span>
+              </button>
+            )}
+          </CommunityPostInteractions>
         </div>
       </article>
       {(selectedImage || commentsOpen || editOpen) &&

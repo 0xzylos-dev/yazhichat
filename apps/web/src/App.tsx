@@ -58,6 +58,11 @@ const CommunityFeedView = lazy(() =>
     ({ CommunityFeedView: component }) => ({ default: component }),
   ),
 );
+const CommunitiesView = lazy(() =>
+  import('./components/CommunitiesView').then(
+    ({ CommunitiesView: component }) => ({ default: component }),
+  ),
+);
 const QueryCenterView = lazy(() =>
   import('./components/QueryCenterView').then(
     ({ QueryCenterView: component }) => ({ default: component }),
@@ -238,6 +243,7 @@ type NavigationDrawerPage =
   | 'female-verification'
   | 'staff-application'
   | 'friends_wall'
+  | 'rooms'
   | 'news'
   | 'query-inbox'
   | 'raise-query'
@@ -257,6 +263,7 @@ interface NotificationItem {
   gift?: GiftRecord;
   brandLogo?: boolean;
   targetPage?: NotificationTargetPage;
+  targetConfessionId?: string;
 }
 
 type NotificationCategory =
@@ -266,6 +273,7 @@ type NotificationCategory =
   | 'gift'
   | 'friend'
   | 'friends_wall'
+  | 'rooms'
   | 'news'
   | 'moderation'
   | 'account'
@@ -275,7 +283,8 @@ type NotificationCategory =
   | 'gold_received'
   | 'level_up'
   | 'mute'
-  | 'warning';
+  | 'warning'
+  | 'confession';
 
 const NOTIFICATION_CENTER_CATEGORIES = new Set<NotificationCategory>([
   'profile_like',
@@ -287,6 +296,7 @@ const NOTIFICATION_CENTER_CATEGORIES = new Set<NotificationCategory>([
   'level_up',
   'mute',
   'warning',
+  'confession',
 ]);
 
 function getNotificationStorageKey(userId: string): string {
@@ -313,6 +323,7 @@ function isNotificationItem(value: unknown): value is NotificationItem {
     'level_up',
     'mute',
     'warning',
+    'confession',
   ];
   return (
     typeof item.id === 'string' &&
@@ -329,7 +340,13 @@ function isNotificationItem(value: unknown): value is NotificationItem {
         Number.isFinite(Date.parse(item.openedAt)))) &&
     typeof item.category === 'string' &&
     categories.includes(item.category as NotificationCategory) &&
-    (item.profiles === undefined || Array.isArray(item.profiles))
+    (item.profiles === undefined || Array.isArray(item.profiles)) &&
+    (item.targetConfessionId === undefined ||
+      (typeof item.targetConfessionId === 'string' &&
+        item.targetConfessionId.length <= 128)) &&
+    (item.category !== 'confession' ||
+      (typeof item.targetConfessionId === 'string' &&
+        item.targetPage === 'rooms'))
   );
 }
 
@@ -443,6 +460,7 @@ interface NotificationOptions {
   gift?: GiftRecord;
   brandLogo?: boolean;
   targetPage?: NotificationTargetPage;
+  targetConfessionId?: string;
   read?: boolean;
 }
 
@@ -535,7 +553,76 @@ export function App() {
     useState<TemporaryAccessInfo | null>(() => readTemporaryAccessInfo());
   const [apiOnline, setApiOnline] = useState(false);
   const [socketOnline, setSocketOnline] = useState(false);
-  const [page, setPage] = useState<AppPage>('chat');
+  const [page, setPage] = useState<AppPage>(() => {
+    try {
+      const saved = localStorage.getItem('yazhichat_last_room_v1');
+      if (saved === 'adults_only' || saved === 'secret_confessions' || saved === 'late_night_thoughts') {
+        return 'rooms';
+      }
+    } catch {
+      // ignore
+    }
+    return 'chat';
+  });
+  const [selectedCommunityRoom, setSelectedCommunityRoom] = useState<
+    'adults_only' | 'secret_confessions' | 'late_night_thoughts' | null
+  >(() => {
+    try {
+      const saved = localStorage.getItem('yazhichat_last_room_v1');
+      if (saved === 'adults_only' || saved === 'secret_confessions' || saved === 'late_night_thoughts') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  const [notificationConfessionTargetId, setNotificationConfessionTargetId] =
+    useState<string | null>(null);
+  const clearNotificationConfessionTarget = useCallback(
+    () => setNotificationConfessionTargetId(null),
+    [],
+  );
+
+  const [adultsOnlyMemberIds, setAdultsOnlyMemberIds] =
+    useState<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (
+      page !== 'rooms' ||
+      selectedCommunityRoom !== 'adults_only' ||
+      !session?.token
+    ) {
+      setAdultsOnlyMemberIds(null);
+      return;
+    }
+    let cancelled = false;
+    apiRequest<{ memberIds: string[] }>(
+      '/api/communities/rooms/adults_only/members',
+      { token: session.token },
+    )
+      .then((res) => {
+        if (!cancelled) setAdultsOnlyMemberIds(new Set(res.memberIds));
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [page, selectedCommunityRoom, session?.token]);
+
+  useEffect(() => {
+    try {
+      if (page === 'rooms' && selectedCommunityRoom) {
+        localStorage.setItem('yazhichat_last_room_v1', selectedCommunityRoom);
+      } else {
+        localStorage.removeItem('yazhichat_last_room_v1');
+      }
+    } catch {
+      // ignore
+    }
+  }, [page, selectedCommunityRoom]);
   const [staffConsoleTab, setStaffConsoleTab] = useState<StaffTab>('reports');
   const [staffActionSelected, setStaffActionSelected] = useState(false);
   const pageRef = useRef(page);
@@ -1018,6 +1105,9 @@ export function App() {
         ...(options.gift ? { gift: options.gift } : {}),
         ...(options.brandLogo ? { brandLogo: true } : {}),
         ...(options.targetPage ? { targetPage: options.targetPage } : {}),
+        ...(options.targetConfessionId
+          ? { targetConfessionId: options.targetConfessionId }
+          : {}),
       };
       const nextNotifications = pruneExpiredNotifications([
         notification,
@@ -1153,6 +1243,10 @@ export function App() {
       notification.profiles?.[0]
     ) {
       setPmInitialPeerId(notification.profiles[0].userId);
+    }
+    if (notification.targetConfessionId) {
+      setSelectedCommunityRoom('secret_confessions');
+      setNotificationConfessionTargetId(notification.targetConfessionId);
     }
     if (notification.targetPage) {
       setNotificationsOpen(false);
@@ -2272,6 +2366,32 @@ export function App() {
       },
     );
     nextSocket.on(
+      'notification:confession',
+      (payload: {
+        id?: unknown;
+        text?: unknown;
+        targetConfessionId?: unknown;
+      }) => {
+        if (
+          typeof payload.id !== 'string' ||
+          typeof payload.text !== 'string' ||
+          typeof payload.targetConfessionId !== 'string' ||
+          payload.targetConfessionId.length > 128
+        ) {
+          return;
+        }
+        if (soundPreferencesRef.current?.notificationSounds !== false) {
+          playNotificationChime();
+        }
+        notify(payload.text, 'info', undefined, {
+          id: payload.id,
+          category: 'confession',
+          targetPage: 'rooms',
+          targetConfessionId: payload.targetConfessionId,
+        });
+      },
+    );
+    nextSocket.on(
       'community:wall_published',
       (publication: {
         authorId?: string;
@@ -3286,7 +3406,18 @@ export function App() {
         onOpenFm={openFmRadio}
         socket={socket}
         onlineUsers={onlineUsers}
-        allUsers={allUsers}
+        allUsers={
+          page === 'rooms' &&
+          selectedCommunityRoom === 'adults_only' &&
+          adultsOnlyMemberIds
+            ? allUsers.filter((u) => adultsOnlyMemberIds.has(u.id))
+            : allUsers
+        }
+        allowedUserIds={
+          page === 'rooms' && selectedCommunityRoom === 'adults_only'
+            ? adultsOnlyMemberIds
+            : null
+        }
         stickers={stickers}
         showOnlineUsers={onlineUsersOpen}
         onToggleOnlineUsers={toggleOnlineUsersSheet}
@@ -3492,6 +3623,26 @@ export function App() {
                       onNotify={notify}
                     />
                   )}
+                {navDrawerPage === 'rooms' && (
+                  <CommunitiesView
+                    mode="sheet"
+                    activeRoom={page === 'rooms' ? selectedCommunityRoom : null}
+                    socket={socket}
+                    token={session?.token ?? null}
+                    onSelectRoom={(room) => {
+                      setSelectedCommunityRoom(room);
+                      setNavDrawerPage(null);
+                      setNavExpanded(false);
+                      setPage('rooms');
+                    }}
+                    onSelectMainLounge={() => {
+                      setSelectedCommunityRoom(null);
+                      setNavDrawerPage(null);
+                      setNavExpanded(false);
+                      setPage('chat');
+                    }}
+                  />
+                )}
                 {navDrawerPage === 'friends_wall' && (
                   <CommunityFeedView
                     key="nav-friends-wall"
@@ -3605,6 +3756,17 @@ export function App() {
               >
                 <Gamepad2 size={19} />
                 <span className="nav-rail-label">Game Room</span>
+              </button>
+              <button
+                type="button"
+                className={`nav-shortcut-btn ${navDrawerPage === 'rooms' || page === 'rooms' ? 'active' : ''}`}
+                onClick={() => openNavigationDrawerPage('rooms')}
+                title="Rooms"
+                aria-label="Rooms"
+                tabIndex={navExpanded ? 0 : -1}
+              >
+                <DoorOpen size={19} />
+                <span className="nav-rail-label">Rooms</span>
               </button>
               <button
                 type="button"
@@ -3794,19 +3956,6 @@ export function App() {
                   />
                 )}
               </button>
-              {!isStaff && (
-                <button
-                  type="button"
-                  className="nav-shortcut-btn nav-placeholder-btn"
-                  title="Rooms — coming soon"
-                  aria-label="Rooms — coming soon"
-                  disabled
-                  tabIndex={navExpanded ? 0 : -1}
-                >
-                  <DoorOpen size={19} />
-                  <span className="nav-rail-label">Rooms (coming soon)</span>
-                </button>
-              )}
               <button
                 type="button"
                 className="nav-shortcut-btn nav-collapse-btn"
@@ -4208,6 +4357,37 @@ export function App() {
             onGoldChange={updateGameGold}
             onOpenGame={() => setPage('games')}
           />
+          {page === 'rooms' && (
+            <CommunitiesView
+              mode="room"
+              selectedRoom={selectedCommunityRoom}
+              targetConfessionId={notificationConfessionTargetId}
+              onConfessionTargetHandled={clearNotificationConfessionTarget}
+              onBack={() => {
+                setPage('chat');
+                openNavigationDrawerPage('rooms');
+              }}
+              session={session}
+              socket={socket}
+              token={session?.token ?? null}
+              allUsers={allUsers}
+              siteSettings={siteSettings}
+              stickers={stickers}
+              showOnlineUsers={onlineUsersOpen}
+              onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
+              onToggleOnlineUsers={toggleOnlineUsersSheet}
+              onOpenProfile={(uid) => {
+                setProfileTargetId(uid);
+                setPage('profile');
+              }}
+              onOpenPm={(uid) => {
+                setPmInitialPeerId(uid);
+                setPage('pm');
+              }}
+              onOpenFm={openFmRadio}
+              onNotify={notify}
+            />
+          )}
           {page === 'chat' && (
             <PublicChatView
               session={session}
@@ -4662,6 +4842,11 @@ export function App() {
                             <Coins size={15} aria-hidden="true" />
                           </span>
                         )}
+                      {notification.category === 'confession' && (
+                        <span className="notification-category-icon confession">
+                          <MessageSquare size={15} aria-hidden="true" />
+                        </span>
+                      )}
                       {notification.category === 'mute' &&
                         !notification.profiles?.length && (
                           <span className="notification-category-icon moderation">

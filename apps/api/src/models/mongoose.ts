@@ -1003,3 +1003,140 @@ export const GamePlayerStatsModel = mongoose.model(
   'GamePlayerStats',
   GamePlayerStatsSchema,
 );
+
+const CommunityRoomMemberSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    roomId: {
+      type: String,
+      enum: ['adults_only', 'late_night_thoughts'],
+      required: true,
+      index: true,
+    },
+    userId: { type: String, required: true, index: true },
+    acceptedAt: { type: String, required: true },
+  },
+  { timestamps: true, versionKey: false },
+);
+CommunityRoomMemberSchema.index({ roomId: 1, userId: 1 }, { unique: true });
+
+const CommunityRoomMessageSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    roomId: {
+      type: String,
+      enum: ['adults_only', 'late_night_thoughts'],
+      required: true,
+      index: true,
+    },
+    authorId: { type: String, required: true, index: true },
+    authorUsername: { type: String, required: true },
+    authorRole: { type: String, required: true },
+    authorGender: { type: String },
+    authorAvatarUrl: { type: String },
+    authorAvatarEffect: { type: String },
+    authorNameEffect: { type: String },
+    authorFont: { type: String },
+    text: { type: String, default: '' },
+    replyTo: {
+      id: { type: String },
+      authorUsername: { type: String },
+      text: { type: String },
+    },
+    attachments: { type: [Schema.Types.Mixed], default: [] },
+    reactions: {
+      type: [
+        new Schema(
+          {
+            emoji: { type: String, required: true },
+            userIds: { type: [String], default: [] },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
+    editedAt: { type: String },
+    deletedAt: { type: String },
+    expiresAt: { type: Date, index: { expireAfterSeconds: 0 } },
+    createdAt: { type: String, required: true, index: true },
+  },
+  { versionKey: false },
+);
+CommunityRoomMessageSchema.index({ roomId: 1, createdAt: -1 });
+
+const ConfessionReactionSubSchema = new Schema(
+  {
+    userId: { type: String, required: true },
+    type: {
+      type: String,
+      enum: ['like', 'dislike', 'fire', 'heart', 'laugh', 'sad', 'wow'],
+      required: true,
+    },
+  },
+  { _id: false },
+);
+
+const ConfessionSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    authorId: { type: String, required: true, index: true },
+    isAnonymous: { type: Boolean, default: true },
+    content: { type: String, required: true },
+    images: {
+      type: [
+        new Schema(
+          {
+            id: { type: String, required: true },
+            url: { type: String, required: true },
+            mimeType: { type: String },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
+    reactions: { type: [ConfessionReactionSubSchema], default: [] },
+    commentsCount: { type: Number, default: 0 },
+    createdAt: { type: String, required: true, index: true },
+    updatedAt: { type: String, required: true },
+  },
+  { versionKey: false },
+);
+ConfessionSchema.index({ createdAt: -1 });
+
+const ConfessionCommentSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    confessionId: { type: String, required: true, index: true },
+    parentCommentId: { type: String, default: null },
+    authorId: { type: String, required: true, index: true },
+    isAnonymous: { type: Boolean, default: true },
+    content: { type: String, required: true },
+    reactions: { type: [ConfessionReactionSubSchema], default: [] },
+    createdAt: { type: String, required: true },
+  },
+  { versionKey: false },
+);
+ConfessionCommentSchema.index({ confessionId: 1, createdAt: 1 });
+
+export const CommunityRoomMemberModel = mongoose.model(
+  'CommunityRoomMember',
+  CommunityRoomMemberSchema,
+  'communityMembers',
+);
+export const CommunityRoomMessageModel = mongoose.model(
+  'CommunityRoomMessage',
+  CommunityRoomMessageSchema,
+  'communityMessages',
+);
+export const ConfessionModel = mongoose.model(
+  'Confession',
+  ConfessionSchema,
+  'confessions',
+);
+export const ConfessionCommentModel = mongoose.model(
+  'ConfessionComment',
+  ConfessionCommentSchema,
+  'confessionComments',
+);

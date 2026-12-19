@@ -718,7 +718,8 @@ export type UserNotificationCategory =
   | 'owner_message'
   | 'gold_received'
   | 'mute'
-  | 'warning';
+  | 'warning'
+  | 'confession';
 
 export interface UserNotificationItem {
   id: string;
@@ -740,6 +741,7 @@ export interface UserNotificationItem {
   gift?: GiftRecord;
   brandLogo?: boolean;
   targetPage?: string;
+  targetConfessionId?: string;
 }
 
 export interface RankedDailyActivityRecord {

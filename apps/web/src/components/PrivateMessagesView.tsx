@@ -416,6 +416,7 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
 });
 
 interface PrivateMessagesViewProps {
+  allowedUserIds?: Set<string> | null;
   session: SessionState;
   socket: Socket | null;
   onlineUsers: OnlineUserPresence[];
@@ -447,6 +448,7 @@ export function PrivateMessagesView({
   socket,
   onlineUsers,
   allUsers,
+  allowedUserIds,
   stickers,
   showOnlineUsers,
   onToggleOnlineUsers,
@@ -1650,7 +1652,11 @@ export function PrivateMessagesView({
       q.length >= 2
         ? searchedUsers
         : q
-          ? allUsers.filter((user) => user.username.toLowerCase().includes(q))
+          ? allUsers.filter(
+              (user) =>
+                user.username.toLowerCase().includes(q) &&
+                (!allowedUserIds || allowedUserIds.has(user.id)),
+            )
           : conversations.map((conversation) => conversation.peer);
     return users
       .filter((user) => user.role !== 'GUEST')

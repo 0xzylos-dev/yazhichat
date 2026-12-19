@@ -997,6 +997,10 @@ a:hover {
   align-items: stretch;
   gap: 6px;
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
   border: 0;
   border-right: 1px solid rgb(71 118 181 / 16%);
   border-radius: 0;
@@ -1128,13 +1132,12 @@ a:hover {
 .nav-shortcuts-panel {
   display: flex;
   width: 100%;
-  min-height: 0;
-  flex: 1;
+  flex: 0 0 auto;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
   gap: 0;
-  overflow-y: auto;
+  overflow: visible;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -1240,6 +1243,7 @@ a:hover {
   align-items: center;
   gap: 8px;
   width: 100%;
+  margin-top: auto;
 }
 
 .brand-mark {
@@ -13499,6 +13503,246 @@ button.community-feed-profile-link {
   height: 100dvh;
   min-height: 0;
   background: var(--bg-canvas);
+}
+
+.community-lounge-gate {
+  box-sizing: border-box;
+  width: min(460px, calc(100% - 24px));
+  flex: 0 1 auto;
+  align-self: center;
+  margin: clamp(20px, 6vh, 48px) auto;
+  padding: clamp(18px, 4vw, 24px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  background: var(--bg-elevated);
+  box-shadow: 0 14px 36px rgb(34 66 111 / 10%);
+  color: var(--text-primary);
+}
+
+.community-lounge-gate h2 {
+  margin: 0 0 12px;
+  color: var(--text-primary);
+  font-size: clamp(18px, 3vw, 21px);
+  line-height: 1.35;
+  text-align: center;
+}
+
+.community-lounge-gate-icon {
+  margin-bottom: 12px;
+  font-size: clamp(44px, 8vw, 60px);
+  line-height: 1;
+  text-align: center;
+}
+
+.community-lounge-gate p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.community-lounge-gate-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.community-lounge-gate-list li + li {
+  margin-top: 3px;
+}
+
+.community-lounge-gate-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.community-lounge-gate > button,
+.community-lounge-gate-actions > button {
+  width: auto;
+  height: auto;
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+.secret-confessions-room {
+  box-sizing: border-box;
+  width: min(720px, calc(100% - 24px));
+  margin: 0 auto;
+  padding: clamp(16px, 3vw, 24px) 0;
+  color: var(--text-primary);
+}
+
+.secret-confessions-header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.secret-confessions-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: clamp(20px, 4vw, 26px);
+  line-height: 1.25;
+  text-align: center;
+}
+
+.secret-confessions-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.secret-confessions-toolbar > button {
+  min-width: 0;
+  min-height: 40px;
+  flex: 1 1 0;
+}
+
+.secret-confessions-composer {
+  margin-bottom: 18px;
+  padding: clamp(14px, 3vw, 20px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  box-shadow: 0 12px 30px rgb(34 66 111 / 9%);
+}
+
+.secret-confessions-composer-title {
+  margin: 0 0 12px;
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.secret-confessions-composer-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 120px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.secret-confessions-anonymous-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.secret-confessions-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.secret-confessions-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.secret-confessions-feed > .community-feed-post {
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  background: rgb(255 255 255 / 82%);
+  box-shadow: 0 8px 22px rgb(34 66 111 / 8%);
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.secret-confessions-feed > .community-feed-post.is-notification-target {
+  border-color: var(--accent-primary);
+  box-shadow:
+    0 0 0 3px rgb(71 118 181 / 20%),
+    0 8px 22px rgb(34 66 111 / 8%);
+}
+
+.secret-confession-meta {
+  min-height: 34px;
+}
+
+.secret-confession-author-date {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.secret-confession-author-date strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.secret-confession-author-date time {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.secret-confession-delete {
+  display: grid;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  flex: 0 0 32px;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.secret-confession-content {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.secret-confessions-comment.is-reply {
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 2px solid var(--border-subtle);
+}
+
+.secret-confessions-reply {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secret-confessions-reply:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
 }
 
 .staff-lounge {
