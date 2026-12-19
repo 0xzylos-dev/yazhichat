@@ -27,7 +27,6 @@ import {
   Reply,
   Send,
   ShieldAlert,
-  Smile,
   Sticker,
   Trash2,
   User,
@@ -38,6 +37,12 @@ import {
 import type { Socket } from 'socket.io-client';
 import { apiRequest } from '../lib/api';
 import { removeEmbeddedMediaUrls } from '../lib/chatMessageText';
+import {
+  EmojiComposerIcon,
+  GiphyComposerIcon,
+  StickerComposerIcon,
+  YouTubeComposerIcon,
+} from './ChatComposerIcons';
 import {
   getInputCaretOverlayPosition,
   scrollInputCaretIntoView,
@@ -2277,7 +2282,7 @@ export function PublicChatView({
                     aria-label="Emoji"
                     aria-expanded={activePopover === 'emoji'}
                   >
-                    <Smile size={15} />
+                    <EmojiComposerIcon />
                   </button>
                   <button
                     type="button"
@@ -2288,7 +2293,7 @@ export function PublicChatView({
                     aria-label="Stickers"
                     aria-expanded={activePopover === 'sticker'}
                   >
-                    <Sticker size={15} />
+                    <StickerComposerIcon />
                   </button>
                   <button
                     type="button"
@@ -2299,7 +2304,7 @@ export function PublicChatView({
                     aria-label="GIFs"
                     aria-expanded={activePopover === 'gif'}
                   >
-                    <ImageIcon size={15} />
+                    <GiphyComposerIcon />
                   </button>
                   <button
                     type="button"
@@ -2310,24 +2315,7 @@ export function PublicChatView({
                     aria-label="Open YouTube playlist"
                     aria-expanded={activePopover === 'youtube'}
                   >
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      aria-hidden="true"
-                    >
-                      <rect
-                        x="3"
-                        y="5"
-                        width="18"
-                        height="14"
-                        rx="4"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      />
-                      <path d="m10 9 5 3-5 3z" fill="currentColor" />
-                    </svg>
+                    <YouTubeComposerIcon />
                   </button>
                 </div>
 

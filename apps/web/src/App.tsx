@@ -46,6 +46,7 @@ import {
   type StaffTab,
 } from './components/StaffConsoleActionMenu';
 import { RoleBadge, UserAvatar } from './components/RoleBadge';
+import { cacheIncomingPrivateMessage } from './lib/privateMessageCache';
 import yazhiChatLogo from './assets/yazhichat-logo.svg';
 
 const AuthGate = lazy(() =>
@@ -173,6 +174,7 @@ import type {
   GiftRecord,
   ModerationWarningNotification,
   OnlineUserPresence,
+  PrivateMessageItem,
   PublicJoinNotice,
   PublicMessage,
   PublicUserSummary,
@@ -2794,9 +2796,13 @@ export function App() {
       (payload: {
         sender?: PublicUserSummary;
         totalUnread?: number;
-        message?: { id: string; recipientId: string };
+        message?: PrivateMessageItem;
       }) => {
-        if (payload.message?.recipientId === session.user.id) {
+        if (
+          payload.message?.recipientId === session.user.id &&
+          payload.message.id
+        ) {
+          cacheIncomingPrivateMessage(session.user.id, payload.message);
           nextSocket.emit('pm:delivered', { messageId: payload.message.id });
         }
         if (soundPreferencesRef.current?.privateSounds !== false) {

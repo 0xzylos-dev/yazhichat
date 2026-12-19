@@ -5477,9 +5477,12 @@ img.reply-quote-thumbnail,
   gap: 6px;
   padding: 10px 12px;
   border-radius: 24px;
-  border: 1px solid rgb(71 118 181 / 20%);
+  border: 1px solid rgb(40 55 76 / 28%);
   background: rgb(255 255 255 / 96%);
-  box-shadow: 0 10px 28px rgb(48 82 130 / 10%);
+  box-shadow:
+    0 10px 28px rgb(48 82 130 / 10%),
+    0 2px 5px rgb(24 35 52 / 12%),
+    inset 0 1px 2px rgb(24 35 52 / 10%);
 }
 
 .pm-thread .composer-box {
@@ -5491,6 +5494,8 @@ img.reply-quote-thumbnail,
   );
   box-shadow:
     0 12px 30px rgb(38 89 148 / 14%),
+    0 2px 5px rgb(24 35 52 / 12%),
+    inset 0 1px 2px rgb(24 35 52 / 10%),
     inset 0 1px 0 rgb(255 255 255 / 95%);
   transition:
     border-color 180ms ease,
@@ -5502,6 +5507,7 @@ img.reply-quote-thumbnail,
   box-shadow:
     0 14px 32px rgb(38 89 148 / 18%),
     0 0 0 3px rgb(66 133 199 / 9%),
+    inset 0 1px 2px rgb(24 35 52 / 10%),
     inset 0 1px 0 rgb(255 255 255 / 95%);
 }
 
@@ -5777,6 +5783,24 @@ img.reply-quote-thumbnail,
   padding: 0;
   border-radius: 50%;
   flex-shrink: 0;
+}
+
+.composer-emoji-mark {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.composer-giphy-mark {
+  display: block;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.composer-youtube-mark {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
 }
 
 .composer-icon-btn:disabled {

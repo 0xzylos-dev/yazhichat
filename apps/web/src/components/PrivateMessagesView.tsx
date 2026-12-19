@@ -25,7 +25,6 @@ import {
   Reply,
   Search,
   Send,
-  Smile,
   Sticker,
   Trash2,
   Users,
@@ -39,6 +38,13 @@ import {
   scrollInputCaretIntoView,
 } from '../lib/scrollInputCaretIntoView';
 import { createClientMessageId } from '../lib/clientMessageId';
+import { cachePmThread, pmThreadCache } from '../lib/privateMessageCache';
+import {
+  EmojiComposerIcon,
+  GiphyComposerIcon,
+  StickerComposerIcon,
+  YouTubeComposerIcon,
+} from './ChatComposerIcons';
 import {
   getStickerCode,
   GIPHY_STICKER_PACK,
@@ -88,13 +94,11 @@ const EmojiPicker = lazy(() => import('emoji-picker-react'));
 
 const INITIAL_VISIBLE_PM_MESSAGES = 70;
 const PM_WINDOW_STEP = 70;
-const pmThreadCache = new Map<string, PrivateMessageItem[]>();
 const pmConversationCache = new Map<string, ConversationSummary[]>();
 const pmConversationRequests = new Map<
   string,
   Promise<{ conversations: ConversationSummary[]; totalUnread: number }>
 >();
-const MAX_CACHED_PM_THREADS = 20;
 
 function fetchPmConversations(userId: string, token: string) {
   const pending = pmConversationRequests.get(userId);
@@ -118,16 +122,6 @@ export async function prefetchPmConversations(userId: string, token: string) {
     await fetchPmConversations(userId, token);
   } catch {
     // The visible inbox retries and reports errors when it opens.
-  }
-}
-
-function cachePmThread(key: string, messages: PrivateMessageItem[]) {
-  pmThreadCache.delete(key);
-  pmThreadCache.set(key, messages);
-  while (pmThreadCache.size > MAX_CACHED_PM_THREADS) {
-    const oldestKey = pmThreadCache.keys().next().value;
-    if (!oldestKey) break;
-    pmThreadCache.delete(oldestKey);
   }
 }
 
@@ -2453,7 +2447,7 @@ export function PrivateMessagesView({
                         aria-label="Emoji"
                         aria-expanded={activePopover === 'emoji'}
                       >
-                        <Smile size={15} />
+                        <EmojiComposerIcon />
                       </button>
                       <button
                         type="button"
@@ -2464,7 +2458,7 @@ export function PrivateMessagesView({
                         aria-label="Stickers"
                         aria-expanded={activePopover === 'sticker'}
                       >
-                        <Sticker size={15} />
+                        <StickerComposerIcon />
                       </button>
                       <button
                         type="button"
@@ -2475,7 +2469,7 @@ export function PrivateMessagesView({
                         aria-label="GIFs"
                         aria-expanded={activePopover === 'gif'}
                       >
-                        <ImageIcon size={15} />
+                        <GiphyComposerIcon />
                       </button>
                       <button
                         type="button"
@@ -2486,24 +2480,7 @@ export function PrivateMessagesView({
                         aria-label="Open YouTube playlist"
                         aria-expanded={activePopover === 'youtube'}
                       >
-                        <svg
-                          width="16"
-                          height="16"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          aria-hidden="true"
-                        >
-                          <rect
-                            x="3"
-                            y="5"
-                            width="18"
-                            height="14"
-                            rx="4"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                          />
-                          <path d="m10 9 5 3-5 3z" fill="currentColor" />
-                        </svg>
+                        <YouTubeComposerIcon />
                       </button>
                     </div>
 
