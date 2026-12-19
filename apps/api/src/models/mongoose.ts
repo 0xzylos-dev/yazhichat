@@ -865,7 +865,12 @@ const RankedPeriodSettlementSchema = new Schema(
 const GameSessionSchema = new Schema(
   {
     _id: { type: String, required: true },
-    gameType: { type: String, enum: ['tic-tac-toe'], required: true },
+    gameType: {
+      type: String,
+      enum: ['tic-tac-toe', 'bingo'],
+      required: true,
+    },
+    bingoSize: { type: Number, enum: [5, 8] },
     initiatorId: { type: String, required: true, index: true },
     targetId: { type: String },
     visibility: { type: String, enum: ['direct', 'open'], required: true },
@@ -874,6 +879,7 @@ const GameSessionSchema = new Schema(
       enum: [
         'pending',
         'choosing_player',
+        'setting_up',
         'active',
         'completed',
         'cancelled',
@@ -889,7 +895,12 @@ const GameSessionSchema = new Schema(
     createdAt: { type: String, required: true },
     updatedAt: { type: String, required: true },
     board: { type: [Schema.Types.Mixed], default: [] },
+    bingoBoards: { type: Schema.Types.Mixed },
+    calledNumbers: { type: [Number], default: [] },
+    readyPlayerIds: { type: [String], default: [] },
     currentTurnId: { type: String },
+    starterId: { type: String },
+    startedAt: { type: String },
     winnerId: { type: String },
     result: { type: String, enum: ['win', 'draw'] },
     moveCount: { type: Number, default: 0 },

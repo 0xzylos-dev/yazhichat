@@ -3,10 +3,7 @@ import type { Server } from 'socket.io';
 import { z } from 'zod';
 import { SlidingWindowLimiter } from '../domain/security.js';
 import { publicRoom } from '../realtime/publicRoom.js';
-import {
-  requireAuth,
-  type AuthenticatedRequest,
-} from '../middleware/auth.js';
+import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
 import {
   GAME_ENTRY_FEE,
@@ -17,22 +14,28 @@ import {
 const challengeLimiter = new SlidingWindowLimiter();
 const challengeSchema = z
   .object({
-    gameType: z.literal('tic-tac-toe'),
+    gameType: z.enum(['tic-tac-toe', 'bingo']),
+    bingoSize: z.union([z.literal(5), z.literal(8)]).optional(),
     visibility: z.enum(['direct', 'open']),
     targetId: z.string().min(1).max(100).optional(),
   })
-  .refine(
-    (challenge) =>
+  .refine((challenge) => {
+    const targetIsValid =
       (challenge.visibility === 'direct' && Boolean(challenge.targetId)) ||
-      (challenge.visibility === 'open' && !challenge.targetId),
-    'Choose a player or open the challenge to everyone',
-  );
+      (challenge.visibility === 'open' && !challenge.targetId);
+    const sizeIsValid =
+      challenge.gameType !== 'bingo' || challenge.bingoSize !== undefined;
+    return targetIsValid && sizeIsValid;
+  }, 'Choose a player or open the challenge to everyone');
 const leaderboardSchema = z.object({
   game: z.enum(['overall', 'tic-tac-toe', 'bingo']).default('overall'),
   metric: z.enum(['wins', 'points']).default('wins'),
 });
 const moveSchema = z.object({
-  cell: z.number().int().min(0).max(8),
+  cell: z.number().int().min(0).max(63),
+});
+const bingoBoardSchema = z.object({
+  board: z.array(z.number().int()).max(64),
 });
 
 function handleGameError(error: unknown, res: Response): void {
@@ -44,7 +47,10 @@ function handleGameError(error: unknown, res: Response): void {
   res.status(500).json({ error: 'Game Room request failed' });
 }
 
-function requirePlayer(req: AuthenticatedRequest, res: Response): string | null {
+function requirePlayer(
+  req: AuthenticatedRequest,
+  res: Response,
+): string | null {
   const auth = req.auth!;
   if (auth.isGuest) {
     res.status(403).json({ error: 'Game Room requires a registered account' });
@@ -53,7 +59,12 @@ function requirePlayer(req: AuthenticatedRequest, res: Response): string | null 
   return auth.sub;
 }
 
-function emitChallenge(io: Server, challenge: Awaited<ReturnType<typeof gameRoomService.createChallenge>>['challenge']): void {
+function emitChallenge(
+  io: Server,
+  challenge: Awaited<
+    ReturnType<typeof gameRoomService.createChallenge>
+  >['challenge'],
+): void {
   if (challenge.visibility === 'direct' && challenge.targetId) {
     io.to(`user:${challenge.targetId}`).emit('games:challenge', challenge);
     return;
@@ -83,13 +94,21 @@ export function createGamesRouter(io: Server): Router {
       games: games.map((game) => {
         const initiatorUser = game.initiatorId;
         const player = game.acceptedBy;
+        const opponentId =
+          game.participants.find((participantId) => participantId !== userId) ??
+          game.targetId;
+        const opponent = opponentId ? dataStore.getUserById(opponentId) : null;
         return {
           id: game.id,
           gameType: game.gameType,
+          ...(game.bingoSize ? { bingoSize: game.bingoSize } : {}),
           visibility: game.visibility,
           status: game.status,
           ...(game.targetId ? { targetId: game.targetId } : {}),
           ...(game.acceptedBy ? { acceptedBy: game.acceptedBy } : {}),
+          ...(opponent && opponent.status !== 'banned'
+            ? { opponentUsername: opponent.username }
+            : {}),
           ...(game.currentTurnId ? { currentTurnId: game.currentTurnId } : {}),
           expiresAt: game.expiresAt,
           initiatorId: initiatorUser,
@@ -117,12 +136,16 @@ export function createGamesRouter(io: Server): Router {
     const userId = requirePlayer(req, res);
     if (!userId) return;
     if (!challengeLimiter.consume(userId, 5, 60_000)) {
-      res.status(429).json({ error: 'Too many game challenges. Try again soon.' });
+      res
+        .status(429)
+        .json({ error: 'Too many game challenges. Try again soon.' });
       return;
     }
     const parsed = challengeSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Choose a player or open the challenge to everyone' });
+      res
+        .status(400)
+        .json({ error: 'Choose a player or open the challenge to everyone' });
       return;
     }
     try {
@@ -130,6 +153,8 @@ export function createGamesRouter(io: Server): Router {
         userId,
         parsed.data.visibility,
         parsed.data.targetId,
+        parsed.data.gameType,
+        parsed.data.bingoSize,
       );
       emitChallenge(io, challenge);
       io.to(`user:${userId}`).emit('games:challenge_updated', {
@@ -190,7 +215,9 @@ export function createGamesRouter(io: Server): Router {
           userId,
         );
         io.to(`user:${result.challenge.initiatorId}`).emit(
-          result.direct ? 'games:challenge_retarget' : 'games:challenge_declined',
+          result.direct
+            ? 'games:challenge_retarget'
+            : 'games:challenge_declined',
           { id: result.challenge.id, status: result.challenge.status },
         );
         res.json({
@@ -212,7 +239,9 @@ export function createGamesRouter(io: Server): Router {
         gameType: 'tic-tac-toe',
       });
       if (!parsed.success) {
-        res.status(400).json({ error: 'Choose a player or open the challenge to everyone' });
+        res
+          .status(400)
+          .json({ error: 'Choose a player or open the challenge to everyone' });
         return;
       }
       try {
@@ -231,6 +260,7 @@ export function createGamesRouter(io: Server): Router {
         const challenge = {
           id: game.id,
           gameType: game.gameType,
+          ...(game.bingoSize ? { bingoSize: game.bingoSize } : {}),
           visibility: game.visibility,
           status: game.status,
           ...(game.targetId ? { targetId: game.targetId } : {}),
@@ -287,6 +317,33 @@ export function createGamesRouter(io: Server): Router {
     try {
       res.json({
         game: await gameRoomService.getSession(String(req.params.id), userId),
+      });
+    } catch (error) {
+      handleGameError(error, res);
+    }
+  });
+
+  router.post('/sessions/:id/ready', async (req: AuthenticatedRequest, res) => {
+    const userId = requirePlayer(req, res);
+    if (!userId) return;
+    const parsed = bingoBoardSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Submit a valid Bingo board' });
+      return;
+    }
+    try {
+      const game = await gameRoomService.readyBingoBoard(
+        String(req.params.id),
+        userId,
+        parsed.data.board,
+      );
+      for (const participantId of game.participants) {
+        io.to(`user:${participantId}`).emit('games:session_updated', {
+          gameId: game.id,
+        });
+      }
+      res.json({
+        game: await gameRoomService.getSession(game.id, userId),
       });
     } catch (error) {
       handleGameError(error, res);

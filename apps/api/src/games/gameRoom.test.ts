@@ -66,10 +66,7 @@ describe('Game Room service', () => {
       firstTarget.id,
     );
 
-    const denial = await service.denyChallenge(
-      challenge.id,
-      firstTarget.id,
-    );
+    const denial = await service.denyChallenge(challenge.id, firstTarget.id);
     expect(denial.challenge.status).toBe('choosing_player');
 
     await service.retargetChallenge(
@@ -112,12 +109,109 @@ describe('Game Room service', () => {
       service.acceptChallenge(challenge.id, secondPlayer.id),
     ]);
 
-    expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(
+      outcomes.filter((outcome) => outcome.status === 'fulfilled'),
+    ).toHaveLength(1);
     const rejected = outcomes.find(
       (outcome): outcome is PromiseRejectedResult =>
         outcome.status === 'rejected',
     );
     expect(rejected?.reason).toBeInstanceOf(GameRoomError);
+  });
+
+  it('sets up both Bingo boards, alternates calls, and draws on simultaneous completion', async () => {
+    const service = new GameRoomService();
+    const initiator = await createTestUser();
+    const opponent = await createTestUser();
+    const { challenge } = await service.createChallenge(
+      initiator.id,
+      'direct',
+      opponent.id,
+      'bingo',
+      5,
+    );
+
+    await service.acceptChallenge(challenge.id, opponent.id);
+    expect(await service.getSession(challenge.id, initiator.id)).toMatchObject({
+      status: 'setting_up',
+      gameType: 'bingo',
+      bingoSize: 5,
+    });
+    await expect(
+      service.makeMove(challenge.id, initiator.id, 0),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    await expect(
+      service.readyBingoBoard(
+        challenge.id,
+        initiator.id,
+        Array.from({ length: 25 }, (_, index) => index + 1).fill(1),
+      ),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    const board = Array.from({ length: 25 }, (_, index) => index + 1);
+    const waiting = await service.readyBingoBoard(
+      challenge.id,
+      initiator.id,
+      board,
+    );
+    expect(waiting.status).toBe('setting_up');
+    expect(
+      Object.keys(
+        (await service.getSession(challenge.id, initiator.id)).bingoBoards ??
+          {},
+      ),
+    ).toEqual([initiator.id]);
+
+    const started = await service.readyBingoBoard(
+      challenge.id,
+      opponent.id,
+      board,
+    );
+    expect(started.status).toBe('active');
+    expect([initiator.id, opponent.id]).toContain(started.starterId);
+    expect(
+      Object.keys(
+        (await service.getSession(challenge.id, initiator.id)).bingoBoards ??
+          {},
+      ),
+    ).toEqual([initiator.id]);
+
+    let current = started;
+    while (current.status === 'active') {
+      const currentPlayer = current.currentTurnId!;
+      const nextCell = board.findIndex(
+        (number) => !current.calledNumbers?.includes(number),
+      );
+      current = await service.makeMove(challenge.id, currentPlayer, nextCell);
+    }
+
+    expect(current.status).toBe('completed');
+    expect(current.result).toBe('draw');
+    expect(
+      (await service.getSession(challenge.id, initiator.id)).calledNumbers,
+    ).toHaveLength(current.moveCount);
+  });
+
+  it('requires an 8 by 8 board for an 8 by 8 Bingo challenge', async () => {
+    const service = new GameRoomService();
+    const initiator = await createTestUser();
+    const opponent = await createTestUser();
+    const { challenge } = await service.createChallenge(
+      initiator.id,
+      'direct',
+      opponent.id,
+      'bingo',
+      8,
+    );
+    await service.acceptChallenge(challenge.id, opponent.id);
+
+    await expect(
+      service.readyBingoBoard(
+        challenge.id,
+        initiator.id,
+        Array.from({ length: 25 }, (_, index) => index + 1),
+      ),
+    ).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('rejects guests and users without enough Gold without charging them', async () => {
@@ -179,5 +273,32 @@ describe('Game Room service', () => {
       .set('Authorization', `Bearer ${guestToken}`)
       .send({ gameType: 'tic-tac-toe', visibility: 'open' })
       .expect(403);
+  });
+
+  it('requires and accepts a Bingo board size in challenge requests', async () => {
+    const initiator = await createTestUser();
+    const token = signSessionToken({
+      sub: initiator.id,
+      username: initiator.username,
+      role: initiator.role,
+      isGuest: false,
+      authVersion: initiator.authVersion,
+    });
+
+    await request(app)
+      .post('/api/games/challenges')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ gameType: 'bingo', visibility: 'open' })
+      .expect(400);
+
+    const created = await request(app)
+      .post('/api/games/challenges')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ gameType: 'bingo', bingoSize: 8, visibility: 'open' })
+      .expect(201);
+    expect(created.body.challenge).toMatchObject({
+      gameType: 'bingo',
+      bingoSize: 8,
+    });
   });
 });

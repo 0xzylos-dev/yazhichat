@@ -82,35 +82,216 @@
   max-width: 330px;
 }
 
-.game-room-game-select select {
+.game-room-game-select-trigger {
+  display: flex;
   width: 100%;
   min-width: 0;
-  height: 38px;
-  appearance: none;
-  padding: 0 34px 0 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  outline: 0;
-  background: var(--surface-card, #fff);
-  color: var(--text-secondary);
+  min-height: 40px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 12px;
+  border: 1px solid #cfece2;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #f1fff8, #fff);
+  color: #267c6b;
   cursor: pointer;
   font: inherit;
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgb(52 119 103 / 7%);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
 }
 
-.game-room-game-select select:disabled {
+.game-room-game-select-trigger > span {
+  flex: 1;
+  text-align: left;
+}
+
+.game-room-game-select-trigger > svg:last-child {
+  color: #6d8d85;
+  transition: transform 140ms ease;
+}
+
+.game-room-game-select-trigger > svg:last-child.is-open {
+  transform: rotate(180deg);
+}
+
+.game-room-game-select-trigger:hover:not(:disabled),
+.game-room-game-select-trigger[aria-expanded='true'] {
+  border-color: #84d1b9;
+  box-shadow: 0 6px 16px rgb(52 119 103 / 13%);
+  transform: translateY(-1px);
+}
+
+.game-room-game-select-trigger:focus-visible {
+  outline: 3px solid rgb(39 174 144 / 22%);
+  outline-offset: 2px;
+}
+
+.game-room-game-select-trigger:disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
 
-.game-room-game-select svg {
+.game-room-game-menu {
   position: absolute;
-  top: 50%;
-  right: 12px;
+  z-index: 20;
+  top: calc(100% + 7px);
+  left: 0;
+  width: min(250px, calc(100vw - 32px));
+  padding: 6px;
+  border: 1px solid #dcebe6;
+  border-radius: 15px;
+  background: var(--surface-card, #fff);
+  box-shadow: 0 16px 38px rgb(31 65 79 / 18%);
+}
+
+.game-room-game-menu button {
+  display: flex;
+  width: 100%;
+  min-height: 42px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 750;
+  text-align: left;
+}
+
+.game-room-game-menu button:hover,
+.game-room-game-menu button:focus-visible {
+  outline: 0;
+  background: #eefaf5;
+  color: #167a67;
+}
+
+.game-room-game-menu button > svg:first-child {
+  color: #368f7d;
+}
+
+.game-room-game-menu button > svg:last-child {
+  margin-left: auto;
+  color: #93a6a2;
+}
+
+.game-room-ongoing {
+  margin: -4px 0 18px;
+  padding: 11px 12px 12px;
+  border: 1px solid #d9eee6;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #f3fff9, #fff);
+  box-shadow: 0 7px 20px rgb(52 119 103 / 6%);
+}
+
+.game-room-ongoing-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px 2px;
+  color: #57796f;
+  font-size: 10px;
+  font-weight: 850;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.game-room-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #26b18e;
+  box-shadow: 0 0 0 3px rgb(38 177 142 / 14%);
+}
+
+.game-room-ongoing-list {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 1px 2px 3px;
+  scrollbar-width: thin;
+}
+
+.game-room-ongoing-match {
+  display: flex;
+  min-width: min(260px, 82vw);
+  min-height: 52px;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  border: 1px solid #e1eee9;
+  border-radius: 13px;
+  background: #fff;
   color: var(--text-secondary);
-  pointer-events: none;
-  transform: translateY(-50%);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    transform 140ms ease;
+}
+
+.game-room-ongoing-match:hover:not(:disabled),
+.game-room-ongoing-match.is-open {
+  border-color: #8ed3bd;
+  background: #fafffc;
+  transform: translateY(-1px);
+}
+
+.game-room-ongoing-match:disabled {
+  cursor: progress;
+  opacity: 0.72;
+}
+
+.game-room-ongoing-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 11px;
+  background: #e9faf3;
+  color: #278c77;
+}
+
+.game-room-ongoing-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.game-room-ongoing-copy strong,
+.game-room-ongoing-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-room-ongoing-copy strong {
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.game-room-ongoing-copy small {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.game-room-ongoing-state {
+  margin-left: auto;
+  color: #278c77;
+  font-size: 9px;
+  font-weight: 800;
+  white-space: nowrap;
 }
 
 .game-room-gold,
@@ -1049,14 +1230,10 @@
     flex: 1 1 0;
   }
 
-  .game-room-game-select select {
-    padding-right: 28px;
-    padding-left: 9px;
+  .game-room-game-select-trigger {
+    gap: 6px;
+    padding: 0 8px;
     font-size: 10px;
-  }
-
-  .game-room-game-select svg {
-    right: 8px;
   }
 
   .game-room-gold,
@@ -1077,6 +1254,280 @@
 
   .game-room-mode-tabs button {
     padding: 0 7px;
+    font-size: 10px;
+  }
+}
+
+.game-room-bingo-panel,
+.game-room-bingo-panel.is-completed {
+  position: relative;
+  width: min(100%, 760px);
+  padding: 14px;
+}
+
+.game-room-bingo-hint,
+.game-room-bingo-turn {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  margin: 8px 0 11px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.game-room-bingo-turn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #8062ad;
+  font-weight: 800;
+}
+
+.game-room-bingo-turn span:first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.game-room-bingo-turn span:last-child {
+  flex: 0 0 auto;
+}
+
+.game-room-bingo-player-board {
+  min-width: 0;
+}
+
+.game-room-bingo-panel > .game-room-bingo-player-board {
+  width: min(100%, 430px);
+  margin-inline: auto;
+}
+
+.game-room-bingo-board-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.game-room-bingo-board-heading strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-room-bingo-board-heading span {
+  flex: 0 0 auto;
+  color: #268e77;
+  font-weight: 850;
+}
+
+.game-room-bingo-letters {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+  margin-bottom: 4px;
+}
+
+.game-room-bingo-letters span {
+  display: grid;
+  min-width: 0;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 4px;
+  background: #edf2f4;
+  color: #91a0a9;
+  font-size: clamp(8px, 2vw, 11px);
+  font-weight: 900;
+}
+
+.game-room-bingo-letters span.is-active {
+  background: #dff8ef;
+  color: #158a70;
+}
+
+.game-room-bingo-grid {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 1;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: clamp(2px, 0.6vw, 5px);
+}
+
+.game-room-bingo-grid.is-large {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.game-room-bingo-cell {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid #e3ebef;
+  border-radius: clamp(4px, 1.2vw, 9px);
+  background: #f8fbfc;
+  color: #456175;
+  font-size: clamp(10px, 2.4vw, 16px);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.game-room-bingo-grid.is-large .game-room-bingo-cell {
+  border-radius: 4px;
+  font-size: clamp(7px, 1.8vw, 12px);
+}
+
+.game-room-bingo-cell:not(:disabled):hover {
+  border-color: #54c3a6;
+  background: #ecfaf5;
+}
+
+.game-room-bingo-cell:disabled {
+  cursor: default;
+}
+
+.game-room-bingo-cell.is-called {
+  border-color: #27ae90;
+  background: #dff8ef;
+  color: #13775f;
+  box-shadow: inset 0 0 0 1px rgb(39 174 144 / 15%);
+}
+
+.game-room-bingo-setup-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 9px;
+  margin-top: 11px;
+}
+
+.game-room-bingo-random {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid #e4ad34;
+  border-radius: 12px;
+  background: #fffaf0;
+  color: #9c7019;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 850;
+  animation: game-room-bingo-glow 1.6s ease-in-out infinite;
+}
+
+.game-room-bingo-start-notice {
+  position: absolute;
+  z-index: 4;
+  top: 54px;
+  right: 14px;
+  padding: 8px 13px;
+  border: 1px solid #f3d37e;
+  border-radius: 999px;
+  background: #fff6d8;
+  color: #9c7019;
+  font-size: 12px;
+  font-weight: 900;
+  box-shadow: 0 6px 16px rgb(52 83 119 / 12%);
+}
+
+.game-room-bingo-size-select {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.game-room-bingo-size-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.game-room-bingo-size-option {
+  display: grid;
+  min-height: 60px;
+  justify-items: start;
+  align-content: center;
+  gap: 2px;
+  padding: 8px 11px;
+  border: 1px solid #dfe9e8;
+  border-radius: 13px;
+  background: #fbfdfd;
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.game-room-bingo-size-option strong {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 850;
+}
+
+.game-room-bingo-size-option small {
+  color: #879b9b;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.game-room-bingo-size-option.is-selected {
+  border-color: #54b999;
+  background: linear-gradient(135deg, #edfff6, #fff);
+  box-shadow: inset 0 0 0 1px rgb(39 174 144 / 17%);
+}
+
+.game-room-bingo-size-option.is-selected small {
+  color: #268e77;
+}
+
+.game-room-bingo-size-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+@keyframes game-room-bingo-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(232 171 43 / 0%);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgb(232 171 43 / 22%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-room-bingo-random {
+    animation: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .game-room-bingo-panel,
+  .game-room-bingo-panel.is-completed {
+    padding: 11px;
+  }
+
+  .game-room-bingo-turn {
     font-size: 10px;
   }
 }

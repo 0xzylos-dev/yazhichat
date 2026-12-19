@@ -24,10 +24,13 @@ import { UserAvatar } from './RoleBadge';
 import './GameRoomPage.css';
 
 type ChallengeVisibility = 'direct' | 'open';
+type GameType = 'tic-tac-toe' | 'bingo';
+type BingoSize = 5 | 8;
 
 interface ChallengeView {
   id: string;
-  gameType: 'tic-tac-toe';
+  gameType: GameType;
+  bingoSize?: BingoSize;
   visibility: ChallengeVisibility;
   status: string;
   targetId?: string;
@@ -39,19 +42,30 @@ interface ChallengeView {
 interface MyGame {
   id: string;
   status: string;
-  gameType: 'tic-tac-toe';
+  gameType: GameType;
+  bingoSize?: BingoSize;
   visibility: ChallengeVisibility;
   targetId?: string;
   currentTurnId?: string;
   initiatorId: string;
+  acceptedById?: string;
+  opponentUsername?: string;
 }
 
 interface GameSessionView {
   id: string;
-  gameType: 'tic-tac-toe';
-  status: 'active' | 'completed';
+  gameType: GameType;
+  bingoSize?: BingoSize;
+  status: 'setting_up' | 'active' | 'completed';
   board: Array<'X' | 'O' | null>;
+  bingoBoards?: Record<string, number[]>;
+  calledNumbers?: number[];
+  readyPlayerIds?: string[];
+  completedLineCounts?: Record<string, number>;
+  bingoLetters?: string[];
   currentTurnId?: string;
+  starterId?: string;
+  startedAt?: string;
   winnerId?: string;
   result?: 'win' | 'draw';
   moveCount: number;
@@ -111,13 +125,7 @@ export function GameChallengePrompt({
     const handleGoldUpdated = ({ gold }: { gold?: number }) => {
       if (typeof gold === 'number') onGoldChange(gold);
     };
-    const handleExpired = ({
-      id,
-      gold,
-    }: {
-      id: string;
-      gold?: number;
-    }) => {
+    const handleExpired = ({ id, gold }: { id: string; gold?: number }) => {
       handleClosed({ id });
       handleGoldUpdated({ gold });
     };
@@ -158,7 +166,9 @@ export function GameChallengePrompt({
         );
       }
     } catch (error) {
-      onNotify(error instanceof Error ? error.message : 'Challenge action failed');
+      onNotify(
+        error instanceof Error ? error.message : 'Challenge action failed',
+      );
       void loadChallenges();
     } finally {
       setBusy(false);
@@ -178,7 +188,13 @@ export function GameChallengePrompt({
       />
       <div className="game-challenge-toast-copy">
         <strong>{challenge.challenger.username}</strong>
-        <span>challenged you to Tic-Tac-Toe</span>
+        <span>
+          challenged you to{' '}
+          {challenge.gameType === 'bingo' ? 'Bingo' : 'Tic-Tac-Toe'}
+          {challenge.gameType === 'bingo' && challenge.bingoSize
+            ? ` ${challenge.bingoSize}×${challenge.bingoSize}`
+            : ''}
+        </span>
       </div>
       <button
         type="button"
@@ -188,7 +204,11 @@ export function GameChallengePrompt({
         aria-label="Accept challenge"
         title="Accept"
       >
-        {busy ? <LoaderCircle size={16} className="game-spinner" /> : <Check size={17} />}
+        {busy ? (
+          <LoaderCircle size={16} className="game-spinner" />
+        ) : (
+          <Check size={17} />
+        )}
       </button>
       <button
         type="button"
@@ -201,6 +221,300 @@ export function GameChallengePrompt({
         <X size={17} />
       </button>
     </aside>
+  );
+}
+
+function BingoGamePanel({
+  game,
+  session,
+  onNotify,
+  onUpdated,
+  onBack,
+  onRematch,
+  rematchDisabled,
+}: {
+  game: GameSessionView;
+  session: SessionState;
+  onNotify: (message: string) => void;
+  onUpdated: (game: GameSessionView) => void;
+  onBack: () => void;
+  onRematch: () => void;
+  rematchDisabled: boolean;
+}) {
+  const size = game.bingoSize ?? 5;
+  const total = size * size;
+  const myId = session.user.id;
+  const myBoard = game.bingoBoards?.[myId] ?? [];
+  const [draft, setDraft] = useState<Array<number | null>>(
+    Array<number | null>(total).fill(null),
+  );
+  const [busy, setBusy] = useState(false);
+  const [showStartNotice, setShowStartNotice] = useState(false);
+  const boardKey = myBoard.join(',');
+
+  useEffect(() => {
+    const savedBoard = boardKey
+      ? boardKey.split(',').map((number) => Number(number))
+      : [];
+    setDraft(
+      savedBoard.length === total
+        ? savedBoard
+        : Array<number | null>(total).fill(null),
+    );
+  }, [game.id, game.status, boardKey, total]);
+
+  useEffect(() => {
+    if (
+      game.status !== 'active' ||
+      game.starterId !== myId ||
+      !game.startedAt
+    ) {
+      setShowStartNotice(false);
+      return;
+    }
+    const remaining = 1_000 - (Date.now() - new Date(game.startedAt).getTime());
+    if (remaining <= 0) return;
+    setShowStartNotice(true);
+    const timeout = window.setTimeout(
+      () => setShowStartNotice(false),
+      remaining,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [game.id, game.startedAt, game.starterId, game.status, myId]);
+
+  function fillNextCell(index: number) {
+    if (game.status !== 'setting_up' || game.readyPlayerIds?.includes(myId))
+      return;
+    setDraft((current) => {
+      if (current[index] !== null) return current;
+      const next = Array.from(
+        { length: total },
+        (_, offset) => offset + 1,
+      ).find((number) => !current.includes(number));
+      if (next === undefined) return current;
+      const updated = [...current];
+      updated[index] = next;
+      return updated;
+    });
+  }
+
+  function fillRandom() {
+    const numbers = Array.from({ length: total }, (_, index) => index + 1);
+    for (let index = numbers.length - 1; index > 0; index -= 1) {
+      const swapIndex = Math.floor(Math.random() * (index + 1));
+      const current = numbers[index]!;
+      numbers[index] = numbers[swapIndex]!;
+      numbers[swapIndex] = current;
+    }
+    setDraft(numbers);
+  }
+
+  async function submitBoard() {
+    if (busy || draft.some((number) => number === null)) return;
+    setBusy(true);
+    try {
+      const response = await apiRequest<{ game: GameSessionView }>(
+        `/api/games/sessions/${game.id}/ready`,
+        {
+          method: 'POST',
+          token: session.token,
+          body: { board: draft },
+        },
+      );
+      onUpdated(response.game);
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : 'Could not save your board',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function callNumber(cell: number) {
+    if (busy || game.status !== 'active' || game.currentTurnId !== myId) return;
+    setBusy(true);
+    try {
+      const response = await apiRequest<{ game: GameSessionView }>(
+        `/api/games/sessions/${game.id}/moves`,
+        { method: 'POST', token: session.token, body: { cell } },
+      );
+      onUpdated(response.game);
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : 'Could not call that number',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function renderBoard(
+    playerId: string,
+    values: Array<number | null>,
+    label: string,
+    interactive: boolean,
+  ) {
+    const progress = Math.min(size, game.completedLineCounts?.[playerId] ?? 0);
+    const letters = game.bingoLetters ?? [];
+    const called = new Set(game.calledNumbers ?? []);
+    return (
+      <div className="game-room-bingo-player-board" key={playerId}>
+        <div className="game-room-bingo-board-heading">
+          <strong>{label}</strong>
+          <span>
+            {progress}/{size}
+          </span>
+        </div>
+        <div
+          className="game-room-bingo-letters"
+          aria-label={`${progress} of ${size} lines`}
+        >
+          {letters.map((letter, index) => (
+            <span
+              className={index < progress ? 'is-active' : ''}
+              key={`${letter}-${index}`}
+            >
+              {letter}
+            </span>
+          ))}
+        </div>
+        <div
+          className={`game-room-bingo-grid ${size === 8 ? 'is-large' : ''}`}
+          role="grid"
+          aria-label={`${label} Bingo board`}
+        >
+          {Array.from({ length: total }, (_, index) => {
+            const number = values[index] ?? null;
+            const isCalled = number !== null && called.has(number);
+            return (
+              <button
+                type="button"
+                role="gridcell"
+                key={index}
+                className={`game-room-bingo-cell ${isCalled ? 'is-called' : ''}`}
+                disabled={
+                  !interactive ||
+                  busy ||
+                  (game.status === 'active' &&
+                    (!isMyTurn || number === null || isCalled))
+                }
+                aria-label={`Cell ${index + 1}${number === null ? ', empty' : `, ${number}`}${isCalled ? ', called' : ''}`}
+                onClick={() => {
+                  if (game.status === 'setting_up') fillNextCell(index);
+                  else void callNumber(index);
+                }}
+              >
+                {number}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  const isMyTurn = game.status === 'active' && game.currentTurnId === myId;
+  const myReady = game.readyPlayerIds?.includes(myId) ?? false;
+  const myName =
+    game.players.find((player) => player.id === myId)?.username ?? 'You';
+
+  return (
+    <section
+      className={`game-room-board-panel game-room-bingo-panel ${
+        game.status === 'completed' ? 'is-completed' : ''
+      }`}
+      aria-label={`Bingo ${size} by ${size} game`}
+    >
+      <div className="game-room-panel-heading">
+        <button
+          type="button"
+          className="game-room-back-button"
+          onClick={onBack}
+          aria-label="Back to games"
+        >
+          <ArrowLeft size={17} />
+        </button>
+        <div>
+          <span className="game-room-overline">
+            BINGO · {size}×{size}
+          </span>
+          <h2>Bingo</h2>
+        </div>
+      </div>
+
+      {game.status === 'setting_up' ? (
+        <>
+          <p className="game-room-bingo-hint">
+            {myReady
+              ? 'Your board is ready. The game starts when both players are ready.'
+              : 'Tap cells to fill numbers in order, or shuffle a random board.'}
+          </p>
+          {renderBoard(myId, myReady ? myBoard : draft, myName, !myReady)}
+          {!myReady && (
+            <div className="game-room-bingo-setup-actions">
+              <button
+                type="button"
+                className="game-room-bingo-random"
+                onClick={fillRandom}
+                disabled={busy}
+              >
+                <Sparkles size={15} /> Fill random
+              </button>
+              <button
+                type="button"
+                className="game-room-primary-button"
+                onClick={() => void submitBoard()}
+                disabled={busy || draft.some((number) => number === null)}
+              >
+                {busy ? 'Saving…' : 'Set ready'}
+                <Check size={16} />
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="game-room-bingo-turn" aria-live="polite">
+            <span>
+              {game.status === 'completed'
+                ? game.result === 'draw'
+                  ? 'Draw'
+                  : game.winnerId === myId
+                    ? 'You won'
+                    : 'You lost'
+                : isMyTurn
+                  ? 'Your turn'
+                  : 'Opponent’s turn'}
+            </span>
+            <span>
+              Last called:{' '}
+              {game.calledNumbers?.length
+                ? game.calledNumbers[game.calledNumbers.length - 1]
+                : '—'}
+            </span>
+          </div>
+          {renderBoard(myId, myBoard, 'You', game.status === 'active')}
+          {showStartNotice && (
+            <div className="game-room-bingo-start-notice" role="status">
+              You start!
+            </div>
+          )}
+          {game.status === 'completed' && (
+            <button
+              type="button"
+              className="game-room-primary-button game-room-rematch-button"
+              onClick={onRematch}
+              disabled={rematchDisabled}
+            >
+              {game.result === 'draw' ? 'Play again' : 'Rematch'}
+              <span>10</span>
+              <Coins size={15} />
+            </button>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -218,8 +532,12 @@ export function GameRoomPage({
   onOpenProfile: (userId: string) => void;
 }) {
   const [challengeModalOpen, setChallengeModalOpen] = useState(false);
+  const [gamePickerOpen, setGamePickerOpen] = useState(false);
   const [retargetId, setRetargetId] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<ChallengeVisibility>('direct');
+  const [selectedGameType, setSelectedGameType] =
+    useState<GameType>('tic-tac-toe');
+  const [bingoSize, setBingoSize] = useState<BingoSize>(5);
   const [directory, setDirectory] = useState<'friends' | 'search'>('friends');
   const [friends, setFriends] = useState<PublicUserSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -229,12 +547,16 @@ export function GameRoomPage({
   const [loadingDirectory, setLoadingDirectory] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [myChallenge, setMyChallenge] = useState<MyGame | null>(null);
+  const [showWaitingChallenge, setShowWaitingChallenge] = useState(false);
+  const [ongoingGames, setOngoingGames] = useState<MyGame[]>([]);
+  const [openingGameId, setOpeningGameId] = useState<string | null>(null);
   const [game, setGame] = useState<GameSessionView | null>(null);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [showGameResult, setShowGameResult] = useState(false);
   const shownResultGameId = useRef<string | null>(null);
-  const completedGameId =
-    game?.status === 'completed' ? game.id : null;
+  const selectedGameIdRef = useRef<string | null>(null);
+  const gamePickerRef = useRef<HTMLDivElement>(null);
+  const completedGameId = game?.status === 'completed' ? game.id : null;
 
   const refreshGames = useCallback(async () => {
     if (session.isGuest) return;
@@ -244,19 +566,26 @@ export function GameRoomPage({
         { token: session.token },
       );
       const currentChallenge = response.games.find(
-        (item) => item.status === 'pending' || item.status === 'choosing_player',
+        (item) =>
+          item.status === 'pending' || item.status === 'choosing_player',
       );
-      const activeGame = response.games.find(
-        (item) => item.status === 'active',
+      const activeGames = response.games.filter(
+        (item) => item.status === 'active' || item.status === 'setting_up',
       );
-      const completedGame = currentChallenge
-        ? undefined
-        : response.games.find((item) => item.status === 'completed');
-      const visibleGame = activeGame ?? completedGame;
+      const selectedGame = selectedGameIdRef.current
+        ? response.games.find(
+            (item) =>
+              item.id === selectedGameIdRef.current &&
+              (item.status === 'active' ||
+                item.status === 'setting_up' ||
+                item.status === 'completed'),
+          )
+        : undefined;
       setMyChallenge(currentChallenge ?? null);
-      if (visibleGame) {
+      setOngoingGames(activeGames);
+      if (selectedGame) {
         const sessionResponse = await apiRequest<{ game: GameSessionView }>(
-          `/api/games/sessions/${visibleGame.id}`,
+          `/api/games/sessions/${selectedGame.id}`,
           { token: session.token },
         );
         setGame(sessionResponse.game);
@@ -264,19 +593,45 @@ export function GameRoomPage({
         setGame(null);
       }
     } catch (error) {
-      onNotify(error instanceof Error ? error.message : 'Could not load your games');
+      onNotify(
+        error instanceof Error ? error.message : 'Could not load your games',
+      );
     }
   }, [onNotify, session.isGuest, session.token]);
+
+  async function openOngoingGame(match: MyGame) {
+    if (openingGameId) return;
+    setOpeningGameId(match.id);
+    selectedGameIdRef.current = match.id;
+    try {
+      const response = await apiRequest<{ game: GameSessionView }>(
+        `/api/games/sessions/${match.id}`,
+        { token: session.token },
+      );
+      setGame(response.game);
+    } catch (error) {
+      selectedGameIdRef.current = null;
+      onNotify(
+        error instanceof Error ? error.message : 'Could not open this game',
+      );
+      await refreshGames();
+    } finally {
+      setOpeningGameId(null);
+    }
+  }
+
+  function closeGameView() {
+    selectedGameIdRef.current = null;
+    setGame(null);
+    setShowGameResult(false);
+  }
 
   useEffect(() => {
     void refreshGames();
   }, [refreshGames]);
 
   useEffect(() => {
-    if (
-      !completedGameId ||
-      shownResultGameId.current === completedGameId
-    ) {
+    if (!completedGameId || shownResultGameId.current === completedGameId) {
       return;
     }
 
@@ -313,7 +668,8 @@ export function GameRoomPage({
   }, [refreshGames, socket]);
 
   useEffect(() => {
-    if (!challengeModalOpen || visibility !== 'direct' || session.isGuest) return;
+    if (!challengeModalOpen || visibility !== 'direct' || session.isGuest)
+      return;
     let active = true;
     setLoadingDirectory(true);
     if (directory === 'friends') {
@@ -374,8 +730,26 @@ export function GameRoomPage({
     visibility,
   ]);
 
-  function openChallengeModal(challengeId: string | null = null) {
+  useEffect(() => {
+    if (!gamePickerOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (!gamePickerRef.current?.contains(event.target as Node)) {
+        setGamePickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
+  }, [gamePickerOpen]);
+
+  function openChallengeModal(
+    challengeId: string | null = null,
+    gameType: GameType = 'tic-tac-toe',
+  ) {
     setRetargetId(challengeId);
+    setSelectedGameType(
+      challengeId && myChallenge ? myChallenge.gameType : gameType,
+    );
+    setBingoSize(challengeId && myChallenge ? (myChallenge.bingoSize ?? 5) : 5);
     setVisibility('direct');
     setDirectory('friends');
     setSelectedPlayer(null);
@@ -406,7 +780,8 @@ export function GameRoomPage({
           method: 'POST',
           token: session.token,
           body: {
-            gameType: 'tic-tac-toe',
+            gameType: selectedGameType,
+            ...(selectedGameType === 'bingo' ? { bingoSize } : {}),
             visibility: nextVisibility,
             ...(targetId ? { targetId } : {}),
           },
@@ -414,6 +789,7 @@ export function GameRoomPage({
         onGoldChange(response.user.gold);
       }
       setChallengeModalOpen(false);
+      setShowWaitingChallenge(true);
       setSelectedPlayer(null);
       onNotify(
         retargetId
@@ -422,7 +798,9 @@ export function GameRoomPage({
       );
       await refreshGames();
     } catch (error) {
-      onNotify(error instanceof Error ? error.message : 'Could not send challenge');
+      onNotify(
+        error instanceof Error ? error.message : 'Could not send challenge',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -440,9 +818,12 @@ export function GameRoomPage({
       });
       onGoldChange(response.user.gold);
       setMyChallenge(null);
+      setShowWaitingChallenge(false);
       onNotify('Challenge cancelled. Your 10 Gold was refunded.');
     } catch (error) {
-      onNotify(error instanceof Error ? error.message : 'Could not cancel challenge');
+      onNotify(
+        error instanceof Error ? error.message : 'Could not cancel challenge',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -458,7 +839,9 @@ export function GameRoomPage({
       );
       setGame(response.game);
     } catch (error) {
-      onNotify(error instanceof Error ? error.message : 'Could not play that move');
+      onNotify(
+        error instanceof Error ? error.message : 'Could not play that move',
+      );
       await refreshGames();
     } finally {
       setSubmitting(false);
@@ -467,7 +850,9 @@ export function GameRoomPage({
 
   async function startRematch() {
     if (!game || game.status !== 'completed' || submitting) return;
-    const opponent = game.players.find((player) => player.id !== session.user.id);
+    const opponent = game.players.find(
+      (player) => player.id !== session.user.id,
+    );
     if (!opponent) {
       onNotify('Could not find the other player for a rematch.');
       return;
@@ -485,18 +870,26 @@ export function GameRoomPage({
           method: 'POST',
           token: session.token,
           body: {
-            gameType: 'tic-tac-toe',
+            gameType: game.gameType,
+            ...(game.gameType === 'bingo'
+              ? { bingoSize: game.bingoSize ?? 5 }
+              : {}),
             visibility: 'direct',
             targetId: opponent.id,
           },
         },
       );
       onGoldChange(response.user.gold);
+      selectedGameIdRef.current = null;
       setGame(null);
-      onNotify(`Rematch challenge sent to ${opponent.username}. 10 Gold charged to you.`);
+      onNotify(
+        `Rematch challenge sent to ${opponent.username}. 10 Gold charged to you.`,
+      );
       await refreshGames();
     } catch (error) {
-      onNotify(error instanceof Error ? error.message : 'Could not start rematch');
+      onNotify(
+        error instanceof Error ? error.message : 'Could not start rematch',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -507,7 +900,8 @@ export function GameRoomPage({
       ...player,
       mark: index === 0 ? 'X' : 'O',
     })) ?? [];
-  const isMyTurn = game?.status === 'active' && game.currentTurnId === session.user.id;
+  const isMyTurn =
+    game?.status === 'active' && game.currentTurnId === session.user.id;
 
   if (leaderboardOpen) {
     return (
@@ -534,31 +928,58 @@ export function GameRoomPage({
             </div>
           </div>
           <div className="game-room-header-actions">
-            <label className="game-room-game-select">
-              <select
+            <div className="game-room-game-select" ref={gamePickerRef}>
+              <button
+                type="button"
+                className="game-room-game-select-trigger"
                 aria-label="Choose a game"
-                value=""
+                aria-haspopup="menu"
+                aria-expanded={gamePickerOpen}
                 disabled={
                   session.isGuest ||
                   game?.status === 'active' ||
+                  game?.status === 'setting_up' ||
                   Boolean(myChallenge)
                 }
-                onChange={(event) => {
-                  if (event.currentTarget.value === 'tic-tac-toe') {
-                    openChallengeModal();
-                  }
-                }}
+                onClick={() => setGamePickerOpen((open) => !open)}
               >
-                <option value="" disabled>
-                  Choose game
-                </option>
-                <option value="tic-tac-toe">Tic-Tac-Toe</option>
-                <option value="bingo" disabled>
-                  Bingo · coming soon
-                </option>
-              </select>
-              <ChevronDown size={15} aria-hidden="true" />
-            </label>
+                <Gamepad2 size={16} aria-hidden="true" />
+                <span>Choose game</span>
+                <ChevronDown
+                  className={gamePickerOpen ? 'is-open' : ''}
+                  size={15}
+                  aria-hidden="true"
+                />
+              </button>
+              {gamePickerOpen && (
+                <div className="game-room-game-menu" role="menu">
+                  {(
+                    [
+                      ['tic-tac-toe', 'Tic-Tac-Toe'],
+                      ['bingo', 'Bingo'],
+                    ] as const
+                  ).map(([type, label]) => (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      key={type}
+                      onClick={() => {
+                        setGamePickerOpen(false);
+                        openChallengeModal(null, type);
+                      }}
+                    >
+                      {type === 'bingo' ? (
+                        <Ticket size={17} />
+                      ) : (
+                        <Gamepad2 size={17} />
+                      )}
+                      <span>{label}</span>
+                      <ArrowRight size={14} />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <span className="game-room-gold" title="Your Gold balance">
               <Coins size={16} />
               {session.user.gold.toLocaleString()}
@@ -574,87 +995,196 @@ export function GameRoomPage({
           </div>
         </header>
 
-        {game ? (
-          <section
-            className={`game-room-board-panel ${
-              game.status === 'completed' ? 'is-completed' : ''
-            }`}
-            aria-label="Tic-Tac-Toe game"
-          >
-            <div className="game-room-panel-heading">
-              <button
-                type="button"
-                className="game-room-back-button"
-                onClick={() => setGame(null)}
-                aria-label="Back to games"
-              >
-                <ArrowLeft size={17} />
-              </button>
-              <div>
-                <span className="game-room-overline">TIC-TAC-TOE</span>
-                <h2>
-                  {game.status === 'completed'
-                    ? game.result === 'draw'
-                      ? 'It’s a draw!'
-                      : game.winnerId === session.user.id
-                        ? 'You win!'
-                        : 'You lost — better luck next time!'
-                    : isMyTurn
-                      ? 'Your turn'
-                      : 'Waiting for your turn'}
-                </h2>
-              </div>
+        {(ongoingGames.length > 0 || myChallenge) && (
+          <section className="game-room-ongoing" aria-label="Ongoing matches">
+            <div className="game-room-ongoing-heading">
+              <span className="game-room-live-dot" />
+              <strong>Ongoing matches</strong>
             </div>
-            <div className="game-room-player-row">
-              {playerList.map((player) => (
-                <div className="game-room-player" key={player.id}>
-                  <UserAvatar
-                    src={player.avatarUrl}
-                    name={player.username}
-                    role={player.role}
-                    size={38}
-                  />
-                  <span>{player.id === session.user.id ? 'You' : player.username}</span>
-                  <b className={`game-room-mark game-room-mark-${player.mark.toLowerCase()}`}>
-                    {player.mark}
-                  </b>
-                </div>
-              ))}
-            </div>
-            <div className="game-room-board" role="grid" aria-label="Tic-Tac-Toe board">
-              {game.board.map((mark, index) => (
+            <div className="game-room-ongoing-list">
+              {myChallenge && (
                 <button
                   type="button"
-                  role="gridcell"
-                  key={index}
-                  className={`game-room-cell ${mark ? `is-${mark.toLowerCase()}` : ''}`}
-                  disabled={!isMyTurn || mark !== null || submitting}
-                  aria-label={`Square ${index + 1}${mark ? `, ${mark}` : ''}`}
-                  onClick={() => void playMove(index)}
+                  className="game-room-ongoing-match"
+                  onClick={() => {
+                    closeGameView();
+                    setShowWaitingChallenge(true);
+                  }}
+                  disabled={openingGameId !== null}
                 >
-                  {mark}
+                  <span className="game-room-ongoing-icon">
+                    {myChallenge.gameType === 'bingo' ? (
+                      <Ticket size={17} />
+                    ) : (
+                      <Gamepad2 size={17} />
+                    )}
+                  </span>
+                  <span className="game-room-ongoing-copy">
+                    <strong>
+                      {myChallenge.gameType === 'bingo'
+                        ? `Bingo ${myChallenge.bingoSize ?? 5}×${myChallenge.bingoSize ?? 5}`
+                        : 'Tic-Tac-Toe'}
+                    </strong>
+                    <small>
+                      {myChallenge.opponentUsername
+                        ? `vs ${myChallenge.opponentUsername}`
+                        : 'Open challenge'}
+                    </small>
+                  </span>
+                  <span className="game-room-ongoing-state">
+                    {myChallenge.status === 'choosing_player'
+                      ? 'Choose player'
+                      : 'Waiting'}
+                  </span>
+                  <ArrowRight size={15} aria-hidden="true" />
                 </button>
-              ))}
+              )}
+              {ongoingGames.map((match) => {
+                const gameName =
+                  match.gameType === 'bingo'
+                    ? `Bingo ${match.bingoSize ?? 5}×${match.bingoSize ?? 5}`
+                    : 'Tic-Tac-Toe';
+                const state =
+                  match.status === 'setting_up'
+                    ? 'Setting up'
+                    : match.currentTurnId === session.user.id
+                      ? 'Your turn'
+                      : 'In progress';
+                return (
+                  <button
+                    type="button"
+                    className={`game-room-ongoing-match ${game?.id === match.id ? 'is-open' : ''}`}
+                    key={match.id}
+                    onClick={() => void openOngoingGame(match)}
+                    disabled={openingGameId !== null}
+                  >
+                    <span className="game-room-ongoing-icon">
+                      {match.gameType === 'bingo' ? (
+                        <Ticket size={17} />
+                      ) : (
+                        <Gamepad2 size={17} />
+                      )}
+                    </span>
+                    <span className="game-room-ongoing-copy">
+                      <strong>{gameName}</strong>
+                      <small>
+                        {match.opponentUsername
+                          ? `vs ${match.opponentUsername}`
+                          : 'Waiting for a player'}
+                      </small>
+                    </span>
+                    <span className="game-room-ongoing-state">
+                      {openingGameId === match.id ? 'Opening…' : state}
+                    </span>
+                    <ArrowRight size={15} aria-hidden="true" />
+                  </button>
+                );
+              })}
             </div>
-            {game.status === 'completed' && (
-              <button
-                type="button"
-                className="game-room-primary-button game-room-rematch-button"
-                onClick={() => void startRematch()}
-                disabled={submitting}
-                aria-label={
-                  game.result === 'draw'
-                    ? 'Play again for 10 Gold'
-                    : 'Rematch for 10 Gold'
-                }
-              >
-                {game.result === 'draw' ? 'Play again' : 'Rematch'}
-                <span>10</span>
-                <Coins size={15} />
-              </button>
-            )}
           </section>
-        ) : myChallenge ? (
+        )}
+
+        {game ? (
+          game.gameType === 'bingo' ? (
+            <BingoGamePanel
+              game={game}
+              session={session}
+              onNotify={onNotify}
+              onUpdated={setGame}
+              onBack={closeGameView}
+              onRematch={() => void startRematch()}
+              rematchDisabled={submitting}
+            />
+          ) : (
+            <section
+              className={`game-room-board-panel ${
+                game.status === 'completed' ? 'is-completed' : ''
+              }`}
+              aria-label="Tic-Tac-Toe game"
+            >
+              <div className="game-room-panel-heading">
+                <button
+                  type="button"
+                  className="game-room-back-button"
+                  onClick={closeGameView}
+                  aria-label="Back to games"
+                >
+                  <ArrowLeft size={17} />
+                </button>
+                <div>
+                  <span className="game-room-overline">TIC-TAC-TOE</span>
+                  <h2>
+                    {game.status === 'completed'
+                      ? game.result === 'draw'
+                        ? 'It’s a draw!'
+                        : game.winnerId === session.user.id
+                          ? 'You win!'
+                          : 'You lost — better luck next time!'
+                      : isMyTurn
+                        ? 'Your turn'
+                        : 'Waiting for your turn'}
+                  </h2>
+                </div>
+              </div>
+              <div className="game-room-player-row">
+                {playerList.map((player) => (
+                  <div className="game-room-player" key={player.id}>
+                    <UserAvatar
+                      src={player.avatarUrl}
+                      name={player.username}
+                      role={player.role}
+                      size={38}
+                    />
+                    <span>
+                      {player.id === session.user.id ? 'You' : player.username}
+                    </span>
+                    <b
+                      className={`game-room-mark game-room-mark-${player.mark.toLowerCase()}`}
+                    >
+                      {player.mark}
+                    </b>
+                  </div>
+                ))}
+              </div>
+              <div
+                className="game-room-board"
+                role="grid"
+                aria-label="Tic-Tac-Toe board"
+              >
+                {game.board.map((mark, index) => (
+                  <button
+                    type="button"
+                    role="gridcell"
+                    key={index}
+                    className={`game-room-cell ${mark ? `is-${mark.toLowerCase()}` : ''}`}
+                    disabled={!isMyTurn || mark !== null || submitting}
+                    aria-label={`Square ${index + 1}${mark ? `, ${mark}` : ''}`}
+                    onClick={() => void playMove(index)}
+                  >
+                    {mark}
+                  </button>
+                ))}
+              </div>
+              {game.status === 'completed' && (
+                <button
+                  type="button"
+                  className="game-room-primary-button game-room-rematch-button"
+                  onClick={() => void startRematch()}
+                  disabled={submitting}
+                  aria-label={
+                    game.result === 'draw'
+                      ? 'Play again for 10 Gold'
+                      : 'Rematch for 10 Gold'
+                  }
+                >
+                  {game.result === 'draw' ? 'Play again' : 'Rematch'}
+                  <span>10</span>
+                  <Coins size={15} />
+                </button>
+              )}
+            </section>
+          )
+        ) : myChallenge && showWaitingChallenge ? (
           <section className="game-room-waiting-panel">
             <div className="game-room-waiting-icon">
               {myChallenge.status === 'choosing_player' ? (
@@ -664,7 +1194,12 @@ export function GameRoomPage({
               )}
             </div>
             <div className="game-room-waiting-copy">
-              <span className="game-room-overline">TIC-TAC-TOE</span>
+              <span className="game-room-overline">
+                {myChallenge.gameType === 'bingo' ? 'BINGO' : 'TIC-TAC-TOE'}
+                {myChallenge.gameType === 'bingo' && myChallenge.bingoSize
+                  ? ` · ${myChallenge.bingoSize}×${myChallenge.bingoSize}`
+                  : ''}
+              </span>
               <h2>
                 {myChallenge.status === 'choosing_player'
                   ? 'Pick someone else'
@@ -729,9 +1264,13 @@ export function GameRoomPage({
                 <button
                   type="button"
                   className="game-room-primary-button"
-                  onClick={() => openChallengeModal()}
-                  disabled={session.isGuest}
-                  title={session.isGuest ? 'Sign in to play' : 'Create a challenge for 10 Gold'}
+                  onClick={() => openChallengeModal(null, 'tic-tac-toe')}
+                  disabled={session.isGuest || Boolean(myChallenge)}
+                  title={
+                    session.isGuest
+                      ? 'Sign in to play'
+                      : 'Create a challenge for 10 Gold'
+                  }
                 >
                   Play <ArrowRight size={16} />
                 </button>
@@ -742,17 +1281,33 @@ export function GameRoomPage({
                 <div className="game-room-card-icon">
                   <Ticket size={25} />
                 </div>
-                <span className="game-room-card-badge">Coming soon</span>
+                <span className="game-room-card-badge">2 players</span>
               </div>
               <div className="game-room-card-copy">
                 <h2>Bingo</h2>
-                <p>Lucky lines are on their way.</p>
+                <p>Choose your numbers. Complete your letters.</p>
               </div>
               <div className="game-room-card-footer">
-                <span className="game-room-card-note">
-                  New game on the way
+                <span className="game-room-card-price">
+                  <Coins size={16} />
+                  <span>
+                    10 Gold
+                    <small>per game</small>
+                  </span>
                 </span>
-                <span className="game-room-coming-soon">Soon</span>
+                <button
+                  type="button"
+                  className="game-room-primary-button"
+                  onClick={() => openChallengeModal(null, 'bingo')}
+                  disabled={session.isGuest || Boolean(myChallenge)}
+                  title={
+                    session.isGuest
+                      ? 'Sign in to play'
+                      : 'Create a Bingo challenge for 10 Gold'
+                  }
+                >
+                  Play <ArrowRight size={16} />
+                </button>
               </div>
             </article>
           </section>
@@ -861,16 +1416,54 @@ export function GameRoomPage({
                   <Sparkles size={15} /> Open challenge
                 </button>
               </div>
+              {selectedGameType === 'bingo' && (
+                <div className="game-room-bingo-size-select">
+                  <span>Bingo board</span>
+                  <div
+                    className="game-room-bingo-size-options"
+                    role="radiogroup"
+                    aria-label="Bingo board size"
+                  >
+                    {(
+                      [
+                        [5, '5×5', 'BINGO'],
+                        [8, '8×8', 'BINGOOMG'],
+                      ] as const
+                    ).map(([size, label, letters]) => (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={bingoSize === size}
+                        className={`game-room-bingo-size-option ${
+                          bingoSize === size ? 'is-selected' : ''
+                        }`}
+                        disabled={Boolean(retargetId)}
+                        key={size}
+                        onClick={() => setBingoSize(size)}
+                      >
+                        <strong>{label}</strong>
+                        <small>{letters}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {visibility === 'open' ? (
                 <div className="game-room-open-challenge">
-                  <p>Anyone available can accept. First to join gets the game.</p>
+                  <p>
+                    Anyone available can accept. First to join gets the game.
+                  </p>
                   <button
                     type="button"
                     className="game-room-primary-button"
                     onClick={() => void createChallenge('open')}
                     disabled={submitting}
                   >
-                    {submitting ? 'Sending…' : retargetId ? 'Open challenge' : 'Challenge everyone'}
+                    {submitting
+                      ? 'Sending…'
+                      : retargetId
+                        ? 'Open challenge'
+                        : 'Challenge everyone'}
                   </button>
                 </div>
               ) : (
@@ -907,11 +1500,13 @@ export function GameRoomPage({
                       <div className="game-room-list-empty">
                         <LoaderCircle size={19} className="game-spinner" />
                       </div>
-                    ) : directory === 'search' && searchQuery.trim().length < 2 ? (
+                    ) : directory === 'search' &&
+                      searchQuery.trim().length < 2 ? (
                       <div className="game-room-list-empty">
                         Search with at least 2 characters.
                       </div>
-                    ) : (directory === 'friends' ? friends : searchResults).length === 0 ? (
+                    ) : (directory === 'friends' ? friends : searchResults)
+                        .length === 0 ? (
                       <div className="game-room-list-empty">
                         {directory === 'friends'
                           ? 'No friends yet. Search for a player instead.'
@@ -939,7 +1534,9 @@ export function GameRoomPage({
                               size={35}
                             />
                             <span>{displayName(user)}</span>
-                            {selectedPlayer?.id === user.id && <Check size={17} />}
+                            {selectedPlayer?.id === user.id && (
+                              <Check size={17} />
+                            )}
                           </button>
                         ))
                     )}
@@ -966,7 +1563,6 @@ export function GameRoomPage({
             </section>
           </div>
         )}
-
       </section>
     </div>
   );
