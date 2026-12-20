@@ -2226,16 +2226,18 @@ export function PublicChatView({
                     )}
                   </button>
                 )}
-                <VoiceMessageRecorder
-                  disabled={
-                    sending ||
-                    isMuted ||
-                    mediaFiles.length + uploadedMedia.length >=
-                      MAX_MEDIA_ATTACHMENTS
-                  }
-                  onRecordingComplete={handleVoiceMessageRecorded}
-                  onError={(message) => onNotify(message, 'error')}
-                />
+                {session.user.role !== 'OWNER' && (
+                  <VoiceMessageRecorder
+                    disabled={
+                      sending ||
+                      isMuted ||
+                      mediaFiles.length + uploadedMedia.length >=
+                        MAX_MEDIA_ATTACHMENTS
+                    }
+                    onRecordingComplete={handleVoiceMessageRecorded}
+                    onError={(message) => onNotify(message, 'error')}
+                  />
+                )}
                 <button
                   type="button"
                   className="btn-primary composer-send-btn"

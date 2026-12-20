@@ -127,7 +127,8 @@ interface LeaderboardRow {
 }
 
 type GameLeaderboardCategory = 'overall' | 'tic-tac-toe' | 'bingo';
-type LeaderboardViewCategory = LeaderboardCategory | Exclude<GameLeaderboardCategory, 'overall'>;
+type LeaderboardViewCategory =
+  LeaderboardCategory | Exclude<GameLeaderboardCategory, 'overall'>;
 type GameLeaderboardMetric = 'wins' | 'points';
 
 const GAME_CATEGORIES: Array<{
@@ -178,24 +179,45 @@ export function LeaderboardsView({
     if (rulesOpen) return;
     setLoadError('');
 
-    const request =
-      mode === 'games'
-        ? apiRequest<{ entries: LeaderboardRow[] }>(
-            `/api/games/leaderboard?game=${category}&metric=${gameMetric}`,
-            { token: session.token },
-          )
-        : apiRequest<{ entries: LeaderboardRow[] }>(
-            `/api/leaderboards?category=${category}&period=${period}`,
-          );
-    request
-      .then((res) => {
-        setEntries(res.entries);
-      })
-      .catch((error: unknown) => {
-        setLoadError(
-          error instanceof Error ? error.message : 'Could not load leaderboard',
-        );
-      });
+    let disposed = false;
+    const loadEntries = () => {
+      const request =
+        mode === 'games'
+          ? apiRequest<{ entries: LeaderboardRow[] }>(
+              `/api/games/leaderboard?game=${category}&metric=${gameMetric}`,
+              { token: session.token },
+            )
+          : apiRequest<{ entries: LeaderboardRow[] }>(
+              `/api/leaderboards?category=${category}&period=${period}`,
+            );
+      request
+        .then((res) => {
+          if (!disposed) setEntries(res.entries);
+        })
+        .catch((error: unknown) => {
+          if (!disposed) {
+            setLoadError(
+              error instanceof Error
+                ? error.message
+                : 'Could not load leaderboard',
+            );
+          }
+        });
+    };
+    const refreshOnVisible = () => {
+      if (document.visibilityState === 'visible') loadEntries();
+    };
+
+    loadEntries();
+    const interval = window.setInterval(loadEntries, 10_000);
+    document.addEventListener('visibilitychange', refreshOnVisible);
+    window.addEventListener('focus', loadEntries);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshOnVisible);
+      window.removeEventListener('focus', loadEntries);
+    };
   }, [category, gameMetric, mode, period, rulesOpen, session.token]);
 
   const categoryOptions = mode === 'games' ? GAME_CATEGORIES : CATEGORIES;
@@ -208,13 +230,14 @@ export function LeaderboardsView({
       : activeCategory.metricLabel;
   const podium = entries.slice(0, 3);
   const remainingEntries = entries.slice(3);
-  const scoreUnit = mode === 'games'
-    ? ''
-    : category === 'overall' || category === 'ranked'
-      ? 'pts'
-      : category === 'xp'
-        ? 'XP'
-        : '';
+  const scoreUnit =
+    mode === 'games'
+      ? ''
+      : category === 'overall' || category === 'ranked'
+        ? 'pts'
+        : category === 'xp'
+          ? 'XP'
+          : '';
   const categoryRule =
     mode === 'games'
       ? 'Wins and points are based on completed matches. A win is worth 3 points and each player receives 1 point for a draw.'

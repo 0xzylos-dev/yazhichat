@@ -36,6 +36,9 @@ export function FmRadioPanel({
   const [playbackError, setPlaybackError] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [editingStation, setEditingStation] = useState(false);
+  const [streamRevision, setStreamRevision] = useState(0);
+  const hasStartedPlaybackRef = useRef(false);
+  const resyncingRef = useRef(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
 
@@ -80,6 +83,28 @@ export function FmRadioPanel({
     };
   }, [open, onClose, session.token]);
 
+  useEffect(() => {
+    if (open) return;
+    audioRef.current?.pause();
+    hasStartedPlaybackRef.current = false;
+    resyncingRef.current = false;
+    setIsPlaying(false);
+  }, [open]);
+
+  useEffect(() => {
+    if (streamRevision === 0 || !open || !station.streamUrl) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+    resyncingRef.current = true;
+    void audio.play().catch(() => {
+      resyncingRef.current = false;
+      setIsPlaying(false);
+      setPlaybackError(
+        'This stream could not be refreshed. Check the station stream URL and try again.',
+      );
+    });
+  }, [open, station.streamUrl, streamRevision]);
+
   async function saveStation(next: {
     streamUrl: string;
     title: string;
@@ -101,6 +126,9 @@ export function FmRadioPanel({
       setTitle(response.station.title);
       setArtist(response.station.artist);
       setEditingStation(false);
+      hasStartedPlaybackRef.current = false;
+      resyncingRef.current = false;
+      setStreamRevision(0);
       onNotify(
         response.station.streamUrl
           ? 'FM station updated. Members can open FM and listen.'
@@ -164,13 +192,18 @@ export function FmRadioPanel({
             <audio
               ref={audioRef}
               preload="none"
+              key={`${station.streamUrl}:${streamRevision}`}
               src={station.streamUrl}
               aria-label={`FM stream: ${station.title || 'Yazhi FM'}`}
               onPlay={() => {
+                hasStartedPlaybackRef.current = true;
+                resyncingRef.current = false;
                 setIsPlaying(true);
                 setPlaybackError('');
               }}
-              onPause={() => setIsPlaying(false)}
+              onPause={() => {
+                if (!resyncingRef.current) setIsPlaying(false);
+              }}
               onError={() => {
                 setIsPlaying(false);
                 setPlaybackError(
@@ -271,11 +304,17 @@ export function FmRadioPanel({
                       const audio = audioRef.current;
                       if (!audio) return;
                       if (audio.paused) {
-                        void audio.play().catch(() => {
-                          setPlaybackError(
-                            'This stream could not be played. Check the station stream URL and try again.',
-                          );
-                        });
+                        if (hasStartedPlaybackRef.current) {
+                          resyncingRef.current = true;
+                          setIsPlaying(false);
+                          setStreamRevision((revision) => revision + 1);
+                        } else {
+                          void audio.play().catch(() => {
+                            setPlaybackError(
+                              'This stream could not be played. Check the station stream URL and try again.',
+                            );
+                          });
+                        }
                       } else {
                         audio.pause();
                       }

@@ -109,7 +109,7 @@ const GUEST_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_CACHED_GUEST_SESSIONS = 10_000;
 const UTC_DAY_MS = 24 * 60 * 60 * 1000;
 const DATASTORE_SCHEMA_VERSION = 2;
-const LEADERBOARD_CACHE_TTL_MS = 15_000;
+const LEADERBOARD_CACHE_TTL_MS = 5_000;
 const WRITE_BEHIND_FLUSH_MS = 1_000;
 const WRITE_BEHIND_MAX_BATCH = 50;
 const PM_PERSISTENCE_MAX_QUEUE = 2_000;
@@ -195,6 +195,18 @@ function getUtcMonthStart(dateKey: string): string {
 function getUtcMonthEnd(dateKey: string): string {
   const [year, month] = dateKey.split('-').map(Number);
   return getUtcDateKey(new Date(Date.UTC(year!, month!, 0)));
+}
+
+function getDateKeyInTimeZone(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) =>
+    parts.find((item) => item.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function roundRankedScore(score: number): number {
@@ -326,37 +338,42 @@ function getStreakLeaderboardMetrics(
   period: LeaderboardPeriod,
   referenceDate: Date,
 ): { longestStreak: number; currentStreak: number } {
-  const today = referenceDate.toISOString().slice(0, 10);
-  const todayStart = Date.parse(`${today}T00:00:00.000Z`);
-  const yesterday = new Date(todayStart - UTC_DAY_MS)
-    .toISOString()
-    .slice(0, 10);
-  const checkinDates = (user.dailyCheckinDates ?? []).filter(
-    (date) => isUtcDateKey(date) && date <= today,
+  const today = getDateKeyInTimeZone(referenceDate, 'Asia/Kolkata');
+  const yesterday = addUtcDays(today, -1);
+  const checkinDates = new Set(
+    (user.dailyCheckinDates ?? []).filter((date) => isUtcDateKey(date)),
   );
+  if (user.dailyCheckinDate && isUtcDateKey(user.dailyCheckinDate)) {
+    checkinDates.add(user.dailyCheckinDate);
+  }
   let periodStart: string | undefined;
 
   if (period === 'weekly') {
-    const weekStart = new Date(todayStart);
-    weekStart.setUTCDate(
-      weekStart.getUTCDate() - ((weekStart.getUTCDay() + 6) % 7),
-    );
-    periodStart = weekStart.toISOString().slice(0, 10);
+    periodStart = getUtcWeekStart(today);
   } else if (period === 'monthly') {
-    periodStart = new Date(
-      Date.UTC(referenceDate.getUTCFullYear(), referenceDate.getUTCMonth(), 1),
-    )
-      .toISOString()
-      .slice(0, 10);
+    periodStart = getUtcMonthStart(today);
   }
 
   const periodDates =
     periodStart === undefined
-      ? checkinDates
-      : checkinDates.filter((date) => date >= periodStart);
+      ? [...checkinDates].filter((date) => date <= today)
+      : [...checkinDates].filter(
+          (date) => date >= periodStart && date <= today,
+        );
+
+  let longestStreak = getLongestConsecutiveDays(periodDates);
+  if (
+    longestStreak === 0 &&
+    user.dailyCheckinDate &&
+    user.streakDays > 0 &&
+    (!periodStart || user.dailyCheckinDate >= periodStart) &&
+    user.dailyCheckinDate <= today
+  ) {
+    longestStreak = Math.max(0, user.streakDays);
+  }
 
   return {
-    longestStreak: getLongestConsecutiveDays(periodDates),
+    longestStreak,
     currentStreak:
       user.dailyCheckinDate === today || user.dailyCheckinDate === yesterday
         ? Math.max(0, user.streakDays)
@@ -4782,7 +4799,8 @@ export class DataStore {
       );
     }
 
-    const clearedAt = (await this.getConversationOnDemand(conversationId))?.clearedBefore[userId];
+    const clearedAt = (await this.getConversationOnDemand(conversationId))
+      ?.clearedBefore[userId];
     const doc = await PrivateMessageModel.findOne({
       _id: messageId,
       conversationId,
@@ -5494,14 +5512,18 @@ export class DataStore {
 
   async getTotalUnreadPmCountOnDemand(userId: string): Promise<number> {
     if (this.mode !== 'mongodb') return this.getTotalUnreadPmCount(userId);
-    const cachedConversationIds = [...(this.conversationIdsByUser.get(userId) ?? [])];
+    const cachedConversationIds = [
+      ...(this.conversationIdsByUser.get(userId) ?? []),
+    ];
     const activeGuestIds = [...this.guestSessions.entries()]
       .filter(([, guest]) => guest.expiresAt > Date.now())
       .map(([id]) => id);
     const [result] = await PrivateConversationModel.aggregate<{
       total: number;
     }>([
-      { $match: { participants: userId, _id: { $nin: cachedConversationIds } } },
+      {
+        $match: { participants: userId, _id: { $nin: cachedConversationIds } },
+      },
       {
         $project: {
           peerId: {
@@ -6403,6 +6425,33 @@ export class DataStore {
     }
 
     const factor = period === 'weekly' ? 0.22 : period === 'monthly' ? 0.55 : 1;
+    const referenceDateKey = getUtcDateKey(referenceDate);
+    const periodStart =
+      period === 'weekly'
+        ? getUtcWeekStart(referenceDateKey)
+        : period === 'monthly'
+          ? getUtcMonthStart(referenceDateKey)
+          : undefined;
+    const periodActivityTotal =
+      periodStart === undefined
+        ? undefined
+        : (
+            userId: string,
+            field: 'validPublicMessages' | 'xpMessages',
+          ): number | undefined => {
+            const activities = this.getRankedActivitiesForRange(
+              userId,
+              periodStart,
+              referenceDateKey,
+            );
+            if (activities.length === 0) return undefined;
+            return this.getRankedActivitySum(
+              userId,
+              periodStart,
+              referenceDateKey,
+              field,
+            );
+          };
     const streakMetrics = new Map<
       string,
       ReturnType<typeof getStreakLeaderboardMetrics>
@@ -6422,14 +6471,21 @@ export class DataStore {
           return u.likesReceived;
         case 'gifts':
           return this.giftsReceivedByUser.get(u.id) ?? 0;
-        case 'xp':
-          return u.experiencePoints ?? u.validMessages;
         case 'gold':
           return u.gold;
         case 'level':
           return getLevelProgress(u.experiencePoints ?? u.validMessages).level;
+        case 'xp':
+          return (
+            periodActivityTotal?.(u.id, 'xpMessages') ??
+            u.experiencePoints ??
+            u.validMessages
+          );
         case 'chatters':
-          return u.validMessages;
+          return (
+            periodActivityTotal?.(u.id, 'validPublicMessages') ??
+            u.validMessages
+          );
         case 'streak':
           return streakMetrics.get(u.id)?.longestStreak ?? 0;
         default:
@@ -6447,7 +6503,15 @@ export class DataStore {
           category === 'gold' ||
           category === 'level'
             ? base
-            : Math.max(0, Math.round(base * factor));
+            : category === 'xp' && periodActivityTotal
+              ? Math.max(0, Math.round(base * factor))
+              : category === 'chatters' && periodActivityTotal
+                ? Math.max(0, Math.round(base * factor))
+                : category === 'xp'
+                  ? base
+                  : category === 'chatters'
+                    ? base
+                    : Math.max(0, Math.round(base * factor));
         return {
           user: toPublicUser(u),
           score: periodScore,

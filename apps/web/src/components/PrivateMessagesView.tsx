@@ -2398,15 +2398,17 @@ export function PrivateMessagesView({
                           )}
                         />
                       )}
-                    <VoiceMessageRecorder
-                      disabled={
-                        sending ||
-                        isMuted ||
-                        Boolean(pendingMedia || uploadedMedia)
-                      }
-                      onRecordingComplete={handleVoiceMessageRecorded}
-                      onError={(message) => onNotify(message, 'error')}
-                    />
+                    {session.user.role !== 'OWNER' && (
+                      <VoiceMessageRecorder
+                        disabled={
+                          sending ||
+                          isMuted ||
+                          Boolean(pendingMedia || uploadedMedia)
+                        }
+                        onRecordingComplete={handleVoiceMessageRecorded}
+                        onError={(message) => onNotify(message, 'error')}
+                      />
+                    )}
                     <button
                       type="button"
                       className="btn-primary composer-send-btn"

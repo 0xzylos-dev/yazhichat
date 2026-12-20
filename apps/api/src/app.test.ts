@@ -2631,9 +2631,11 @@ describe('YazhiChat API architecture & permissions', () => {
         referenceDate,
       );
 
-      expect(weekly.find((entry) => entry.user.id === owner.id)?.score).toBe(6);
+      expect(weekly.find((entry) => entry.user.id === owner.id)?.score).toBe(
+        5.2,
+      );
       expect(monthly.find((entry) => entry.user.id === owner.id)?.score).toBe(
-        9,
+        7.8,
       );
       expect(allTime.find((entry) => entry.user.id === owner.id)?.score).toBe(
         19.2,
@@ -3136,8 +3138,8 @@ describe('YazhiChat API architecture & permissions', () => {
         )
       ).find((entry) => entry.user.id === member.id);
 
-      expect(weekly).toMatchObject({ score: 2, currentStreak: 9 });
-      expect(monthly).toMatchObject({ score: 4, currentStreak: 9 });
+      expect(weekly).toMatchObject({ score: 3, currentStreak: 9 });
+      expect(monthly).toMatchObject({ score: 5, currentStreak: 9 });
       expect(allTime).toMatchObject({ score: 7, currentStreak: 9 });
     } finally {
       await dataStore.updateUser(member.id, (user) => {
