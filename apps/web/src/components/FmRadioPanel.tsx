@@ -84,14 +84,6 @@ export function FmRadioPanel({
   }, [open, onClose, session.token]);
 
   useEffect(() => {
-    if (open) return;
-    audioRef.current?.pause();
-    hasStartedPlaybackRef.current = false;
-    resyncingRef.current = false;
-    setIsPlaying(false);
-  }, [open]);
-
-  useEffect(() => {
     if (streamRevision === 0 || !open || !station.streamUrl) return;
     const audio = audioRef.current;
     if (!audio) return;
