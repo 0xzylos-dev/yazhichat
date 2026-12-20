@@ -1,11 +1,31 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
-import { createApp } from '../src/app.js';
+import { createApp, isAllowedOrigin } from '../src/app.js';
 import {
   createSeedPublicMessages,
   createSeedUsers,
 } from '../src/store/seedData.js';
+
+describe('CORS origin policy', () => {
+  const allowedOrigins = new Set([
+    'https://yazhichat.pages.dev',
+    'https://yazhichat.in',
+  ]);
+
+  it('allows both the Pages and custom domain origins', () => {
+    expect(isAllowedOrigin('https://yazhichat.pages.dev', allowedOrigins)).toBe(
+      true,
+    );
+    expect(isAllowedOrigin('https://yazhichat.in', allowedOrigins)).toBe(true);
+  });
+
+  it('rejects origins that are not configured', () => {
+    expect(isAllowedOrigin('https://other.example', allowedOrigins)).toBe(
+      false,
+    );
+  });
+});
 
 describe('avatar ring verification seed data', () => {
   it('creates users and lounge messages for each ring color group', () => {

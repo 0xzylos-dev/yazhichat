@@ -51,9 +51,17 @@ function createNoopIo(): Server {
   } as unknown as Server;
 }
 
-export function isAllowedOrigin(origin: string | undefined): boolean {
+const configuredClientOrigins = new Set([
+  config.CLIENT_ORIGIN,
+  ...config.ADDITIONAL_CLIENT_ORIGINS,
+]);
+
+export function isAllowedOrigin(
+  origin: string | undefined,
+  allowedOrigins: ReadonlySet<string> = configuredClientOrigins,
+): boolean {
   if (!origin) return true;
-  if (origin === config.CLIENT_ORIGIN) return true;
+  if (allowedOrigins.has(origin)) return true;
   if (config.NODE_ENV === 'development') {
     try {
       const parsed = new URL(origin);

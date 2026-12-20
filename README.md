@@ -100,8 +100,9 @@ pnpm build
 ## Deployment notes
 
 Deploy `apps/web` as a static Vite site (for example, Cloudflare Pages) and deploy `apps/api` to a
-Node.js host that supports long-lived WebSocket connections. Set `CLIENT_ORIGIN` to the exact
-deployed web origin, `MONGODB_URI` to the database connection string, and
+Node.js host that supports long-lived WebSocket connections. Set `CLIENT_ORIGIN` to the primary
+deployed web origin and `ADDITIONAL_CLIENT_ORIGINS` to a comma-separated list of other exact
+origins when needed. Set `MONGODB_URI` to the database connection string and
 `VITE_API_BASE_URL` to the API origin when building the web app. Configure `TRUST_PROXY_HOPS` only
 to match the trusted proxy chain provided by the selected host. For production media uploads,
 configure `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, and

@@ -8,6 +8,16 @@ const configSchema = z
       .default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
     CLIENT_ORIGIN: z.url().default('http://localhost:5173'),
+    ADDITIONAL_CLIENT_ORIGINS: z
+      .string()
+      .default('')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.url())),
     MONGODB_URI: z.string().min(1, 'MONGODB_URI must not be empty'),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
     SESSION_SECRET: z
