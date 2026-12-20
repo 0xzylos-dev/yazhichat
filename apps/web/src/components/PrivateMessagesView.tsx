@@ -2279,6 +2279,7 @@ export function PrivateMessagesView({
                             url: '',
                             provider: 'giphy',
                             providerId: gif.id,
+                            previewUrl: gif.previewUrl,
                             title: gif.title,
                             attribution: gif.attribution,
                             attributionUrl: gif.attributionUrl,

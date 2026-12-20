@@ -5555,12 +5555,14 @@ img.reply-quote-thumbnail,
 .gif-attachment img {
   display: block;
   width: 100%;
+  height: auto;
   max-height: 180px;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .chat-gif-open {
   display: block;
+  width: 100%;
   padding: 0;
   border: 0;
   background: transparent;

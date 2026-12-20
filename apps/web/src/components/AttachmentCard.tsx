@@ -37,7 +37,8 @@ export function AttachmentCard({
     attachment.kind === 'gif' &&
     attachment.provider === 'giphy' &&
     attachment.providerId
-      ? `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`
+      ? (attachment.previewUrl ??
+        `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`)
       : attachment.url;
 
   function openImage() {
@@ -159,11 +160,7 @@ export function AttachmentCard({
           onClick={openImage}
           aria-label="View GIF fullscreen"
         >
-          <img
-            src={attachment.previewUrl || imageSource}
-            alt="Shared GIF"
-            loading="lazy"
-          />
+          <img src={imageSource} alt="Shared GIF" loading="lazy" />
         </button>
         {renderImageViewer()}
         <figcaption className="giphy-message-attribution">
