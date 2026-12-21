@@ -1653,14 +1653,14 @@ export function PrivateMessagesView({
             )
           : conversations.map((conversation) => conversation.peer);
     return users
-      .filter((user) => user.role !== 'GUEST')
+      .filter((user) => !allowedUserIds || allowedUserIds.has(user.id))
       .map((user) => ({
         user,
         conversation: conversations.find(
           (conversation) => conversation.peer.id === user.id,
         ),
       }));
-  }, [allUsers, conversations, search, searchedUsers]);
+  }, [allUsers, allowedUserIds, conversations, search, searchedUsers]);
   const stickersById = useMemo(
     () => new Map(stickers.map((sticker) => [sticker.id, sticker])),
     [stickers],
@@ -1745,7 +1745,7 @@ export function PrivateMessagesView({
     const peer =
       allUsers.find((user) => user.id === userId) ??
       searchedUsers.find((user) => user.id === userId);
-    if (!peer || peer.role === 'GUEST') return;
+    if (!peer) return;
     if (inboxOnly) {
       onOpenInboxThread(userId);
       onCloseOnlineUsers();

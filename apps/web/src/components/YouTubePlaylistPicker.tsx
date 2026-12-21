@@ -138,7 +138,7 @@ export function YouTubePlaylistPicker({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void apiRequest<{ items: YouTubePlaylistItem[]; limit: number }>(
+    void apiRequest<{ items: YouTubePlaylistItem[]; limit: number | null }>(
       `/api/chat/youtube-playlist?scope=${playlistScope}`,
       { token },
     )
@@ -164,7 +164,7 @@ export function YouTubePlaylistPicker({
 
   useEffect(() => {
     let active = true;
-    void apiRequest<{ items: YouTubePlaylistItem[]; limit: number }>(
+    void apiRequest<{ items: YouTubePlaylistItem[]; limit: number | null }>(
       '/api/chat/youtube-playlist?scope=personal-favorites',
       { token },
     )
@@ -665,7 +665,7 @@ export function YouTubePlaylistPicker({
                     aria-label={`YouTube video URL ${index + 1}`}
                     maxLength={2048}
                     required
-                    disabled={disabled || saving || items.length >= 50}
+                    disabled={disabled || saving}
                   />
                   {urls.length > 1 && (
                     <button
@@ -692,12 +692,7 @@ export function YouTubePlaylistPicker({
                 onClick={() =>
                   setUrls((current) => [...current, ''])
                 }
-                disabled={
-                  disabled ||
-                  saving ||
-                  urls.length >= 50 ||
-                  items.length >= 50
-                }
+                disabled={disabled || saving}
               >
                 <Plus size={15} />
                 Add another
@@ -708,7 +703,6 @@ export function YouTubePlaylistPicker({
                 disabled={
                   disabled ||
                   saving ||
-                  items.length >= 50 ||
                   urls.every((value) => value.trim().length === 0)
                 }
               >

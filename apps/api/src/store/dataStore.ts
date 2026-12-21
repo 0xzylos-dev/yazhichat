@@ -2416,13 +2416,12 @@ export class DataStore {
   async addYouTubePlaylistEntry(
     userId: string,
     entry: YouTubePlaylistEntry,
-  ): Promise<'added' | 'exists' | 'full' | 'missing-user'> {
+  ): Promise<'added' | 'exists' | 'missing-user'> {
     const user = this.users.get(userId);
     if (!user) return 'missing-user';
     const playlist = (user.youtubePlaylist ??= []);
     if (playlist.some((item) => item.videoId === entry.videoId))
       return 'exists';
-    if (playlist.length >= 50) return 'full';
     playlist.push(entry);
     await this.persistUser(user);
     return 'added';
@@ -2482,11 +2481,10 @@ export class DataStore {
 
   async addMainLoungeYouTubePlaylistEntry(
     entry: YouTubePlaylistEntry,
-  ): Promise<'added' | 'exists' | 'full'> {
+  ): Promise<'added' | 'exists'> {
     const playlist = await this.getMainLoungeYouTubePlaylist();
     if (playlist.some((item) => item.videoId === entry.videoId))
       return 'exists';
-    if (playlist.length >= 50) return 'full';
     playlist.push(entry);
     this.mainLoungeYouTubePlaylist = playlist;
     await this.persistSingleton(

@@ -591,6 +591,18 @@ export const CHAT_TEXT_GRADIENTS: Record<string, string> = {
   sapphire: 'linear-gradient(90deg, #7dd3fc, #2563eb, #312e81)',
   spring: 'linear-gradient(90deg, #f9a8d4, #4ade80, #38bdf8)',
   tropical: 'linear-gradient(90deg, #2dd4bf, #a3e635, #facc15)',
+  obsidian: 'linear-gradient(90deg, #0f172a, #334155, #64748b)',
+  midnight: 'linear-gradient(90deg, #020617, #1e1b4b, #4338ca)',
+  crimson: 'linear-gradient(90deg, #450a0a, #991b1b, #ef4444)',
+  abyss: 'linear-gradient(90deg, #042f2e, #0f766e, #2dd4bf)',
+  eclipse: 'linear-gradient(90deg, #18181b, #581c87, #a855f7)',
+  ember: 'linear-gradient(90deg, #27272a, #9a3412, #f97316)',
+  venom: 'linear-gradient(90deg, #052e16, #15803d, #4ade80)',
+  bloodmoon: 'linear-gradient(90deg, #1f2937, #7f1d1d, #f43f5e)',
+  cyberpunk: 'linear-gradient(90deg, #3b0764, #be185d, #06b6d4)',
+  ultraviolet: 'linear-gradient(90deg, #1e1b4b, #6d28d9, #e879f9)',
+  shadow: 'linear-gradient(90deg, #09090b, #27272a, #71717a)',
+  deepsea: 'linear-gradient(90deg, #082f49, #0369a1, #38bdf8)',
 };
 
 export const CHAT_TEXT_NEON_COLORS: Record<string, string> = {
@@ -609,6 +621,12 @@ export const CHAT_TEXT_NEON_COLORS: Record<string, string> = {
   purple: '#e040fb',
   pink: '#ff2d95',
   rose: '#ff4081',
+  crimson: '#b91c1c',
+  magenta: '#c026d3',
+  cobalt: '#1d4ed8',
+  emerald: '#047857',
+  gold: '#d97706',
+  electric: '#7c3aed',
 };
 
 export function normalizeChatGradientRotationValue(value: number): number {
@@ -652,36 +670,12 @@ export function getChatTextColorStyle(
 
   const rotation =
     (((getChatGradientRotationDegrees(gradientRotation) / 360) % 1) + 1) % 1;
-  const gradientStops: string[] = [];
-  let position = 0;
-  while (position < 1) {
-    const colorPosition = (position + rotation) * gradientColors.length;
-    const colorIndex =
-      Math.floor(colorPosition + 1e-10) % gradientColors.length;
-    const nextBoundary =
-      (Math.floor(colorPosition + 1e-10) + 1) / gradientColors.length -
-      rotation;
-    const end = Math.min(
-      1,
-      nextBoundary > position
-        ? nextBoundary
-        : position + 1 / gradientColors.length,
-    );
-    const startPercent = Number((position * 100).toFixed(4));
-    const endPercent = Number((end * 100).toFixed(4));
-    const currentColor = gradientColors[colorIndex];
-    if (currentColor) {
-      gradientStops.push(
-        `${currentColor} ${startPercent}%, ${currentColor} ${endPercent}%`,
-      );
-    }
-    position = end;
-  }
-  const repeatedGradient = `linear-gradient(90deg, ${gradientStops.join(', ')})`;
+  const seamlessColors = [...gradientColors, gradientColors[0]];
+  const repeatedGradient = `linear-gradient(90deg, ${seamlessColors.join(', ')})`;
   return {
     backgroundImage: repeatedGradient,
     backgroundSize: `${10_000 / colorSpacing}% 100%`,
-    backgroundPosition: 'left center',
+    backgroundPosition: `${Number((rotation * 100).toFixed(2))}% center`,
     backgroundRepeat: 'repeat-x',
     backgroundClip: 'text',
     color: 'transparent',

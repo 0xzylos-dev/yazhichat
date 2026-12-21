@@ -355,8 +355,15 @@ export function createChatRouter(io: Server): Router {
     async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
       const isCommunityFeedUpload = req.query.purpose === 'community-feed';
-      const user = dataStore.getUserById(auth.sub);
-      if (!user || isUserRestricted(user)) {
+      const user = auth.isGuest ? undefined : dataStore.getUserById(auth.sub);
+      const guest = auth.isGuest
+        ? dataStore.getGuestSummaryById(auth.sub)
+        : undefined;
+      if (
+        (isCommunityFeedUpload && !user) ||
+        (!user && !guest) ||
+        (user && isUserRestricted(user))
+      ) {
         res
           .status(403)
           .json({ error: 'Media sharing is unavailable for this account' });
@@ -427,7 +434,7 @@ export function createChatRouter(io: Server): Router {
       const item: MediaMetadataItem = {
         id: stored.id,
         ownerId: auth.sub,
-        ownerUsername: user.username,
+        ownerUsername: user?.username ?? guest?.username ?? auth.username,
         objectKey: stored.objectKey,
         url: stored.url,
         mediaType: isCommunityFeedUpload ? 'community_feed' : 'public_chat',
@@ -468,14 +475,6 @@ export function createChatRouter(io: Server): Router {
     rejectPublicLoungeDuringMaintenance,
     async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
-      const user = dataStore.getUserById(auth.sub);
-      if (!user || isUserRestricted(user)) {
-        res
-          .status(403)
-          .json({ error: 'Media sharing is unavailable for this account' });
-        return;
-      }
-
       const parsed = z
         .object({
           mimeType: z.string().trim().min(1).max(120),
@@ -488,6 +487,22 @@ export function createChatRouter(io: Server): Router {
         return;
       }
 
+      const isCommunityFeedUpload = parsed.data.purpose === 'community-feed';
+      const user = auth.isGuest ? undefined : dataStore.getUserById(auth.sub);
+      const guest = auth.isGuest
+        ? dataStore.getGuestSummaryById(auth.sub)
+        : undefined;
+      if (
+        (isCommunityFeedUpload && !user) ||
+        (!user && !guest) ||
+        (user && isUserRestricted(user))
+      ) {
+        res
+          .status(403)
+          .json({ error: 'Media sharing is unavailable for this account' });
+        return;
+      }
+
       const mimeType = normalizePublicChatMediaMimeType(parsed.data.mimeType);
       if (!isPublicChatMediaMimeType(mimeType)) {
         res.status(415).json({
@@ -497,7 +512,6 @@ export function createChatRouter(io: Server): Router {
         return;
       }
 
-      const isCommunityFeedUpload = parsed.data.purpose === 'community-feed';
       if (isCommunityFeedUpload && !mimeType.startsWith('image/')) {
         res.status(415).json({ error: 'Choose a supported image file' });
         return;
@@ -568,8 +582,11 @@ export function createChatRouter(io: Server): Router {
     rejectPublicLoungeDuringMaintenance,
     async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;
-      const user = dataStore.getUserById(auth.sub);
-      if (!user || isUserRestricted(user)) {
+      const user = auth.isGuest ? undefined : dataStore.getUserById(auth.sub);
+      const guest = auth.isGuest
+        ? dataStore.getGuestSummaryById(auth.sub)
+        : undefined;
+      if ((!user && !guest) || (user && isUserRestricted(user))) {
         res
           .status(403)
           .json({ error: 'Media sharing is unavailable for this account' });
@@ -597,12 +614,18 @@ export function createChatRouter(io: Server): Router {
           .json({ error: 'Upload authorization expired or is invalid' });
         return;
       }
+      if (payload.scope === 'community_feed' && !user) {
+        res
+          .status(403)
+          .json({ error: 'Media sharing is unavailable for this account' });
+        return;
+      }
 
       const title = parsed.data.title?.trim() || undefined;
       const item: MediaMetadataItem = {
         id: payload.id,
         ownerId: auth.sub,
-        ownerUsername: user.username,
+        ownerUsername: user?.username ?? guest?.username ?? auth.username,
         objectKey: payload.objectKey,
         url: payload.publicUrl,
         mediaType: payload.scope,
@@ -642,7 +665,7 @@ export function createChatRouter(io: Server): Router {
       }
 
       const items = await getYouTubePlaylistItems(req.auth!.sub, scope);
-      res.json({ items, limit: 50, scope });
+      res.json({ items, limit: null, scope });
     },
   );
 
@@ -688,10 +711,6 @@ export function createChatRouter(io: Server): Router {
         });
         return;
       }
-      if (currentItems.length >= 50) {
-        res.status(409).json({ error: 'This playlist is full (50 videos)' });
-        return;
-      }
 
       const lookup = await resolveYouTubeVideo(videoId);
       if (!lookup.ok) {
@@ -708,10 +727,6 @@ export function createChatRouter(io: Server): Router {
         scope === 'main-lounge'
           ? await dataStore.addMainLoungeYouTubePlaylistEntry(entry)
           : await dataStore.addYouTubePlaylistEntry(req.auth!.sub, entry);
-      if (result === 'full') {
-        res.status(409).json({ error: 'This playlist is full (50 videos)' });
-        return;
-      }
       if (result === 'missing-user') {
         res.status(404).json({ error: 'User not found' });
         return;
@@ -743,7 +758,7 @@ export function createChatRouter(io: Server): Router {
       }
       const parsed = z
         .object({
-          videoIds: z.array(z.string().regex(/^[A-Za-z0-9_-]{11}$/)).max(50),
+          videoIds: z.array(z.string().regex(/^[A-Za-z0-9_-]{11}$/)),
         })
         .safeParse(req.body);
       if (!parsed.success) {

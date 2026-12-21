@@ -3969,12 +3969,13 @@ describe('YazhiChat API architecture & permissions', () => {
           addedAt: new Date().toISOString(),
         }));
       });
-      const fullPlaylistAdd = await request(app)
+      const overFiftyAdd = await request(app)
         .post('/api/chat/youtube-playlist')
         .set('Authorization', `Bearer ${miraToken}`)
         .send({ url: 'https://youtu.be/playlist003' });
-      expect(fullPlaylistAdd.status).toBe(409);
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(overFiftyAdd.status).toBe(200);
+      expect(overFiftyAdd.body.items).toHaveLength(51);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
     } finally {
       await dataStore.removeMainLoungeYouTubePlaylistEntry('mainlist001');
       await dataStore.updateUser(mira.id, (user) => {

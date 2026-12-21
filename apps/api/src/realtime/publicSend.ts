@@ -388,7 +388,12 @@ export async function processPublicMessageSend(
   }
 
   if (mediaIds.length > 0) {
-    if (!durableUser || isUserRestricted(durableUser)) {
+    const canGuestSendMedia =
+      sender.isGuest && Boolean(dataStore.getGuestSummaryById(sender.userId));
+    if (
+      (!canGuestSendMedia && !durableUser) ||
+      (durableUser && isUserRestricted(durableUser))
+    ) {
       return {
         ok: false,
         status: 403,

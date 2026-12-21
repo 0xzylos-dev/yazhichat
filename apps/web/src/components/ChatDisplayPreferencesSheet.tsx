@@ -121,6 +121,12 @@ const CHAT_DISPLAY_COLOR_CATEGORIES: Record<
     { name: 'Neon purple', value: 'neon:purple' },
     { name: 'Neon pink', value: 'neon:pink' },
     { name: 'Neon rose', value: 'neon:rose' },
+    { name: 'Dark crimson', value: 'neon:crimson' },
+    { name: 'Dark magenta', value: 'neon:magenta' },
+    { name: 'Dark cobalt', value: 'neon:cobalt' },
+    { name: 'Dark emerald', value: 'neon:emerald' },
+    { name: 'Dark gold', value: 'neon:gold' },
+    { name: 'Dark electric', value: 'neon:electric' },
   ],
   gradient: Object.entries(CHAT_TEXT_GRADIENTS).map(([name]) => ({
     name: `${name.charAt(0).toUpperCase()}${name.slice(1)} gradient`,
