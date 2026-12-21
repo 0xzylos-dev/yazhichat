@@ -558,7 +558,11 @@ export function App() {
   const [page, setPage] = useState<AppPage>(() => {
     try {
       const saved = localStorage.getItem('yazhichat_last_room_v1');
-      if (saved === 'adults_only' || saved === 'secret_confessions' || saved === 'late_night_thoughts') {
+      if (
+        saved === 'adults_only' ||
+        saved === 'secret_confessions' ||
+        saved === 'late_night_thoughts'
+      ) {
         return 'rooms';
       }
     } catch {
@@ -571,7 +575,11 @@ export function App() {
   >(() => {
     try {
       const saved = localStorage.getItem('yazhichat_last_room_v1');
-      if (saved === 'adults_only' || saved === 'secret_confessions' || saved === 'late_night_thoughts') {
+      if (
+        saved === 'adults_only' ||
+        saved === 'secret_confessions' ||
+        saved === 'late_night_thoughts'
+      ) {
         return saved;
       }
     } catch {
@@ -715,7 +723,8 @@ export function App() {
   const verificationGender = session?.user.gender;
   const verificationIsGuest = session?.isGuest;
   useEffect(() => {
-    if (!verificationUserId || !verificationToken || verificationIsGuest) return;
+    if (!verificationUserId || !verificationToken || verificationIsGuest)
+      return;
     let active = true;
     const userId = verificationUserId;
     const token = verificationToken;
@@ -1907,7 +1916,17 @@ export function App() {
       );
       if (!Array.isArray(response.notifications)) return;
       const remoteItems = response.notifications.filter(isNotificationItem);
-      const merged = mergeNotificationHistory(currentItems, remoteItems);
+      const mergedBase = mergeNotificationHistory(currentItems, remoteItems);
+      const remotePrivateIds = new Set(
+        remoteItems
+          .filter((item) => item.category === 'private_message')
+          .map((item) => item.id),
+      );
+      const merged = mergedBase.filter(
+        (item) =>
+          item.category !== 'private_message' ||
+          remotePrivateIds.has(item.id),
+      );
       if (
         JSON.stringify(merged) !== JSON.stringify(notificationItemsRef.current)
       ) {
@@ -2147,7 +2166,12 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [session?.isGuest, session?.permissions, session?.token, session?.user.id]);
+  }, [
+    session?.isGuest,
+    session?.permissions,
+    session?.token,
+    session?.user.id,
+  ]);
 
   // Socket.IO realtime connection tied to current session token
   useEffect(() => {
@@ -2825,7 +2849,13 @@ export function App() {
             : 'New private message received',
           'info',
           profileFromPublicUser(payload.sender),
-          { category: 'private_message', targetPage: 'pm' },
+          {
+            id: payload.message?.id
+              ? `private_message:${payload.message.id}`
+              : undefined,
+            category: 'private_message',
+            targetPage: 'pm',
+          },
         );
       },
     );

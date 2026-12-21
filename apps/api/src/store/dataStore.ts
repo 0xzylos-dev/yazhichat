@@ -3867,7 +3867,22 @@ export class DataStore {
       });
     }
 
-    const sortedItems = [...items.values()]
+    const reconciledItems: UserNotificationItem[] = [];
+    for (const notification of items.values()) {
+      if (notification.category !== 'private_message') {
+        reconciledItems.push(notification);
+        continue;
+      }
+      const profile = notification.profiles?.[0];
+      if (!profile) continue;
+      const conversation = await this.getConversationForParticipants(
+        userId,
+        profile.userId,
+      );
+      if (conversation) reconciledItems.push(notification);
+    }
+
+    const sortedItems = reconciledItems
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 500);
     this.userNotifications.set(
@@ -3878,6 +3893,7 @@ export class DataStore {
     );
 
     if (this.mode === 'mongodb') {
+      await UserNotificationModel.deleteMany({ userId });
       if (sortedItems.length > 0) {
         await UserNotificationModel.bulkWrite(
           sortedItems.map((notification) => ({
@@ -5514,56 +5530,28 @@ export class DataStore {
     if (!this.users.has(userId) && !this.getGuestSummaryById(userId)) {
       return 0;
     }
-    let total = 0;
-    for (const conversationId of this.conversationIdsByUser.get(userId) ?? []) {
-      const conv = this.conversations.get(conversationId);
-      if (!conv) continue;
-      const peerId = conv.participants.find(
-        (participant) => participant !== userId,
-      );
-      if (
-        peerId?.startsWith('guest_') &&
-        !this.getGuestSummaryById(peerId) &&
-        !conv.participantSummaries?.[peerId]
-      ) {
-        continue;
-      }
-      total += conv.unreadCounts[userId] ?? 0;
-    }
-    return total;
+    const now = new Date().toISOString();
+    return Array.from(this.pmMessages.values())
+      .flat()
+      .filter(
+        (message) =>
+          message.recipientId === userId &&
+          !message.readAt &&
+          (!message.maximumExpiresAt || message.maximumExpiresAt > now),
+      ).length;
   }
 
   async getTotalUnreadPmCountOnDemand(userId: string): Promise<number> {
     if (this.mode !== 'mongodb') return this.getTotalUnreadPmCount(userId);
-    const cachedConversationIds = [
-      ...(this.conversationIdsByUser.get(userId) ?? []),
-    ];
-    const [result] = await PrivateConversationModel.aggregate<{
-      total: number;
-    }>([
-      {
-        $match: { participants: userId, _id: { $nin: cachedConversationIds } },
-      },
-      {
-        $project: {
-          peerId: {
-            $arrayElemAt: [
-              {
-                $filter: {
-                  input: '$participants',
-                  as: 'participant',
-                  cond: { $ne: ['$$participant', userId] },
-                },
-              },
-              0,
-            ],
-          },
-          unread: { $ifNull: [`$unreadCounts.${userId}`, 0] },
-        },
-      },
-      { $group: { _id: null, total: { $sum: '$unread' } } },
-    ]);
-    return (result?.total ?? 0) + this.getTotalUnreadPmCount(userId);
+    const now = new Date().toISOString();
+    return PrivateMessageModel.countDocuments({
+      recipientId: userId,
+      readAt: { $exists: false },
+      $or: [
+        { maximumExpiresAt: { $gt: now } },
+        { maximumExpiresAt: { $exists: false } },
+      ],
+    });
   }
 
   // --- Media Metadata & BGM Pool ---
