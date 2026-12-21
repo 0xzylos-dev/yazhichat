@@ -2430,34 +2430,32 @@ export function PublicChatView({
                 </button>
 
                 {!memberSheetTarget.isGuest && (
-                  <>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      const uid = memberSheetTarget.userId;
+                      setMemberSheetTarget(null);
+                      onOpenProfile(uid);
+                    }}
+                  >
+                    <User size={15} /> View Full Profile
+                  </button>
+                )}
+                {session.permissions.includes('pm:access') &&
+                  memberSheetTarget.userId !== session.user.id && (
                     <button
                       type="button"
                       className="btn-secondary"
                       onClick={() => {
                         const uid = memberSheetTarget.userId;
                         setMemberSheetTarget(null);
-                        onOpenProfile(uid);
+                        onOpenPm(uid);
                       }}
                     >
-                      <User size={15} /> View Full Profile
+                      <MessageSquarePlus size={15} /> Send Private Message
                     </button>
-                    {session.permissions.includes('pm:access') &&
-                      memberSheetTarget.userId !== session.user.id && (
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          onClick={() => {
-                            const uid = memberSheetTarget.userId;
-                            setMemberSheetTarget(null);
-                            onOpenPm(uid);
-                          }}
-                        >
-                          <MessageSquarePlus size={15} /> Send Private Message
-                        </button>
-                      )}
-                  </>
-                )}
+                  )}
 
                 {!session.isGuest &&
                   memberSheetTarget.userId !== session.user.id &&

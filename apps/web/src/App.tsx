@@ -11,7 +11,6 @@ import {
   Award,
   BriefcaseBusiness,
   Check,
-  ClipboardList,
   CircleArrowLeft,
   ChevronLeft,
   Coins,
@@ -1924,8 +1923,7 @@ export function App() {
       );
       const merged = mergedBase.filter(
         (item) =>
-          item.category !== 'private_message' ||
-          remotePrivateIds.has(item.id),
+          item.category !== 'private_message' || remotePrivateIds.has(item.id),
       );
       if (
         JSON.stringify(merged) !== JSON.stringify(notificationItemsRef.current)
@@ -3652,7 +3650,10 @@ export function App() {
                   session &&
                   session.user.role !== 'GUEST' &&
                   session.user.role !== 'OWNER' &&
-                  siteSettings.staffApplicationsEnabled && (
+                  siteSettings.staffApplicationsEnabled &&
+                  Object.values(siteSettings.staffApplicationVacancies).some(
+                    (vacancies) => vacancies > 0,
+                  ) && (
                     <StaffApplicationView
                       session={session}
                       vacancies={siteSettings.staffApplicationVacancies}
@@ -3873,9 +3874,9 @@ export function App() {
                   <span className="nav-shortcut-unread" aria-hidden="true" />
                 )}
               </button>
-              {((session.user.gender === 'WOMAN' &&
-                session.user.femaleVerificationStatus !== 'verified') ||
-                canReviewFemaleVerification) && (
+              {(canReviewFemaleVerification ||
+                (session.user.gender === 'WOMAN' &&
+                  session.user.femaleVerificationStatus !== 'verified')) && (
                 <button
                   type="button"
                   className={`nav-shortcut-btn ${navDrawerPage === 'female-verification' ? 'active' : ''}`}
@@ -3908,31 +3909,13 @@ export function App() {
                   )}
                 </button>
               )}
-              {session?.user.role === 'OWNER' && (
-                <button
-                  type="button"
-                  className={`nav-shortcut-btn ${page === 'staff' && staffConsoleTab === 'applications' ? 'active' : ''}`}
-                  onClick={() => openStaffConsoleAction('applications')}
-                  title="Application Receiving Center"
-                  aria-label="Application Receiving Center"
-                  tabIndex={navExpanded ? 0 : -1}
-                >
-                  <ClipboardList size={19} />
-                  <span className="nav-rail-label">
-                    Application Receiving Center
-                  </span>
-                  {staffApplicationsUnread && !staffApplicationsNew && (
-                    <span
-                      className="nav-shortcut-unread is-unseen"
-                      aria-label="Unseen applications"
-                    />
-                  )}
-                </button>
-              )}
               {session &&
                 session.user.role !== 'GUEST' &&
                 session.user.role !== 'OWNER' &&
-                siteSettings.staffApplicationsEnabled && (
+                siteSettings.staffApplicationsEnabled &&
+                Object.values(siteSettings.staffApplicationVacancies).some(
+                  (vacancies) => vacancies > 0,
+                ) && (
                   <button
                     type="button"
                     className={`nav-shortcut-btn ${navDrawerPage === 'staff-application' ? 'active' : ''}`}
