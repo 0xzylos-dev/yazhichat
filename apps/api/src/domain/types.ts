@@ -325,6 +325,7 @@ export interface PrivateMessageItem {
 export interface PrivateConversationRecord {
   id: string;
   participants: [string, string];
+  participantSummaries?: Record<string, PublicUserSummary>;
   unreadCounts: Record<string, number>;
   clearedBefore: Record<string, string>;
   lastMessageText: string;

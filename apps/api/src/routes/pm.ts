@@ -172,7 +172,9 @@ export function createPmRouter(io: Server): Router {
   router.get('/conversations', async (req: AuthenticatedRequest, res) => {
     const auth = req.auth!;
     const includeDirectory = req.query.includeDirectory !== '0';
-    const conversations = await dataStore.listConversationsForUserOnDemand(auth.sub);
+    const conversations = await dataStore.listConversationsForUserOnDemand(
+      auth.sub,
+    );
     const directory = includeDirectory
       ? dataStore
           .listUsers()
@@ -306,7 +308,9 @@ export function createPmRouter(io: Server): Router {
         return;
       }
 
-      const ownerUnread = await dataStore.getTotalUnreadPmCountOnDemand(auth.sub);
+      const ownerUnread = await dataStore.getTotalUnreadPmCountOnDemand(
+        auth.sub,
+      );
       const peerUnread = await dataStore.getTotalUnreadPmCountOnDemand(peerId);
       io.to(`user:${auth.sub}`).emit('pm:conversation_deleted', {
         peerId,
@@ -476,6 +480,10 @@ export function createPmRouter(io: Server): Router {
           attachments,
           replyTo,
           clientMessageId,
+          {
+            [sender.id]: sender,
+            [peer.id]: peer,
+          },
         );
         if (realtime.reachedLevel !== null) {
           io.to(`user:${sender.id}`).emit('account:level_up', {
@@ -504,6 +512,10 @@ export function createPmRouter(io: Server): Router {
         attachments,
         replyTo,
         clientMessageId,
+        {
+          [sender.id]: sender,
+          [peer.id]: peer,
+        },
       );
       if (reachedLevel !== null) {
         io.to(`user:${sender.id}`).emit('account:level_up', {

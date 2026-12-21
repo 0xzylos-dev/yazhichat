@@ -205,7 +205,9 @@ export function attachSocketGateway(io: Server): void {
           broadcastPublicJoinNotice(io, socket, presence.username);
           void (async () => {
             await socket.join(`user:${session.sub}`);
-            const totalUnread = await dataStore.getTotalUnreadPmCountOnDemand(session.sub);
+            const totalUnread = await dataStore.getTotalUnreadPmCountOnDemand(
+              session.sub,
+            );
             let after: { createdAt: string; id: string } | undefined;
             while (socket.connected) {
               const pendingMessages =
@@ -217,9 +219,15 @@ export function attachSocketGateway(io: Server): void {
               if (pendingMessages.length === 0) break;
               for (const message of pendingMessages) {
                 dataStore.registerPrivateMessageForDelivery(message);
-                const messageSender = dataStore.getPublicUserSummaryById(
-                  message.senderId,
-                );
+                const messageSender =
+                  dataStore.getPublicUserSummaryById(message.senderId) ??
+                  dataStore.getGuestSummaryById(message.senderId) ??
+                  (
+                    await dataStore.getConversationForParticipants(
+                      message.senderId,
+                      message.recipientId,
+                    )
+                  )?.participantSummaries?.[message.senderId];
                 socket.emit('pm:receive', {
                   message,
                   ...(messageSender ? { sender: messageSender } : {}),
@@ -736,6 +744,10 @@ export function attachSocketGateway(io: Server): void {
               attachments,
               replyTo,
               clientMessageId,
+              {
+                [sender.id]: sender,
+                [peer.id]: peer,
+              },
             );
             if (realtime.reachedLevel !== null) {
               io.to(`user:${sender.id}`).emit('account:level_up', {
@@ -750,7 +762,9 @@ export function attachSocketGateway(io: Server): void {
             const deliveryStartedAt = performance.now();
             io.to(`user:${peer.id}`).emit('pm:receive', {
               ...payload,
-              totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(peer.id),
+              totalUnread: await dataStore.getTotalUnreadPmCountOnDemand(
+                peer.id,
+              ),
             });
             io.to(`user:${sender.id}`).emit('pm:sent', payload);
             ack?.({ ok: true, message: realtime.message, clientMessageId });
@@ -772,6 +786,10 @@ export function attachSocketGateway(io: Server): void {
             attachments,
             replyTo,
             clientMessageId,
+            {
+              [sender.id]: sender,
+              [peer.id]: peer,
+            },
           );
           if (reachedLevel !== null) {
             io.to(`user:${sender.id}`).emit('account:level_up', {

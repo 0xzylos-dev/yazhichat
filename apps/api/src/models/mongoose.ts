@@ -361,6 +361,7 @@ const PrivateConversationSchema = new Schema(
   {
     _id: { type: String, required: true },
     participants: { type: [String], required: true, index: true },
+    participantSummaries: { type: Schema.Types.Mixed },
     unreadCounts: { type: Schema.Types.Mixed, default: {} },
     clearedBefore: { type: Schema.Types.Mixed, default: {} },
     lastMessageText: { type: String, default: '' },

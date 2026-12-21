@@ -4657,7 +4657,9 @@ export class DataStore {
       if (!peerId) continue;
       const peer = this.users.get(peerId);
       const guestPeer = peer ? undefined : this.getGuestSummaryById(peerId);
-      const peerSummary = peer ? toPublicUser(peer, peerId) : guestPeer;
+      const peerSummary = peer
+        ? toPublicUser(peer, peerId)
+        : (guestPeer ?? conv.participantSummaries?.[peerId]);
       if (!peerSummary) continue;
 
       const clearedAt = conv.clearedBefore[userId];
@@ -4702,7 +4704,9 @@ export class DataStore {
       if (!peerId) continue;
       const peer = this.users.get(peerId);
       const guestPeer = peer ? undefined : this.getGuestSummaryById(peerId);
-      const peerSummary = peer ? toPublicUser(peer, peerId) : guestPeer;
+      const peerSummary = peer
+        ? toPublicUser(peer, peerId)
+        : (guestPeer ?? conv.participantSummaries?.[peerId]);
       if (!peerSummary) continue;
       const clearedAt = conv.clearedBefore[userId];
       const hasVisibleMessage = !clearedAt || conv.lastMessageAt > clearedAt;
@@ -4908,6 +4912,7 @@ export class DataStore {
     attachments: PrivateMessageItem['attachments'],
     replyTo: ReplyRef | undefined,
     clientMessageId: string,
+    participantSummaries?: Record<string, PublicUserSummary>,
   ): {
     message: PrivateMessageItem;
     conversation: PrivateConversationRecord;
@@ -4951,11 +4956,17 @@ export class DataStore {
       conversation = {
         id: convId,
         participants: [senderId, recipientId].sort() as [string, string],
+        participantSummaries,
         unreadCounts: { [senderId]: 0, [recipientId]: 0 },
         clearedBefore: {},
         lastMessageText: '',
         lastMessageAt: now,
         updatedAt: now,
+      };
+    } else if (participantSummaries) {
+      conversation.participantSummaries = {
+        ...conversation.participantSummaries,
+        ...participantSummaries,
       };
     }
     conversation.unreadCounts[recipientId] =
@@ -5153,6 +5164,7 @@ export class DataStore {
               update: {
                 $set: {
                   participants: conversation.participants,
+                  participantSummaries: conversation.participantSummaries ?? {},
                   [`unreadCounts.${message.recipientId}`]:
                     conversation.unreadCounts[message.recipientId],
                   lastMessageText: conversation.lastMessageText,
@@ -5239,6 +5251,7 @@ export class DataStore {
     attachments: PrivateMessageItem['attachments'] = [],
     replyTo?: ReplyRef,
     clientMessageId?: string,
+    participantSummaries?: Record<string, PublicUserSummary>,
   ): Promise<{
     conversation: PrivateConversationRecord;
     message: PrivateMessageItem;
@@ -5285,11 +5298,17 @@ export class DataStore {
       conv = {
         id: convId,
         participants: [senderId, recipientId].sort() as [string, string],
+        participantSummaries,
         unreadCounts: { [senderId]: 0, [recipientId]: 0 },
         clearedBefore: {},
         lastMessageText: text,
         lastMessageAt: now,
         updatedAt: now,
+      };
+    } else if (participantSummaries) {
+      conv.participantSummaries = {
+        ...conv.participantSummaries,
+        ...participantSummaries,
       };
     }
 
@@ -5502,7 +5521,11 @@ export class DataStore {
       const peerId = conv.participants.find(
         (participant) => participant !== userId,
       );
-      if (peerId?.startsWith('guest_') && !this.getGuestSummaryById(peerId)) {
+      if (
+        peerId?.startsWith('guest_') &&
+        !this.getGuestSummaryById(peerId) &&
+        !conv.participantSummaries?.[peerId]
+      ) {
         continue;
       }
       total += conv.unreadCounts[userId] ?? 0;
@@ -5515,9 +5538,6 @@ export class DataStore {
     const cachedConversationIds = [
       ...(this.conversationIdsByUser.get(userId) ?? []),
     ];
-    const activeGuestIds = [...this.guestSessions.entries()]
-      .filter(([, guest]) => guest.expiresAt > Date.now())
-      .map(([id]) => id);
     const [result] = await PrivateConversationModel.aggregate<{
       total: number;
     }>([
@@ -5539,14 +5559,6 @@ export class DataStore {
             ],
           },
           unread: { $ifNull: [`$unreadCounts.${userId}`, 0] },
-        },
-      },
-      {
-        $match: {
-          $or: [
-            { peerId: { $not: /^guest_/ } },
-            { peerId: { $in: activeGuestIds } },
-          ],
         },
       },
       { $group: { _id: null, total: { $sum: '$unread' } } },
