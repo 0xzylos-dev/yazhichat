@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
+import { S3ServiceException } from '@aws-sdk/client-s3';
 import {
   canActOnTarget,
   hasPermission,
@@ -39,7 +40,10 @@ import {
 import { broadcastPresenceChange, publicRoom } from '../realtime/publicRoom.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
 import { isR2Configured } from '../config.js';
-import { listR2BucketObjects } from '../storage/mediaStorage.js';
+import {
+  listR2BucketObjects,
+  type R2StoredObject,
+} from '../storage/mediaStorage.js';
 
 const createReportSchema = z.object({
   targetUserId: z.string().min(1),
@@ -1011,17 +1015,42 @@ export function createModerationRouter(io: Server): Router {
         return;
       }
 
-      const [objects, mediaItems] = await Promise.all([
-        listR2BucketObjects(),
-        dataStore.listMediaMetadataOnDemand(),
-      ]);
-      const breakdown = buildMediaPoolBreakdown(
-        objects,
-        mediaItems,
-        dataStore.listStaffApplicationSubmissions(),
-        new Date().toISOString(),
-      );
-      res.set('Cache-Control', 'no-store').json(breakdown);
+      let objects: R2StoredObject[];
+      try {
+        objects = await listR2BucketObjects();
+      } catch (error) {
+        console.error('Cloudflare R2 bucket listing failed:', error);
+        const statusCode =
+          error instanceof S3ServiceException
+            ? error.$metadata.httpStatusCode
+            : undefined;
+        const message =
+          statusCode === 404 ||
+          (error instanceof Error && error.name === 'NoSuchBucket')
+            ? "Cloudflare R2 could not find or list the configured bucket. Verify R2_BUCKET_NAME, R2_ACCOUNT_ID, and the API token's Object Read permission."
+            : statusCode === 403
+              ? 'Cloudflare R2 denied bucket listing. Check that the API token has Object Read access to this bucket.'
+              : 'Could not list objects from Cloudflare R2. Check the API R2 settings and bucket-list permissions.';
+        res.status(502).json({ error: message });
+        return;
+      }
+
+      try {
+        const mediaItems = await dataStore.listMediaMetadataOnDemand();
+        const breakdown = buildMediaPoolBreakdown(
+          objects,
+          mediaItems,
+          dataStore.listStaffApplicationSubmissions(),
+          new Date().toISOString(),
+        );
+        res.set('Cache-Control', 'no-store').json(breakdown);
+      } catch (error) {
+        console.error('Could not build the R2 storage breakdown:', error);
+        res.status(500).json({
+          error:
+            'Could not load media ownership metadata for the R2 breakdown.',
+        });
+      }
     },
   );
 

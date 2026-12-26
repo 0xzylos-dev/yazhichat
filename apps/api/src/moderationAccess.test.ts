@@ -17,6 +17,15 @@ describe('temporary moderation access', () => {
     publicRoom.seed(dataStore.listUsers());
   });
 
+  it('registers the protected R2 storage breakdown endpoint', async () => {
+    const response = await request(app).get(
+      '/api/moderation/owner/media-pool/breakdown',
+    );
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe('Authentication required');
+  });
+
   it('keeps deletion timestamps out of ordinary user persistence updates', () => {
     const user = dataStore.getUserByUsername('mira');
     if (!user) throw new Error('Expected the login user to exist');
