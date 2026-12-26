@@ -2475,7 +2475,12 @@ export function App() {
     );
     nextSocket.on('public:user_joined', (notice: PublicJoinNotice) => {
       if (pageRef.current !== 'chat') return;
-      setPublicJoinNotices((current) => [...current.slice(-49), notice]);
+      setPublicJoinNotices((current) => {
+        const withoutSameUser = current.filter(
+          (item) => item.userId !== notice.userId,
+        );
+        return [...withoutSameUser.slice(-49), notice];
+      });
     });
     nextSocket.on('public:message', (msg: PublicMessage) => {
       setMessages((prev) => {

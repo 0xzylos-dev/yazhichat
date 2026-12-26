@@ -228,6 +228,7 @@ export interface PublicMessage {
 
 export interface PublicJoinNotice {
   id: string;
+  userId: string;
   username: string;
   joinedAt: string;
 }

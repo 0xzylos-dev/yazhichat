@@ -80,15 +80,15 @@ body {
 
 body {
   min-width: 320px;
+  min-height: 100dvh;
   background:
-    radial-gradient(circle at 12% 8%, rgb(147 197 253 / 24%), transparent 45%),
-    radial-gradient(circle at 88% 18%, rgb(125 211 252 / 20%), transparent 44%),
-    radial-gradient(circle at 50% 92%, rgb(191 219 254 / 24%), transparent 46%),
-    #edf5ff;
+    linear-gradient(rgb(237 245 255 / 16%), rgb(237 245 255 / 16%)),
+    url('/background/main_background.jpeg') center / cover fixed no-repeat;
   color: var(--text-primary);
 }
 
 #root {
+  min-height: 100vh;
   min-height: 100dvh;
   width: 100%;
 }
@@ -1927,6 +1927,7 @@ a:hover {
   width: 100%;
   overflow: hidden;
   padding: 0;
+  background: transparent;
 }
 
 .nav-rail {
@@ -4542,6 +4543,46 @@ a:hover {
   z-index: 4;
 }
 
+.pm-thread-header .pm-thread-username,
+.pm-thread-header .pm-header-action-btn,
+.pm-thread-header .pm-close-btn {
+  color: #ffffff;
+}
+
+.pm-thread-header .pm-header-action-btn,
+.pm-thread-header .pm-close-btn,
+.pm-thread-header .pm-header-icon-action {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.pm-thread-header .pm-header-icon-action,
+.pm-header-icon-action {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.pm-header-icon-action:hover,
+.pm-header-icon-action:focus-visible {
+  background: transparent;
+  color: #ffffff;
+  box-shadow: none;
+  outline: none;
+}
+
+.pm-delete-header-action {
+  color: #ffffff;
+}
+
 .pm-thread-identity {
   display: flex;
   align-items: center;
@@ -5089,10 +5130,16 @@ a:hover {
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  padding: 2px 12px 0;
+  padding: 2px 12px max(12px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 0;
+  scroll-padding-bottom: max(16px, env(safe-area-inset-bottom));
+  overscroll-behavior-y: contain;
+}
+
+.message-feed[data-scroll-anchoring='true'] {
+  overflow-anchor: none;
 }
 
 .message-feed > :first-child {
@@ -5460,6 +5507,15 @@ img.reply-quote-thumbnail,
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+
+.sticker-only-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px;
+  width: max-content;
+  max-width: 100%;
 }
 
 .youtube-message-attachments {
@@ -8930,6 +8986,12 @@ button.community-feed-profile-link {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  background: url('/background/pvt_background.jpeg') center / cover no-repeat;
+}
+
+.pm-thread .message-feed {
+  background: transparent;
 }
 
 .pm-shell.mobile-thread-active .pm-sidebar {
@@ -9117,6 +9179,49 @@ button.community-feed-profile-link {
   align-items: flex-start;
 }
 
+.pm-message-meta {
+  color: #dce7f5 !important;
+  font-size: 11px !important;
+  font-weight: 650;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 72%);
+  opacity: 1;
+}
+
+.pm-time-band {
+  width: 100%;
+  margin: 8px 0 10px;
+  color: rgb(235 243 255 / 82%);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+  text-align: center;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 78%);
+}
+
+.pm-bubble-row.is-media-only {
+  gap: 2px;
+}
+
+.pm-bubble-row.is-media-only
+  :is(
+    .gif-attachment,
+    .giphy-sticker-message,
+    .youtube-card,
+    .sticker-attachment
+  ) {
+  touch-action: pan-y;
+  pointer-events: auto;
+}
+
+.pm-bubble-row.is-media-only > .gif-attachment,
+.pm-bubble-row.is-media-only > .giphy-sticker-message,
+.pm-bubble-row.is-media-only > .youtube-card,
+.pm-bubble-row.is-media-only > .sticker-attachment,
+.pm-bubble-row.is-media-only > .inline-sticker-attachment {
+  width: fit-content;
+  max-width: 84%;
+}
+
 .pm-bubble {
   width: fit-content;
   max-width: 84%;
@@ -9128,17 +9233,18 @@ button.community-feed-profile-link {
 }
 
 .pm-bubble-row.me .pm-bubble {
-  border: 1px solid rgb(71 118 181 / 18%);
-  background: linear-gradient(135deg, #e9f3ff, #dcecff);
-  color: var(--text-primary);
-  box-shadow: 0 3px 10px rgb(48 82 130 / 7%);
+  border: 1px solid rgb(255 255 255 / 10%);
+  background: #3797f0;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgb(10 32 69 / 18%);
   border-bottom-right-radius: 6px;
 }
 
 .pm-bubble-row.peer .pm-bubble {
-  background: #ffffff;
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
+  background: #3797f0;
+  border: 1px solid rgb(255 255 255 / 10%);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgb(10 32 69 / 18%);
   border-bottom-left-radius: 6px;
 }
 

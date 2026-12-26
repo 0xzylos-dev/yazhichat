@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ExternalLink, Images, Play, Video, Volume2, X } from 'lucide-react';
-import giphyPoweredBy from '../assets/giphy-powered-by.png';
 import type { MessageAttachment, StickerPackItem } from '../types';
 import { startChatMedia, type ChatMediaKind } from '../lib/chatMediaPlayback';
 
@@ -163,30 +162,6 @@ export function AttachmentCard({
           <img src={imageSource} alt="Shared GIF" loading="lazy" />
         </button>
         {renderImageViewer()}
-        <figcaption className="giphy-message-attribution">
-          {attachment.attribution &&
-            (attachment.attributionUrl ? (
-              <a
-                href={attachment.attributionUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {attachment.attribution}
-                <ExternalLink size={11} aria-hidden="true" />
-              </a>
-            ) : (
-              <span>By {attachment.attribution}</span>
-            ))}
-          <a
-            className="giphy-message-powered-by"
-            href="https://giphy.com"
-            target="_blank"
-            rel="noreferrer"
-            aria-label="Powered by GIPHY"
-          >
-            <img src={giphyPoweredBy} alt="Powered by GIPHY" />
-          </a>
-        </figcaption>
       </figure>
     );
   }

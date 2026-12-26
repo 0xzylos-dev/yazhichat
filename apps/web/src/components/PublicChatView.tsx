@@ -337,14 +337,17 @@ const PublicMessageRow = memo(function PublicMessageRow({
           (left, right) => (left.position ?? 0) - (right.position ?? 0),
         )
       : [];
+  const stickerOnly =
+    !msg.replyTo &&
+    msg.attachments.length > 0 &&
+    removeEmbeddedMediaUrls(msg.text, msg.attachments).trim().length === 0 &&
+    msg.attachments.every((attachment) => attachment.kind === 'sticker');
 
   function handleSwipeStart(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.pointerType === 'mouse' || !event.isPrimary) return;
     if (
       event.target instanceof Element &&
-      event.target.closest(
-        'button, a, input, textarea, select, [role="button"]',
-      )
+      event.target.closest('input, textarea, select')
     ) {
       return;
     }
@@ -529,84 +532,101 @@ const PublicMessageRow = memo(function PublicMessageRow({
           </button>
         )}
 
-        {youtubeAttachments.length > 0 && (
-          <div className="msg-attachments youtube-message-attachments">
-            {youtubeAttachments.map((attachment, index) => (
+        {stickerOnly ? (
+          <div className="sticker-only-attachments">
+            {msg.attachments.map((attachment, index) => (
               <AttachmentCard
-                key={`${msg.id}-youtube-${index}`}
+                key={`${msg.id}-sticker-${index}`}
                 attachment={attachment}
                 stickersById={stickersById}
+                onStickerClick={() => onReinsertSticker(attachment)}
               />
             ))}
           </div>
-        )}
+        ) : (
+          <>
+            {youtubeAttachments.length > 0 && (
+              <div className="msg-attachments youtube-message-attachments">
+                {youtubeAttachments.map((attachment, index) => (
+                  <AttachmentCard
+                    key={`${msg.id}-youtube-${index}`}
+                    attachment={attachment}
+                    stickersById={stickersById}
+                  />
+                ))}
+              </div>
+            )}
 
-        {(msg.text || sortedInlineStickers.length > 0) && (
-          <div
-            className={`message-text${sortedInlineStickers.length > 0 ? ' has-inline-stickers' : ''}${youtubeAttachments.length > 0 ? ' message-context-after-youtube' : ''}`}
-            style={{
-              fontFamily:
-                CHAT_TEXT_FONT_FAMILIES[senderChatDisplay.messageFont],
-              ...getChatTextAppearanceStyle(
-                senderChatDisplay.messageAppearance,
-              ),
-            }}
-          >
-            {sortedInlineStickers.length === 0
-              ? renderRichMessageText(
-                  msg,
-                  msg.text,
-                  senderChatDisplay.messageColor,
-                  senderChatDisplay.messageAppearance,
-                  senderChatDisplay.messageGradientScale,
-                  senderChatDisplay.messageGradientColorSpacing,
-                  myUsernameLower,
-                  onInsertMention,
-                )
-              : splitTextWithInlineStickers(msg.text, sortedInlineStickers).map(
-                  (part, index) =>
-                    part.kind === 'text' ? (
-                      <span
-                        className="inline-sticker-text"
-                        key={`text-${index}`}
-                      >
-                        {renderRichMessageText(
-                          msg,
-                          part.text,
-                          senderChatDisplay.messageColor,
-                          senderChatDisplay.messageAppearance,
-                          senderChatDisplay.messageGradientScale,
-                          senderChatDisplay.messageGradientColorSpacing,
-                          myUsernameLower,
-                          onInsertMention,
-                        )}
-                      </span>
-                    ) : (
-                      <AttachmentCard
-                        key={`sticker-${index}`}
-                        attachment={part.attachment}
-                        stickersById={stickersById}
-                        inline
-                        onStickerClick={() =>
-                          onReinsertSticker(part.attachment)
-                        }
-                      />
-                    ),
-                )}
-          </div>
-        )}
+            {(msg.text || sortedInlineStickers.length > 0) && (
+              <div
+                className={`message-text${sortedInlineStickers.length > 0 ? ' has-inline-stickers' : ''}${youtubeAttachments.length > 0 ? ' message-context-after-youtube' : ''}`}
+                style={{
+                  fontFamily:
+                    CHAT_TEXT_FONT_FAMILIES[senderChatDisplay.messageFont],
+                  ...getChatTextAppearanceStyle(
+                    senderChatDisplay.messageAppearance,
+                  ),
+                }}
+              >
+                {sortedInlineStickers.length === 0
+                  ? renderRichMessageText(
+                      msg,
+                      msg.text,
+                      senderChatDisplay.messageColor,
+                      senderChatDisplay.messageAppearance,
+                      senderChatDisplay.messageGradientScale,
+                      senderChatDisplay.messageGradientColorSpacing,
+                      myUsernameLower,
+                      onInsertMention,
+                    )
+                  : splitTextWithInlineStickers(
+                      msg.text,
+                      sortedInlineStickers,
+                    ).map((part, index) =>
+                      part.kind === 'text' ? (
+                        <span
+                          className="inline-sticker-text"
+                          key={`text-${index}`}
+                        >
+                          {renderRichMessageText(
+                            msg,
+                            part.text,
+                            senderChatDisplay.messageColor,
+                            senderChatDisplay.messageAppearance,
+                            senderChatDisplay.messageGradientScale,
+                            senderChatDisplay.messageGradientColorSpacing,
+                            myUsernameLower,
+                            onInsertMention,
+                          )}
+                        </span>
+                      ) : (
+                        <AttachmentCard
+                          key={`sticker-${index}`}
+                          attachment={part.attachment}
+                          stickersById={stickersById}
+                          inline
+                          onStickerClick={() =>
+                            onReinsertSticker(part.attachment)
+                          }
+                        />
+                      ),
+                    )}
+              </div>
+            )}
 
-        {remainingAttachments.length > 0 && (
-          <div className="msg-attachments">
-            {remainingAttachments.map((att, attIdx) => (
-              <AttachmentCard
-                key={`${msg.id}-att-${attIdx}`}
-                attachment={att}
-                stickersById={stickersById}
-                onStickerClick={() => onReinsertSticker(att)}
-              />
-            ))}
-          </div>
+            {remainingAttachments.length > 0 && (
+              <div className="msg-attachments">
+                {remainingAttachments.map((att, attIdx) => (
+                  <AttachmentCard
+                    key={`${msg.id}-att-${attIdx}`}
+                    attachment={att}
+                    stickersById={stickersById}
+                    onStickerClick={() => onReinsertSticker(att)}
+                  />
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -832,24 +852,29 @@ export function PublicChatView({
     return preferences;
   }, [allUsers, onlineUsers, session.preferences, session.user]);
 
-  const feedItems = useMemo<PublicFeedItem[]>(
-    () =>
-      [
-        ...messages.map((message): PublicFeedItem => ({
-          kind: 'message',
-          id: message.id,
-          createdAt: message.createdAt,
-          message,
-        })),
-        ...joinNotices.map((notice): PublicFeedItem => ({
-          kind: 'join',
-          id: notice.id,
-          createdAt: notice.joinedAt,
-          notice,
-        })),
-      ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    [joinNotices, messages],
-  );
+  const feedItems = useMemo<PublicFeedItem[]>(() => {
+    const latestJoinByUserId = new Map<string, PublicJoinNotice>();
+    for (const notice of joinNotices) {
+      latestJoinByUserId.set(notice.userId, notice);
+    }
+    const joinItems = [...latestJoinByUserId.values()].map(
+      (notice): PublicFeedItem => ({
+        kind: 'join',
+        id: notice.id,
+        createdAt: notice.joinedAt,
+        notice,
+      }),
+    );
+    return [
+      ...messages.map((message): PublicFeedItem => ({
+        kind: 'message',
+        id: message.id,
+        createdAt: message.createdAt,
+        message,
+      })),
+      ...joinItems,
+    ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }, [joinNotices, messages]);
 
   const messagesById = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
@@ -1065,17 +1090,56 @@ export function PublicChatView({
   }, [openMessageActionsId]);
 
   const latestPublicMessageId = messages[messages.length - 1]?.id;
+  const latestJoinNoticeId =
+    joinNotices.length > 0
+      ? joinNotices[joinNotices.length - 1]?.id
+      : undefined;
 
   useEffect(() => {
     const el = feedRef.current;
-    if (!el || !latestPublicMessageId) return;
-
-    const frame = window.requestAnimationFrame(() => {
+    if (!el) return;
+    let cancelled = false;
+    const timers: number[] = [];
+    const frames: number[] = [];
+    const scrollToLatest = () => {
+      if (cancelled) return;
       el.scrollTop = el.scrollHeight;
+      frames.push(
+        window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          el.scrollTop = el.scrollHeight;
+          frames.push(
+            window.requestAnimationFrame(() => {
+              if (cancelled) return;
+              el.scrollTop = el.scrollHeight;
+            }),
+          );
+        }),
+      );
       setIsAtBottom(true);
+    };
+    el.setAttribute('data-scroll-anchoring', 'true');
+    const frame = window.requestAnimationFrame(() => {
+      scrollToLatest();
+      [50, 150, 350, 900].forEach((delay) =>
+        timers.push(
+          window.setTimeout(() => {
+            scrollToLatest();
+            if (delay === 900 && !cancelled) {
+              el.removeAttribute('data-scroll-anchoring');
+            }
+          }, delay),
+        ),
+      );
     });
-    return () => window.cancelAnimationFrame(frame);
-  }, [latestPublicMessageId]);
+    frames.push(frame);
+    return () => {
+      cancelled = true;
+      frames.forEach((id) => window.cancelAnimationFrame(id));
+      timers.forEach((id) => window.clearTimeout(id));
+      el.removeAttribute('data-scroll-anchoring');
+    };
+  }, [latestJoinNoticeId, latestPublicMessageId]);
 
   function handleFeedScroll() {
     const el = feedRef.current;

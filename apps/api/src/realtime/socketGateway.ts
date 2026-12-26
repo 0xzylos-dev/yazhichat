@@ -45,12 +45,14 @@ const staffRoomMessageLimiter = new SlidingWindowLimiter();
 
 function broadcastPublicJoinNotice(
   io: Server,
-  socket: Socket,
+  userId: string,
   username: string,
 ): void {
   const joinedAt = new Date().toISOString();
+  const noticeId = `join:${userId}:${joinedAt}`;
   io.to('public').emit('public:user_joined', {
-    id: `${socket.id}:${joinedAt}`,
+    id: noticeId,
+    userId,
     username,
     joinedAt,
   });
@@ -202,7 +204,7 @@ export function attachSocketGateway(io: Server): void {
         publicRoom.registerSocket(socket.id, presence);
         if (!wasOnline) {
           io.to('public').emit('presence:joined', presence);
-          broadcastPublicJoinNotice(io, socket, presence.username);
+          broadcastPublicJoinNotice(io, presence.userId, presence.username);
           void (async () => {
             await socket.join(`user:${session.sub}`);
             const totalUnread = await dataStore.getTotalUnreadPmCountOnDemand(
@@ -301,7 +303,7 @@ export function attachSocketGateway(io: Server): void {
         publicRoom.registerSocket(socket.id, presence);
         if (!wasOnline) {
           io.to('public').emit('presence:joined', presence);
-          broadcastPublicJoinNotice(io, socket, presence.username);
+          broadcastPublicJoinNotice(io, presence.userId, presence.username);
         }
       }
       socket.emit('public:history', publicRoom.getMessages());

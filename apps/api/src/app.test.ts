@@ -4,7 +4,11 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { resetMediaUploadLimiterForTests } from './routes/chat.js';
-import { PublicMessageModel } from './models/mongoose.js';
+import {
+  PrivateConversationModel,
+  PrivateMessageModel,
+  PublicMessageModel,
+} from './models/mongoose.js';
 import { getLevelProgress } from './domain/levels.js';
 import { verifySessionToken } from './domain/security.js';
 import {
@@ -4552,6 +4556,76 @@ describe('YazhiChat API architecture & permissions', () => {
         .getConversationMessages('usr_reg_1', 'usr_ranked')
         .find((item) => item.id === message.id)?.readAt,
     ).toBe(readAt);
+    expect(dataStore.getTotalUnreadPmCount('usr_reg_1')).toBe(0);
+  });
+
+  it('waits for MongoDB read-state writes before completing a read transition', async () => {
+    const isolatedStore = new DataStore();
+    await isolatedStore.init(false);
+    await isolatedStore.addPrivateMessage(
+      'usr_ranked',
+      'usr_reg_1',
+      'Mongo read transition test',
+      [],
+    );
+    (isolatedStore as unknown as { mode: 'mongodb' }).mode = 'mongodb';
+
+    let releaseWrites!: () => void;
+    const writesPending = new Promise<void>((resolve) => {
+      releaseWrites = resolve;
+    });
+    const updateResult = {
+      acknowledged: true,
+      matchedCount: 1,
+      modifiedCount: 1,
+      upsertedCount: 0,
+      upsertedId: null,
+    };
+    const conversationQuery = PrivateConversationModel.updateOne({}, {});
+    const messageQuery = PrivateMessageModel.updateMany({}, {});
+    const conversationWrite = vi
+      .spyOn(PrivateConversationModel, 'updateOne')
+      .mockReturnValue(conversationQuery);
+    const messageWrite = vi
+      .spyOn(PrivateMessageModel, 'updateMany')
+      .mockReturnValue(messageQuery);
+    const conversationExec = vi
+      .spyOn(conversationQuery, 'exec')
+      .mockImplementation(async () => {
+        await writesPending;
+        return updateResult;
+      });
+    const messageExec = vi
+      .spyOn(messageQuery, 'exec')
+      .mockImplementation(async () => {
+        await writesPending;
+        return updateResult;
+      });
+
+    try {
+      let completed = false;
+      const readTransition = isolatedStore
+        .markConversationRead('usr_reg_1', 'usr_ranked')
+        .then((readAt) => {
+          completed = true;
+          return readAt;
+        });
+
+      await vi.waitFor(() => {
+        expect(conversationExec).toHaveBeenCalledOnce();
+        expect(messageExec).toHaveBeenCalledOnce();
+      });
+      expect(completed).toBe(false);
+
+      releaseWrites();
+      expect(await readTransition).toBeTruthy();
+    } finally {
+      releaseWrites();
+      conversationWrite.mockRestore();
+      messageWrite.mockRestore();
+      conversationExec.mockRestore();
+      messageExec.mockRestore();
+    }
   });
 
   it('requires Ranked+ eligibility for profile BGM and does not count external links', async () => {

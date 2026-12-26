@@ -5456,22 +5456,25 @@ export class DataStore {
           pending.conversation.unreadCounts[userId] = 0;
         }
       }
-      void Promise.all([
-        PrivateConversationModel.updateOne(
-          { _id: convId },
-          { $set: { [`unreadCounts.${userId}`]: 0 } },
-        ),
-        PrivateMessageModel.updateMany(
-          {
-            conversationId: convId,
-            recipientId: userId,
-            readAt: { $exists: false },
-          },
-          { $set: { readAt: now } },
-        ),
-      ]).catch((error) =>
-        console.error('Unable to persist private-message read state:', error),
-      );
+      try {
+        await Promise.all([
+          PrivateConversationModel.updateOne(
+            { _id: convId },
+            { $set: { [`unreadCounts.${userId}`]: 0 } },
+          ),
+          PrivateMessageModel.updateMany(
+            {
+              conversationId: convId,
+              recipientId: userId,
+              readAt: { $exists: false },
+            },
+            { $set: { readAt: now } },
+          ),
+        ]);
+      } catch (error) {
+        console.error('Unable to persist private-message read state:', error);
+        throw error;
+      }
     }
     return now;
   }

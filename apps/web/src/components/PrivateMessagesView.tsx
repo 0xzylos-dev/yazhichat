@@ -2,6 +2,7 @@ import {
   lazy,
   memo,
   Suspense,
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -86,7 +87,7 @@ import {
   MemberDirectoryPanel,
   type MemberDirectoryUser,
 } from './MemberDirectoryPanel';
-import { RoleBadge, UserAvatar } from './RoleBadge';
+import { UserAvatar } from './RoleBadge';
 import { UserRankBadge } from './UserRankBadge';
 import { MutedChatNotice } from './MutedChatNotice';
 
@@ -136,6 +137,49 @@ interface PrivateMessageRowProps {
   onJumpToMessage: (messageId: string) => void;
 }
 
+function getLocalDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatPmTimeBand(date: Date): string {
+  const now = new Date();
+  const today = getLocalDateKey(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const dateKey = getLocalDateKey(date);
+  const time = date.toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  if (dateKey === today) return `Today ${time}`;
+  if (dateKey === getLocalDateKey(yesterday)) return `Yesterday ${time}`;
+  return `${date.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+  })} ${time}`;
+}
+
+function formatPmDateBand(date: Date): string {
+  const now = new Date();
+  const today = getLocalDateKey(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const dateKey = getLocalDateKey(date);
+
+  if (dateKey === today) return 'Today';
+  if (dateKey === getLocalDateKey(yesterday)) return 'Yesterday';
+  return date.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+  });
+}
+
 const PrivateMessageRow = memo(function PrivateMessageRow({
   message: m,
   isMe,
@@ -169,14 +213,22 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
   const replyExcerpt = m.replyTo
     ? removeEmbeddedMediaUrls(m.replyTo.excerpt, replyAttachments)
     : '';
+  const mediaOnly =
+    !m.replyTo &&
+    m.attachments.length > 0 &&
+    removeEmbeddedMediaUrls(m.text, m.attachments).trim().length === 0 &&
+    m.attachments.every((attachment) =>
+      ['gif', 'sticker', 'youtube'].includes(attachment.kind),
+    );
+  const stickerOnly =
+    mediaOnly &&
+    m.attachments.every((attachment) => attachment.kind === 'sticker');
 
   function handleSwipeStart(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.pointerType === 'mouse' || !event.isPrimary) return;
     if (
       event.target instanceof Element &&
-      event.target.closest(
-        'button, a, input, textarea, select, [role="button"]',
-      )
+      event.target.closest('input, textarea, select')
     )
       return;
     swipeStartRef.current = {
@@ -228,7 +280,7 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
   return (
     <div
       id={`pm-message-${m.id}`}
-      className={`pm-bubble-row ${isMe ? 'me' : 'peer'}`}
+      className={`pm-bubble-row ${isMe ? 'me' : 'peer'}${mediaOnly ? ' is-media-only' : ''}`}
       onPointerDown={handleSwipeStart}
       onPointerMove={handleSwipeMove}
       onPointerUp={handleSwipeEnd}
@@ -237,77 +289,20 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
       <span className="message-reply-swipe-indicator" aria-hidden="true">
         <Reply size={17} />
       </span>
-      <div className="pm-bubble">
-        {m.replyTo && (
-          <button
-            type="button"
-            className="reply-quote pm-reply-quote"
-            onClick={() => onJumpToMessage(m.replyTo!.messageId)}
-            aria-label={`Jump to ${m.replyTo.senderUsername}'s original message`}
-            title="Jump to original message"
-          >
-            <span className="reply-quote-icon">
-              <Reply size={12} aria-hidden="true" />
-            </span>
-            <span className="reply-quote-content">
-              <strong>{m.replyTo.senderUsername || senderUsername}</strong>
-              {replyExcerpt && replyExcerpt !== '[Media]' && (
-                <span className="reply-quote-excerpt">{replyExcerpt}</span>
-              )}
-              {replyAttachments.length > 0 && (
-                <span className="reply-quote-media-list" aria-hidden="true">
-                  {replyAttachments.slice(0, 3).map((attachment, index) => {
-                    const mediaUrl =
-                      attachment.kind === 'audio'
-                        ? ''
-                        : attachment.previewUrl ||
-                          (attachment.kind === 'youtube' && attachment.youtubeId
-                            ? `https://i.ytimg.com/vi/${attachment.youtubeId}/hqdefault.jpg`
-                            : '') ||
-                          (attachment.kind === 'sticker' && attachment.stickerId
-                            ? stickersById.get(attachment.stickerId)?.url
-                            : undefined) ||
-                          (['sticker', 'gif'].includes(attachment.kind)
-                            ? attachment.url ||
-                              (attachment.provider === 'giphy' &&
-                              attachment.providerId
-                                ? `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`
-                                : '')
-                            : '');
-                    return mediaUrl ? (
-                      <img
-                        key={`${m.replyTo!.messageId}-${index}`}
-                        className="reply-quote-thumbnail"
-                        src={mediaUrl}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    ) : (
-                      <span
-                        key={`${m.replyTo!.messageId}-${index}`}
-                        className={`reply-quote-thumbnail reply-quote-media-mask is-${attachment.kind}`}
-                      >
-                        {attachment.kind === 'audio' ? (
-                          <Music2 size={17} />
-                        ) : attachment.kind === 'video' ||
-                          attachment.kind === 'youtube' ? (
-                          <Video size={17} />
-                        ) : attachment.kind === 'image' ? (
-                          <ImageIcon size={17} />
-                        ) : (
-                          <Sticker size={17} />
-                        )}
-                      </span>
-                    );
-                  })}
-                </span>
-              )}
-            </span>
-          </button>
-        )}
-        {youtubeAttachments.length > 0 && (
-          <div className="msg-attachments youtube-message-attachments">
+      {mediaOnly ? (
+        stickerOnly ? (
+          <div className="sticker-only-attachments">
+            {m.attachments.map((attachment, index) => (
+              <AttachmentCard
+                key={`${m.id}-sticker-${index}`}
+                attachment={attachment}
+                stickersById={stickersById}
+                onStickerClick={() => onReinsertSticker(attachment)}
+              />
+            ))}
+          </div>
+        ) : (
+          <>
             {youtubeAttachments.map((attachment, index) => (
               <AttachmentCard
                 key={`${m.id}-youtube-${index}`}
@@ -315,28 +310,22 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
                 stickersById={stickersById}
               />
             ))}
-          </div>
-        )}
-        {inlineStickers.length > 0
-          ? splitTextWithInlineStickers(m.text, inlineStickers).map(
-              (part, index) =>
-                part.kind === 'text' ? (
-                  <span className="inline-sticker-text" key={`text-${index}`}>
-                    {removeEmbeddedMediaUrls(part.text, m.attachments)}
-                  </span>
-                ) : (
-                  <AttachmentCard
-                    key={`sticker-${index}`}
-                    attachment={part.attachment}
-                    stickersById={stickersById}
-                    inline
-                    onStickerClick={() => onReinsertSticker(part.attachment)}
-                  />
-                ),
-            )
-          : removeEmbeddedMediaUrls(m.text, m.attachments)}
-        {remainingAttachments.length > 0 && (
-          <div className="msg-attachments">
+            {inlineStickers.length > 0
+              ? splitTextWithInlineStickers(m.text, inlineStickers).map(
+                  (part, index) =>
+                    part.kind === 'text' ? null : (
+                      <AttachmentCard
+                        key={`sticker-${index}`}
+                        attachment={part.attachment}
+                        stickersById={stickersById}
+                        inline
+                        onStickerClick={() =>
+                          onReinsertSticker(part.attachment)
+                        }
+                      />
+                    ),
+                )
+              : null}
             {remainingAttachments.map((att, idx) => (
               <AttachmentCard
                 key={`${m.id}-${idx}`}
@@ -345,9 +334,120 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
                 onStickerClick={() => onReinsertSticker(att)}
               />
             ))}
-          </div>
-        )}
-      </div>
+          </>
+        )
+      ) : (
+        <div className="pm-bubble">
+          {m.replyTo && (
+            <button
+              type="button"
+              className="reply-quote pm-reply-quote"
+              onClick={() => onJumpToMessage(m.replyTo!.messageId)}
+              aria-label={`Jump to ${m.replyTo.senderUsername}'s original message`}
+              title="Jump to original message"
+            >
+              <span className="reply-quote-icon">
+                <Reply size={12} aria-hidden="true" />
+              </span>
+              <span className="reply-quote-content">
+                <strong>{m.replyTo.senderUsername || senderUsername}</strong>
+                {replyExcerpt && replyExcerpt !== '[Media]' && (
+                  <span className="reply-quote-excerpt">{replyExcerpt}</span>
+                )}
+                {replyAttachments.length > 0 && (
+                  <span className="reply-quote-media-list" aria-hidden="true">
+                    {replyAttachments.slice(0, 3).map((attachment, index) => {
+                      const mediaUrl =
+                        attachment.kind === 'audio'
+                          ? ''
+                          : attachment.previewUrl ||
+                            (attachment.kind === 'youtube' &&
+                            attachment.youtubeId
+                              ? `https://i.ytimg.com/vi/${attachment.youtubeId}/hqdefault.jpg`
+                              : '') ||
+                            (attachment.kind === 'sticker' &&
+                            attachment.stickerId
+                              ? stickersById.get(attachment.stickerId)?.url
+                              : undefined) ||
+                            (['sticker', 'gif'].includes(attachment.kind)
+                              ? attachment.url ||
+                                (attachment.provider === 'giphy' &&
+                                attachment.providerId
+                                  ? `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId)}/giphy.gif`
+                                  : '')
+                              : '');
+                      return mediaUrl ? (
+                        <img
+                          key={`${m.replyTo!.messageId}-${index}`}
+                          className="reply-quote-thumbnail"
+                          src={mediaUrl}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <span
+                          key={`${m.replyTo!.messageId}-${index}`}
+                          className={`reply-quote-thumbnail reply-quote-media-mask is-${attachment.kind}`}
+                        >
+                          {attachment.kind === 'audio' ? (
+                            <Music2 size={17} />
+                          ) : attachment.kind === 'video' ||
+                            attachment.kind === 'youtube' ? (
+                            <Video size={17} />
+                          ) : attachment.kind === 'image' ? (
+                            <ImageIcon size={17} />
+                          ) : (
+                            <Sticker size={17} />
+                          )}
+                        </span>
+                      );
+                    })}
+                  </span>
+                )}
+              </span>
+            </button>
+          )}
+          {youtubeAttachments.length > 0 &&
+            youtubeAttachments.map((attachment, index) => (
+              <AttachmentCard
+                key={`${m.id}-youtube-${index}`}
+                attachment={attachment}
+                stickersById={stickersById}
+              />
+            ))}
+          {inlineStickers.length > 0
+            ? splitTextWithInlineStickers(m.text, inlineStickers).map(
+                (part, index) =>
+                  part.kind === 'text' ? (
+                    <span className="inline-sticker-text" key={`text-${index}`}>
+                      {removeEmbeddedMediaUrls(part.text, m.attachments)}
+                    </span>
+                  ) : (
+                    <AttachmentCard
+                      key={`sticker-${index}`}
+                      attachment={part.attachment}
+                      stickersById={stickersById}
+                      inline
+                      onStickerClick={() => onReinsertSticker(part.attachment)}
+                    />
+                  ),
+              )
+            : removeEmbeddedMediaUrls(m.text, m.attachments)}
+          {remainingAttachments.length > 0 && (
+            <div className="msg-attachments">
+              {remainingAttachments.map((att, idx) => (
+                <AttachmentCard
+                  key={`${m.id}-${idx}`}
+                  attachment={att}
+                  stickersById={stickersById}
+                  onStickerClick={() => onReinsertSticker(att)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <button
         type="button"
         className="mini-action-btn pm-reply-action"
@@ -358,20 +458,16 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
         <Reply size={14} aria-hidden="true" />
       </button>
       <div
+        className="pm-message-meta"
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 5,
-          fontSize: 10,
-          color: 'var(--text-muted)',
+          fontSize: 12,
+          color: '#d8e4f3',
+          justifyContent: 'flex-end',
         }}
       >
-        <span>
-          {new Date(m.createdAt).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          })}
-        </span>
         {isMe && (
           <span
             title={
@@ -396,11 +492,11 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
             {isSending ? (
               <span aria-hidden="true">…</span>
             ) : m.readAt ? (
-              <CheckCheck size={12} color="#60d4a0" />
+              <CheckCheck size={13} color="#319cff" />
             ) : m.deliveredAt ? (
-              <CheckCheck size={12} color="var(--text-muted)" />
+              <CheckCheck size={13} color="#b9c7d8" />
             ) : (
-              <Check size={12} color="var(--text-muted)" />
+              <Check size={13} color="#b9c7d8" />
             )}
           </span>
         )}
@@ -480,6 +576,7 @@ export function PrivateMessagesView({
   const [selectedPeer, setSelectedPeer] = useState<PublicUserSummary | null>(
     earlyPeer,
   );
+  const selectedPeerRef = useRef(selectedPeer);
   const [messages, setMessages] = useState<PrivateMessageItem[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
   const [visibleMessageCount, setVisibleMessageCount] = useState(
@@ -539,6 +636,10 @@ export function PrivateMessagesView({
   useEffect(() => {
     pmConversationCache.set(conversationCacheKey, conversations);
   }, [conversationCacheKey, conversations]);
+
+  useEffect(() => {
+    selectedPeerRef.current = selectedPeer;
+  }, [selectedPeer]);
 
   useEffect(
     () => () => {
@@ -725,7 +826,14 @@ export function PrivateMessagesView({
         conversationCacheKey,
         session.token,
       );
-      setConversations(data.conversations);
+      const activePeerId = selectedPeerRef.current?.id;
+      setConversations(
+        data.conversations.map((conversation) =>
+          conversation.peer.id === activePeerId
+            ? { ...conversation, unreadCount: 0 }
+            : conversation,
+        ),
+      );
       if (unreadRevision === unreadRevisionRef.current) {
         onUnreadCountChange(data.totalUnread);
       }
@@ -758,7 +866,15 @@ export function PrivateMessagesView({
 
   async function loadThread(peerId: string) {
     if (!canAccessPrivateMessages) return;
+    unreadRevisionRef.current += 1;
     const unreadRevision = unreadRevisionRef.current;
+    setConversations((prev) =>
+      prev.map((conversation) =>
+        conversation.peer.id === peerId
+          ? { ...conversation, unreadCount: 0 }
+          : conversation,
+      ),
+    );
     const requestId = ++threadRequestRef.current;
     const cacheKey = `${session.user.id}:${peerId}`;
     const cached = pmThreadCache.get(cacheKey);
@@ -783,6 +899,14 @@ export function PrivateMessagesView({
       if (requestId === threadRequestRef.current) {
         cachePmThread(cacheKey, data.messages);
         setMessages(data.messages);
+        const el = threadRef.current;
+        if (el) {
+          [0, 50, 150, 350].forEach((delay) =>
+            window.setTimeout(() => {
+              el.scrollTop = el.scrollHeight;
+            }, delay),
+          );
+        }
         if (unreadRevision === unreadRevisionRef.current) {
           onUnreadCountChange(data.totalUnread);
         }
@@ -852,10 +976,36 @@ export function PrivateMessagesView({
   useEffect(() => {
     const el = threadRef.current;
     if (!el) return;
-    const frame = window.requestAnimationFrame(() => {
+    let cancelled = false;
+    const scrollToLatest = () => {
+      if (cancelled) return;
       el.scrollTop = el.scrollHeight;
+      window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        el.scrollTop = el.scrollHeight;
+        window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          el.scrollTop = el.scrollHeight;
+        });
+      });
+    };
+    el.setAttribute('data-scroll-anchoring', 'true');
+    const frame = window.requestAnimationFrame(() => {
+      scrollToLatest();
+      [50, 150, 350, 900].forEach((delay) =>
+        window.setTimeout(() => {
+          scrollToLatest();
+          if (delay === 900 && !cancelled) {
+            el.removeAttribute('data-scroll-anchoring');
+          }
+        }, delay),
+      );
     });
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      el.removeAttribute('data-scroll-anchoring');
+    };
   }, [latestThreadMessageId, selectedPeer?.id]);
 
   useEffect(() => {
@@ -923,11 +1073,20 @@ export function PrivateMessagesView({
               method: 'POST',
               token: session.token,
             },
-          ).then((res) => {
-            if (readRevision === unreadRevisionRef.current) {
-              onUnreadCountChange(res.totalUnread);
-            }
-          });
+          )
+            .then((res) => {
+              if (readRevision === unreadRevisionRef.current) {
+                onUnreadCountChange(res.totalUnread);
+              }
+            })
+            .catch((error: unknown) => {
+              onNotify(
+                error instanceof Error
+                  ? error.message
+                  : 'Could not mark private messages as read',
+                'error',
+              );
+            });
         }
       }
       const unreadDelta =
@@ -1932,16 +2091,10 @@ export function PrivateMessagesView({
                   />
                   <span className="pm-thread-user">
                     <span className="pm-thread-name-row">
-                      <UserRankBadge
-                        role={selectedPeer.role}
-                        size={18}
-                        className="pm-thread-rank-badge"
-                      />
                       <strong className="pm-thread-username">
                         {selectedPeer.username}
                       </strong>
                     </span>
-                    <RoleBadge role={selectedPeer.role} />
                   </span>
                 </button>
               </div>
@@ -1949,26 +2102,26 @@ export function PrivateMessagesView({
               <div className="pm-thread-actions">
                 <button
                   type="button"
-                  className="icon-btn pm-header-action-btn"
+                  className="pm-header-icon-action"
                   onClick={() => onMinimizeChat(selectedPeer)}
                   title="Minimize chat"
                   aria-label={`Minimize chat with ${selectedPeer.username}`}
                 >
-                  <Minus size={16} />
+                  <Minus size={17} />
                 </button>
                 <button
                   type="button"
-                  className="btn-danger pm-delete-btn"
+                  className="pm-header-icon-action pm-delete-header-action"
                   onClick={() => setConfirmDeleteConversation(true)}
                   title="Delete conversation for both users"
                   aria-label={`Delete conversation with ${selectedPeer.username} for both users`}
                 >
-                  <Trash2 size={15} />
+                  <Trash2 size={17} />
                 </button>
                 <div className="pm-profile-actions" ref={profileActionsRef}>
                   <button
                     type="button"
-                    className="icon-btn pm-header-action-btn"
+                    className="pm-header-icon-action"
                     aria-haspopup="menu"
                     aria-expanded={profileActionsOpen}
                     onClick={() => setProfileActionsOpen((open) => !open)}
@@ -2009,7 +2162,7 @@ export function PrivateMessagesView({
                 </div>
                 <button
                   type="button"
-                  className="icon-btn pm-header-action-btn pm-close-btn"
+                  className="pm-header-icon-action pm-close-btn"
                   onClick={() => onCloseChat(selectedPeer.id)}
                   title="Close private chat and return to Main Lounge"
                   aria-label="Close private chat and return to Main Lounge"
@@ -2062,28 +2215,47 @@ export function PrivateMessagesView({
                 </div>
               )}
 
-              {visibleMessages.map((m) => (
-                <PrivateMessageRow
-                  key={m.id}
-                  message={m}
-                  isMe={m.senderId === session.user.id}
-                  isSending={pendingMessageIds.has(m.id)}
-                  senderUsername={
-                    m.senderId === session.user.id
-                      ? session.user.username
-                      : (selectedPeer?.username ?? 'Member')
-                  }
-                  stickersById={stickersById}
-                  onReinsertSticker={stableReinsertSticker}
-                  onReply={(message) => {
-                    setReplyTarget(message);
-                    window.requestAnimationFrame(() =>
-                      messageInputRef.current?.focus(),
-                    );
-                  }}
-                  onJumpToMessage={jumpToMessage}
-                />
-              ))}
+              {visibleMessages.map((m, index) => {
+                const messageDate = new Date(m.createdAt);
+                const previousDate =
+                  index > 0
+                    ? new Date(visibleMessages[index - 1]!.createdAt)
+                    : null;
+                const showDayBand =
+                  !previousDate ||
+                  getLocalDateKey(messageDate) !==
+                    getLocalDateKey(previousDate);
+                return (
+                  <Fragment key={m.id}>
+                    {showDayBand && (
+                      <div className="pm-time-band">
+                        {index === 0
+                          ? formatPmTimeBand(messageDate)
+                          : formatPmDateBand(messageDate)}
+                      </div>
+                    )}
+                    <PrivateMessageRow
+                      message={m}
+                      isMe={m.senderId === session.user.id}
+                      isSending={pendingMessageIds.has(m.id)}
+                      senderUsername={
+                        m.senderId === session.user.id
+                          ? session.user.username
+                          : (selectedPeer?.username ?? 'Member')
+                      }
+                      stickersById={stickersById}
+                      onReinsertSticker={stableReinsertSticker}
+                      onReply={(message) => {
+                        setReplyTarget(message);
+                        window.requestAnimationFrame(() =>
+                          messageInputRef.current?.focus(),
+                        );
+                      }}
+                      onJumpToMessage={jumpToMessage}
+                    />
+                  </Fragment>
+                );
+              })}
             </div>
 
             {isMuted ? (
