@@ -2678,7 +2678,7 @@ export function PrivateMessagesView({
                             cancellable={uploadingMedia}
                           />
                         ) : (
-                          <Plus size={16} />
+                          <Plus size={28} />
                         )}
                       </button>
                       <button
