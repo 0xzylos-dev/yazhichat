@@ -1281,12 +1281,8 @@ export function StaffConsoleView({
 
   if (!data) {
     return (
-      <div className="page-scroll">
-        <div className="page-container">
-          <div className="card staff-console-loading">
-            <LoadingIndicator ariaLabel="Loading staff control panel" />
-          </div>
-        </div>
+      <div className="page-scroll staff-console-loading-page">
+        <LoadingIndicator ariaLabel="Loading staff control panel" />
       </div>
     );
   }

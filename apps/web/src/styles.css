@@ -6826,9 +6826,8 @@ img.reply-quote-thumbnail,
   font-size: 13px;
 }
 
-.staff-console-loading {
+.staff-console-loading-page {
   display: grid;
-  min-height: 150px;
   place-items: center;
 }
 
