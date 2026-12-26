@@ -3,6 +3,7 @@ import { DoorOpen, Send, Shield } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { apiRequest } from '../lib/api';
 import type { SessionState, StaffRoomMessage } from '../types';
+import { LoadingIndicator } from './LoadingIndicator';
 
 interface StaffLoungeViewProps {
   session: SessionState;
@@ -159,7 +160,10 @@ export function StaffLoungeView({
         aria-label="Staff Lounge messages"
       >
         {loading ? (
-          <p className="staff-lounge-empty">Loading staff discussion…</p>
+          <LoadingIndicator
+            className="staff-lounge-loading"
+            ariaLabel="Loading staff discussion"
+          />
         ) : messages.length === 0 ? (
           <p className="staff-lounge-empty">
             No messages yet. Start the staff discussion.

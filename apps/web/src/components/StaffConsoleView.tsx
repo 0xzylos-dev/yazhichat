@@ -60,6 +60,7 @@ import type { StaffTab } from './StaffConsoleActionMenu';
 import { roleDisplayName, RoleBadge, TierBadge, UserAvatar } from './RoleBadge';
 import { ChatDisplayPreferencesSheet } from './ChatDisplayPreferencesSheet';
 import { StaffApplicationsInbox } from './StaffApplicationsInbox';
+import { LoadingIndicator } from './LoadingIndicator';
 import {
   getDefaultModerationDuration,
   getModerationDurationMinutes,
@@ -1282,8 +1283,8 @@ export function StaffConsoleView({
     return (
       <div className="page-scroll">
         <div className="page-container">
-          <div className="card">
-            Loading {session.user.role} control panel...
+          <div className="card staff-console-loading">
+            <LoadingIndicator ariaLabel="Loading staff control panel" />
           </div>
         </div>
       </div>
@@ -1328,8 +1329,8 @@ export function StaffConsoleView({
           </section>
 
           {mediaBreakdownLoading && !mediaBreakdown && (
-            <div className="card" role="status">
-              Scanning the R2 bucket…
+            <div className="card media-pool-breakdown-scan">
+              <LoadingIndicator ariaLabel="Scanning Cloudflare R2 storage" />
             </div>
           )}
           {mediaBreakdownError && (
@@ -2400,9 +2401,11 @@ export function StaffConsoleView({
                   {visibleStaffUsers.length === 0 ? (
                     <tr className="staff-users-empty-row">
                       <td colSpan={6}>
-                        {data
-                          ? 'No users match these filters.'
-                          : 'Loading users…'}
+                        {data ? (
+                          'No users match these filters.'
+                        ) : (
+                          <LoadingIndicator ariaLabel="Loading users" />
+                        )}
                       </td>
                     </tr>
                   ) : (
@@ -2613,9 +2616,10 @@ export function StaffConsoleView({
                 Could not load deletion requests: {accountInsightsError}
               </p>
             ) : accountInsightsLoading && !accountInsights ? (
-              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-                Loading deletion requests…
-              </p>
+              <LoadingIndicator
+                className="staff-inline-loading"
+                ariaLabel="Loading deletion requests"
+              />
             ) : !accountInsights?.deletionRequests.length ? (
               <p style={{ margin: 0, color: 'var(--text-muted)' }}>
                 No pending account deletion requests.
@@ -2694,9 +2698,10 @@ export function StaffConsoleView({
                 Could not load account IP activity: {accountInsightsError}
               </p>
             ) : accountInsightsLoading && !accountInsights ? (
-              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-                Loading account IP activity…
-              </p>
+              <LoadingIndicator
+                className="staff-inline-loading"
+                ariaLabel="Loading account IP activity"
+              />
             ) : !accountInsights?.accounts.length ? (
               <p style={{ margin: 0, color: 'var(--text-muted)' }}>
                 No registered accounts found.

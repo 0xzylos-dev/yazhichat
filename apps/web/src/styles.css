@@ -6826,6 +6826,31 @@ img.reply-quote-thumbnail,
   font-size: 13px;
 }
 
+.staff-console-loading {
+  display: grid;
+  min-height: 150px;
+  place-items: center;
+}
+
+.staff-inline-loading {
+  justify-content: flex-start;
+  min-height: 32px;
+}
+
+.staff-lounge-loading {
+  min-height: 100px;
+}
+
+.staff-applications-loading {
+  min-height: 100px;
+}
+
+.media-pool-breakdown-scan {
+  display: grid;
+  min-height: 90px;
+  place-items: center;
+}
+
 .auth-submit-loading {
   display: inline-flex;
   align-items: center;

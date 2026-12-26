@@ -8,6 +8,8 @@ import type {
   StaffApplicationRole,
 } from '../types';
 import { UserAvatar } from './RoleBadge';
+import { LoadingIndicator } from './LoadingIndicator';
+import { MediaTransferIndicator } from './MediaTransferIndicator';
 
 interface ApplicationItem {
   id: string;
@@ -107,9 +109,10 @@ function ApplicationAudio({
       className="btn-secondary"
       type="button"
       disabled={loading}
+      aria-label={loading ? 'Loading recording' : undefined}
       onClick={() => void loadAudio()}
     >
-      {loading ? 'Loading recording…' : 'Listen to recording'}
+      {loading ? <MediaTransferIndicator /> : 'Listen to recording'}
     </button>
   );
 }
@@ -326,7 +329,10 @@ export function StaffApplicationsInbox({
         </p>
       )}
       {loading ? (
-        <p className="muted-text">Loading applications…</p>
+        <LoadingIndicator
+          className="staff-applications-loading"
+          ariaLabel="Loading staff applications"
+        />
       ) : applications.length === 0 ? (
         <p className="muted-text">No staff applications have been received.</p>
       ) : filteredApplications.length === 0 ? (

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { apiRequest } from '../lib/api';
 import type { SessionState } from '../types';
 import yazhiChatLogo from '../assets/yazhichat-logo.svg';
+import { MediaTransferIndicator } from './MediaTransferIndicator';
 
 export function MaintenanceScreen({
   onAuthenticated,
@@ -104,8 +105,13 @@ export function MaintenanceScreen({
               {error}
             </p>
           )}
-          <button type="submit" className="btn-primary" disabled={loading}>
-            {loading ? 'Checking access…' : 'Enter Staff Lounge'}
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={loading}
+            aria-label={loading ? 'Checking staff access' : undefined}
+          >
+            {loading ? <MediaTransferIndicator /> : 'Enter Staff Lounge'}
           </button>
         </form>
       </section>
