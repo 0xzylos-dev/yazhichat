@@ -23,6 +23,7 @@ import {
   type ActiveChatMedia,
   type ChatMediaKind,
 } from '../lib/chatMediaPlayback';
+import { MediaTransferIndicator } from './MediaTransferIndicator';
 
 interface PlaybackProgress {
   currentTime: number;
@@ -82,8 +83,28 @@ export function ChatMediaPlaybackControls() {
     audio: EMPTY_PROGRESS,
     video: EMPTY_PROGRESS,
   });
+  const [mediaLoading, setMediaLoading] = useState<
+    Record<ChatMediaKind, boolean>
+  >({
+    audio: false,
+    video: false,
+  });
   const audio = activeMedia.audio;
   const video = activeMedia.video;
+
+  useEffect(() => {
+    setMediaLoading((current) => ({
+      ...current,
+      audio: Boolean(audio?.provider === 'file'),
+    }));
+  }, [audio]);
+
+  useEffect(() => {
+    setMediaLoading((current) => ({
+      ...current,
+      video: Boolean(video),
+    }));
+  }, [video]);
 
   useEffect(() => {
     const main = document.querySelector('.workspace-main');
@@ -252,6 +273,7 @@ export function ChatMediaPlaybackControls() {
 
       if (payload.event === 'onReady') {
         youtubeReadyRef.current = true;
+        setMediaLoading((current) => ({ ...current, video: false }));
         const frame = youtubeFrameRef.current?.contentWindow;
         frame?.postMessage(
           JSON.stringify({
@@ -609,6 +631,9 @@ export function ChatMediaPlaybackControls() {
               <iframe
                 ref={youtubeFrameRef}
                 onLoad={initializeYouTubePlayer}
+                onError={() =>
+                  setMediaLoading((current) => ({ ...current, video: false }))
+                }
                 className="chat-media-video"
                 src={getYouTubeEmbedUrl(media, true, 0)}
                 title={media.title}
@@ -623,13 +648,35 @@ export function ChatMediaPlaybackControls() {
                 src={media.url}
                 playsInline
                 preload="metadata"
-                onLoadedMetadata={(event) =>
+                onLoadStart={() =>
+                  setMediaLoading((current) => ({
+                    ...current,
+                    video: true,
+                  }))
+                }
+                onLoadedMetadata={(event) => {
+                  setMediaLoading((current) => ({
+                    ...current,
+                    video: false,
+                  }));
                   setPlaybackState('video', {
                     duration: Number.isFinite(event.currentTarget.duration)
                       ? event.currentTarget.duration
                       : 0,
                     currentTime: event.currentTarget.currentTime,
-                  })
+                  });
+                }}
+                onCanPlay={() =>
+                  setMediaLoading((current) => ({
+                    ...current,
+                    video: false,
+                  }))
+                }
+                onError={() =>
+                  setMediaLoading((current) => ({
+                    ...current,
+                    video: false,
+                  }))
                 }
                 onPlay={() =>
                   setPlaybackState('video', { playing: true, ended: false })
@@ -719,6 +766,16 @@ export function ChatMediaPlaybackControls() {
             </button>
           </div>
         </div>
+        {mediaLoading[media.kind] && (
+          <div
+            className="chat-media-loading-overlay"
+            role="status"
+            aria-label="Loading media"
+          >
+            <MediaTransferIndicator />
+            <span>Loading media…</span>
+          </div>
+        )}
       </section>
     );
   }
@@ -803,13 +860,23 @@ export function ChatMediaPlaybackControls() {
           src={audio.url}
           preload="metadata"
           aria-label={audio.title}
-          onLoadedMetadata={(event) =>
+          onLoadStart={() =>
+            setMediaLoading((current) => ({ ...current, audio: true }))
+          }
+          onLoadedMetadata={(event) => {
+            setMediaLoading((current) => ({ ...current, audio: false }));
             setPlaybackState('audio', {
               duration: Number.isFinite(event.currentTarget.duration)
                 ? event.currentTarget.duration
                 : 0,
               currentTime: event.currentTarget.currentTime,
-            })
+            });
+          }}
+          onCanPlay={() =>
+            setMediaLoading((current) => ({ ...current, audio: false }))
+          }
+          onError={() =>
+            setMediaLoading((current) => ({ ...current, audio: false }))
           }
           onPlay={() =>
             setPlaybackState('audio', { playing: true, ended: false })

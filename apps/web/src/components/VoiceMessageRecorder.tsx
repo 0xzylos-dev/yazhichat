@@ -3,7 +3,9 @@ import { Mic, Square } from 'lucide-react';
 
 interface VoiceMessageRecorderProps {
   disabled?: boolean;
+  className?: string;
   onRecordingComplete: (file: File) => void;
+  onRecordingStateChange?: (recording: boolean) => void;
   onError: (message: string) => void;
 }
 
@@ -81,7 +83,9 @@ function getRecordingError(error: unknown) {
 
 export function VoiceMessageRecorder({
   disabled = false,
+  className,
   onRecordingComplete,
+  onRecordingStateChange,
   onError,
 }: VoiceMessageRecorderProps) {
   const [isRecording, setIsRecording] = useState(false);
@@ -90,8 +94,10 @@ export function VoiceMessageRecorder({
   const streamRef = useRef<MediaStream | null>(null);
   const mountedRef = useRef(true);
   const onRecordingCompleteRef = useRef(onRecordingComplete);
+  const onRecordingStateChangeRef = useRef(onRecordingStateChange);
   const onErrorRef = useRef(onError);
   onRecordingCompleteRef.current = onRecordingComplete;
+  onRecordingStateChangeRef.current = onRecordingStateChange;
   onErrorRef.current = onError;
 
   useEffect(() => {
@@ -164,6 +170,7 @@ export function VoiceMessageRecorder({
         if (activeRecorder.state !== 'inactive') activeRecorder.stop();
         if (mountedRef.current) {
           setIsRecording(false);
+          onRecordingStateChangeRef.current?.(false);
           onErrorRef.current('Audio recording failed. Please try again.');
         }
       };
@@ -174,6 +181,7 @@ export function VoiceMessageRecorder({
         releaseStream(recordingStream);
         if (!mountedRef.current) return;
         setIsRecording(false);
+        onRecordingStateChangeRef.current?.(false);
 
         if (failed) return;
 
@@ -198,6 +206,7 @@ export function VoiceMessageRecorder({
 
       activeRecorder.start(1000);
       setIsRecording(true);
+      onRecordingStateChangeRef.current?.(true);
     } catch (error) {
       if (recorder) {
         recorder.ondataavailable = null;
@@ -209,6 +218,7 @@ export function VoiceMessageRecorder({
       if (stream) releaseStream(stream);
       if (mountedRef.current) {
         setIsRecording(false);
+        onRecordingStateChangeRef.current?.(false);
         onErrorRef.current(getRecordingError(error));
       }
     } finally {
@@ -227,7 +237,7 @@ export function VoiceMessageRecorder({
   return (
     <button
       type="button"
-      className={`tool-pill composer-icon-btn composer-mic-btn ${isRecording ? 'active' : ''}`}
+      className={`tool-pill composer-icon-btn composer-mic-btn ${className ?? ''} ${isRecording ? 'active' : ''}`}
       onClick={toggleRecording}
       disabled={(disabled && !isRecording) || isStarting}
       title={

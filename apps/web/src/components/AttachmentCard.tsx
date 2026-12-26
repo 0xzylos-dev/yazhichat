@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ExternalLink, Images, Play, Video, Volume2, X } from 'lucide-react';
 import type { MessageAttachment, StickerPackItem } from '../types';
 import { startChatMedia, type ChatMediaKind } from '../lib/chatMediaPlayback';
+import { MediaTransferIndicator } from './MediaTransferIndicator';
 
 export function AttachmentCard({
   attachment,
@@ -29,6 +30,7 @@ export function AttachmentCard({
       ? attachment.kind
       : getFileMediaKind(attachment.mimeType, attachment.url);
   const [imageOpen, setImageOpen] = useState(false);
+  const [imageLoading, setImageLoading] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const closeImageButtonRef = useRef<HTMLButtonElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -46,6 +48,7 @@ export function AttachmentCard({
         ? document.activeElement
         : null;
     setImageFailed(false);
+    setImageLoading(true);
     setImageOpen(true);
   }
 
@@ -87,8 +90,22 @@ export function AttachmentCard({
                 className="chat-image-viewer-image"
                 src={imageSource}
                 alt="Shared image"
-                onError={() => setImageFailed(true)}
+                onLoad={() => setImageLoading(false)}
+                onError={() => {
+                  setImageLoading(false);
+                  setImageFailed(true);
+                }}
               />
+            )}
+            {imageLoading && !imageFailed && (
+              <div
+                className="chat-media-loading-overlay"
+                role="status"
+                aria-label="Loading media"
+              >
+                <MediaTransferIndicator />
+                <span>Loading media…</span>
+              </div>
             )}
           </section>
         </div>,
@@ -246,8 +263,22 @@ export function AttachmentCard({
                     className="chat-image-viewer-image"
                     src={attachment.url}
                     alt="Shared image"
-                    onError={() => setImageFailed(true)}
+                    onLoad={() => setImageLoading(false)}
+                    onError={() => {
+                      setImageLoading(false);
+                      setImageFailed(true);
+                    }}
                   />
+                )}
+                {imageLoading && !imageFailed && (
+                  <div
+                    className="chat-media-loading-overlay"
+                    role="status"
+                    aria-label="Loading media"
+                  >
+                    <MediaTransferIndicator />
+                    <span>Loading media…</span>
+                  </div>
                 )}
               </section>
             </div>,

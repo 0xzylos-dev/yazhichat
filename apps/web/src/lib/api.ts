@@ -125,6 +125,7 @@ export async function apiUpload<T>(
   file: File,
   token: string,
   extraHeaders: Record<string, string> = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method: 'POST',
@@ -137,6 +138,7 @@ export async function apiUpload<T>(
     },
     credentials: 'include',
     body: file,
+    signal,
   });
 
   const data = (await response.json().catch(() => ({}))) as ApiErrorData;
@@ -169,6 +171,7 @@ export async function apiDownload(path: string, token: string): Promise<Blob> {
 export async function putFileToPresignedR2(
   uploadUrl: string,
   file: File,
+  signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(uploadUrl, {
     method: 'PUT',
@@ -176,6 +179,7 @@ export async function putFileToPresignedR2(
       'Content-Type': file.type || 'application/octet-stream',
     },
     body: file,
+    signal,
   });
   if (!response.ok) {
     throw new Error(`Direct media upload failed (${response.status})`);

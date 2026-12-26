@@ -67,6 +67,8 @@ import { GiphyPicker, type GiphySelection } from './GiphyPicker';
 import { ComposerMessageInput } from './ComposerMessageInput';
 import { getEditableSelection } from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
+import { MediaTransferIndicator } from './MediaTransferIndicator';
+import { LoadingIndicator } from './LoadingIndicator';
 import type {
   ConversationSummary,
   MessageAttachment,
@@ -592,6 +594,9 @@ export function PrivateMessagesView({
   const [composerFocused, setComposerFocused] = useState(false);
   const [visualCaretX, setVisualCaretX] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [mediaSending, setMediaSending] = useState(false);
+  const [voiceRecording, setVoiceRecording] = useState(false);
   const [pendingMessageIds, setPendingMessageIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -619,6 +624,7 @@ export function PrivateMessagesView({
   const isMuted = session.user.status === 'muted';
 
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const mediaUploadControllerRef = useRef<AbortController | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const profileActionsRef = useRef<HTMLDivElement | null>(null);
   const messageInputRef = useRef<HTMLInputElement | null>(null);
@@ -646,6 +652,7 @@ export function PrivateMessagesView({
       if (typingTimeoutRef.current !== null) {
         window.clearTimeout(typingTimeoutRef.current);
       }
+      mediaUploadControllerRef.current?.abort();
     },
     [],
   );
@@ -1282,6 +1289,10 @@ export function PrivateMessagesView({
     setActivePopover(null);
   }
 
+  function cancelMediaUpload() {
+    mediaUploadControllerRef.current?.abort();
+  }
+
   function handleKeyboardMediaFiles(files: File[]) {
     const file = files[0];
     if (!file) return;
@@ -1496,6 +1507,18 @@ export function PrivateMessagesView({
     }
 
     setSending(true);
+    const mediaUploadController =
+      !uploadedMedia && (directMediaFile || pendingMedia)
+        ? new AbortController()
+        : null;
+    const hasMediaToSend = Boolean(
+      directMediaFile || pendingMedia || uploadedMedia,
+    );
+    setMediaSending(hasMediaToSend);
+    if (mediaUploadController) {
+      mediaUploadControllerRef.current = mediaUploadController;
+      setUploadingMedia(true);
+    }
     let optimisticId: string | null = null;
     let clientMessageId: string | null = null;
     try {
@@ -1515,7 +1538,11 @@ export function PrivateMessagesView({
           fileToUpload,
           session.token,
           'public-chat',
+          mediaUploadController?.signal,
         );
+        if (mediaUploadController?.signal.aborted) {
+          throw new DOMException('Upload cancelled', 'AbortError');
+        }
         directMediaUploaded = Boolean(directMediaFile);
         setUploadedMedia(result.attachment);
         setPendingMedia(null);
@@ -1576,7 +1603,6 @@ export function PrivateMessagesView({
       setUploadedMedia(null);
       composerSelectionRef.current = null;
       setActivePopover(null);
-      setSending(false);
       socket?.emit('pm:typing', { peerId: peer.id, isTyping: false });
 
       const sendViaHttp = () =>
@@ -1731,12 +1757,21 @@ export function PrivateMessagesView({
           (directMediaUploaded ? null : (directMediaFile ?? null)),
       );
       setUploadedMedia((current) => current ?? originalUploadedMedia);
-      onNotify(
-        err instanceof Error ? err.message : 'Failed to send private message',
-        'error',
-      );
+      if (!mediaUploadController?.signal.aborted) {
+        onNotify(
+          err instanceof Error ? err.message : 'Failed to send private message',
+          'error',
+        );
+      }
     } finally {
       setSending(false);
+      setMediaSending(false);
+      if (mediaUploadController) {
+        if (mediaUploadControllerRef.current === mediaUploadController) {
+          mediaUploadControllerRef.current = null;
+        }
+        setUploadingMedia(false);
+      }
     }
   }
 
@@ -1915,6 +1950,13 @@ export function PrivateMessagesView({
     setInboxOnly(false);
     onCloseOnlineUsers();
   }
+
+  const hasComposerContent = Boolean(
+    draft.trim() ||
+    selectedStickerTokens.length > 0 ||
+    pendingMedia ||
+    uploadedMedia,
+  );
 
   if (!canAccessPrivateMessages) {
     const guestAccessDenied = session.isGuest;
@@ -2173,7 +2215,12 @@ export function PrivateMessagesView({
             </div>
 
             <div className="message-feed" ref={threadRef} style={{ gap: 10 }}>
-              {messages.length === 0 && (
+              {messages.length === 0 && loadingThread ? (
+                <LoadingIndicator
+                  className="pm-thread-loading"
+                  label="Loading messages…"
+                />
+              ) : messages.length === 0 ? (
                 <div
                   style={{
                     margin: 'auto',
@@ -2187,12 +2234,10 @@ export function PrivateMessagesView({
                     style={{ opacity: 0.4, marginBottom: 8 }}
                   />
                   <div>
-                    {loadingThread
-                      ? 'Loading messages…'
-                      : `No messages yet with ${selectedPeer.username}. Say hello!`}
+                    No messages yet with {selectedPeer.username}. Say hello!
                   </div>
                 </div>
-              )}
+              ) : null}
 
               {hiddenMessageCount > 0 && (
                 <div
@@ -2571,34 +2616,31 @@ export function PrivateMessagesView({
                           )}
                         />
                       )}
-                    {session.user.role !== 'OWNER' && (
+                    {session.user.role !== 'OWNER' &&
+                    (!hasComposerContent || voiceRecording) ? (
                       <VoiceMessageRecorder
+                        className="composer-send-btn composer-mic-send-btn"
                         disabled={
                           sending ||
                           isMuted ||
                           Boolean(pendingMedia || uploadedMedia)
                         }
                         onRecordingComplete={handleVoiceMessageRecorded}
+                        onRecordingStateChange={setVoiceRecording}
                         onError={(message) => onNotify(message, 'error')}
                       />
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-primary composer-send-btn"
+                        onClick={() => void sendMessage()}
+                        disabled={!hasComposerContent || sending || isMuted}
+                        title="Send message"
+                        aria-label="Send message"
+                      >
+                        <Send size={15} />
+                      </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn-primary composer-send-btn"
-                      onClick={() => void sendMessage()}
-                      disabled={
-                        (!draft.trim() &&
-                          selectedStickerTokens.length === 0 &&
-                          !pendingMedia &&
-                          !uploadedMedia) ||
-                        sending ||
-                        isMuted
-                      }
-                      title="Send message"
-                      aria-label="Send message"
-                    >
-                      <Send size={15} />
-                    </button>
                   </div>
 
                   <div className="composer-toolbar">
@@ -2606,12 +2648,38 @@ export function PrivateMessagesView({
                       <button
                         type="button"
                         className="tool-pill composer-icon-btn"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={sending || isMuted || Boolean(uploadedMedia)}
-                        title="Add media: photos 5 MB, videos 7.5 MB, audio 2 minutes"
-                        aria-label="Add media from device"
+                        onClick={() =>
+                          uploadingMedia
+                            ? cancelMediaUpload()
+                            : fileInputRef.current?.click()
+                        }
+                        disabled={
+                          (sending && !uploadingMedia) ||
+                          isMuted ||
+                          (!uploadingMedia && Boolean(uploadedMedia))
+                        }
+                        title={
+                          uploadingMedia
+                            ? 'Cancel media upload'
+                            : mediaSending
+                              ? 'Sending media'
+                              : 'Add media: photos 5 MB, videos 7.5 MB, audio 2 minutes'
+                        }
+                        aria-label={
+                          uploadingMedia
+                            ? 'Cancel media upload'
+                            : mediaSending
+                              ? 'Sending media'
+                              : 'Add media from device'
+                        }
                       >
-                        <Plus size={16} />
+                        {mediaSending ? (
+                          <MediaTransferIndicator
+                            cancellable={uploadingMedia}
+                          />
+                        ) : (
+                          <Plus size={16} />
+                        )}
                       </button>
                       <button
                         type="button"

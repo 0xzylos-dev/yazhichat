@@ -24,6 +24,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { MediaTransferIndicator } from './MediaTransferIndicator';
 import {
   apiRequest,
   getTemporaryAccessInfo,
@@ -970,14 +971,21 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
                   disabled={loading}
                   style={{ width: '100%' }}
                 >
-                  {loading
-                    ? 'Connecting...'
-                    : mode === 'login'
-                      ? 'Beam into YazhiChat'
-                      : mode === 'register'
-                        ? 'Create Account & Enter'
-                        : 'Join Lounge as Guest'}
-                  <ArrowRight size={15} />
+                  {loading ? (
+                    <span className="auth-submit-loading">
+                      <MediaTransferIndicator />
+                      <span>Connecting…</span>
+                    </span>
+                  ) : (
+                    <>
+                      {mode === 'login'
+                        ? 'Beam into YazhiChat'
+                        : mode === 'register'
+                          ? 'Create Account & Enter'
+                          : 'Join Lounge as Guest'}
+                      <ArrowRight size={15} />
+                    </>
+                  )}
                 </button>
               </form>
               {showUnderageConfirmation &&

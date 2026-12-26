@@ -67,6 +67,7 @@ import { GiphyPicker, type GiphySelection } from './GiphyPicker';
 import { ComposerMessageInput } from './ComposerMessageInput';
 import { getEditableSelection } from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
+import { MediaTransferIndicator } from './MediaTransferIndicator';
 import {
   AUTHORITY_LEVEL,
   CHAT_TEXT_FONT_FAMILIES,
@@ -940,6 +941,9 @@ export function PublicChatView({
   const [composerFocused, setComposerFocused] = useState(false);
   const [visualCaretX, setVisualCaretX] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [mediaSending, setMediaSending] = useState(false);
+  const [voiceRecording, setVoiceRecording] = useState(false);
   const [mediaFiles, setMediaFiles] = useState<File[]>([]);
   const [mediaSelectionError, setMediaSelectionError] = useState('');
   const [uploadedMedia, setUploadedMedia] = useState<UploadedChatMedia[]>([]);
@@ -962,12 +966,15 @@ export function PublicChatView({
   const [isAtBottom, setIsAtBottom] = useState(true);
 
   const feedRef = useRef<HTMLDivElement | null>(null);
+  const mediaUploadControllerRef = useRef<AbortController | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const messageInputRef = useRef<HTMLInputElement | null>(null);
   const composerSelectionRef = useRef<{ start: number; end: number } | null>(
     null,
   );
   const messageActionsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => () => mediaUploadControllerRef.current?.abort(), []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const canDeleteAny =
@@ -1330,6 +1337,10 @@ export function PublicChatView({
     setActivePopover(null);
   }
 
+  function cancelMediaUpload() {
+    mediaUploadControllerRef.current?.abort();
+  }
+
   function handleKeyboardMediaFiles(files: File[]) {
     const availableSlots = Math.max(
       0,
@@ -1590,7 +1601,17 @@ export function PublicChatView({
     if (sending) return;
 
     setSending(true);
+    const hasMediaToSend =
+      !extra && (filesToUpload.length > 0 || uploadedMedia.length > 0);
+    setMediaSending(hasMediaToSend);
     const mediaToSend = extra ? [] : [...uploadedMedia];
+    const uploadController =
+      !extra && filesToUpload.length > 0 ? new AbortController() : null;
+    if (uploadController) {
+      mediaUploadControllerRef.current = uploadController;
+      setUploadingMedia(true);
+    }
+    let remainingDirectMediaFiles = [...directMediaFiles];
     if (!extra) {
       try {
         for (const file of filesToUpload) {
@@ -1598,20 +1619,44 @@ export function PublicChatView({
             file,
             session.token,
             'public-chat',
+            uploadController?.signal,
           );
+          if (uploadController?.signal.aborted) {
+            throw new DOMException('Upload cancelled', 'AbortError');
+          }
           mediaToSend.push(result.attachment);
           setUploadedMedia((current) => [...current, result.attachment]);
           setMediaFiles((current) =>
             current.filter((pending) => pending !== file),
           );
+          remainingDirectMediaFiles = remainingDirectMediaFiles.filter(
+            (pending) => pending !== file,
+          );
         }
       } catch (err) {
         setSending(false);
+        setMediaSending(false);
+        if (remainingDirectMediaFiles.length > 0) {
+          setMediaFiles((current) => [
+            ...current,
+            ...remainingDirectMediaFiles.filter(
+              (file) => !current.includes(file),
+            ),
+          ]);
+        }
+        if (uploadController?.signal.aborted) return;
         onNotify(
           err instanceof Error ? err.message : 'Media upload failed',
           'error',
         );
         return;
+      } finally {
+        if (uploadController) {
+          if (mediaUploadControllerRef.current === uploadController) {
+            mediaUploadControllerRef.current = null;
+          }
+          setUploadingMedia(false);
+        }
       }
     }
 
@@ -1645,6 +1690,7 @@ export function PublicChatView({
         communityRoomId ? { ...payload, roomId: communityRoomId } : payload,
         async (ack: { ok: boolean; error?: string }) => {
           setSending(false);
+          setMediaSending(false);
           if (ack?.ok && !extra) {
             setUploadedMedia([]);
           }
@@ -1667,6 +1713,7 @@ export function PublicChatView({
     // Seamless REST fallback when socket is connecting/offline
     const ok = await sendViaRest(payload);
     setSending(false);
+    setMediaSending(false);
     if (ok && !extra) {
       setUploadedMedia([]);
     }
@@ -1786,6 +1833,12 @@ export function PublicChatView({
   const packStickers = useMemo(
     () => stickers.filter((sticker) => sticker.pack === activeStickerPack),
     [stickers, activeStickerPack],
+  );
+  const hasComposerContent = Boolean(
+    text.trim() ||
+    selectedStickerTokens.length > 0 ||
+    mediaFiles.length > 0 ||
+    uploadedMedia.length > 0,
   );
 
   return (
@@ -2290,8 +2343,10 @@ export function PublicChatView({
                     )}
                   </button>
                 )}
-                {session.user.role !== 'OWNER' && (
+                {session.user.role !== 'OWNER' &&
+                (!hasComposerContent || voiceRecording) ? (
                   <VoiceMessageRecorder
+                    className="composer-send-btn composer-mic-send-btn"
                     disabled={
                       sending ||
                       isMuted ||
@@ -2299,27 +2354,22 @@ export function PublicChatView({
                         MAX_MEDIA_ATTACHMENTS
                     }
                     onRecordingComplete={handleVoiceMessageRecorded}
+                    onRecordingStateChange={setVoiceRecording}
                     onError={(message) => onNotify(message, 'error')}
                   />
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-primary composer-send-btn"
+                    onClick={() => void sendMessage()}
+                    disabled={!hasComposerContent || sending || isMuted}
+                    style={{ minHeight: 34 }}
+                    title="Send message"
+                    aria-label="Send message"
+                  >
+                    <Send size={15} />
+                  </button>
                 )}
-                <button
-                  type="button"
-                  className="btn-primary composer-send-btn"
-                  onClick={() => void sendMessage()}
-                  disabled={
-                    (!text.trim() &&
-                      selectedStickerTokens.length === 0 &&
-                      mediaFiles.length === 0 &&
-                      uploadedMedia.length === 0) ||
-                    sending ||
-                    isMuted
-                  }
-                  style={{ minHeight: 34 }}
-                  title="Send message"
-                  aria-label="Send message"
-                >
-                  <Send size={15} />
-                </button>
               </div>
 
               <div className="composer-toolbar">
@@ -2327,17 +2377,38 @@ export function PublicChatView({
                   <button
                     type="button"
                     className="tool-pill composer-icon-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={
-                      sending ||
-                      isMuted ||
-                      mediaFiles.length + uploadedMedia.length >=
-                        MAX_MEDIA_ATTACHMENTS
+                    onClick={() =>
+                      uploadingMedia
+                        ? cancelMediaUpload()
+                        : fileInputRef.current?.click()
                     }
-                    title="Add media: photos 5 MB, videos 7.5 MB, audio 2 minutes"
-                    aria-label="Add media from device"
+                    disabled={
+                      (sending && !uploadingMedia) ||
+                      isMuted ||
+                      (!uploadingMedia &&
+                        mediaFiles.length + uploadedMedia.length >=
+                          MAX_MEDIA_ATTACHMENTS)
+                    }
+                    title={
+                      uploadingMedia
+                        ? 'Cancel media upload'
+                        : mediaSending
+                          ? 'Sending media'
+                          : 'Add media: photos 5 MB, videos 7.5 MB, audio 2 minutes'
+                    }
+                    aria-label={
+                      uploadingMedia
+                        ? 'Cancel media upload'
+                        : mediaSending
+                          ? 'Sending media'
+                          : 'Add media from device'
+                    }
                   >
-                    <Plus size={16} />
+                    {mediaSending ? (
+                      <MediaTransferIndicator cancellable={uploadingMedia} />
+                    ) : (
+                      <Plus size={16} />
+                    )}
                   </button>
                   <button
                     type="button"

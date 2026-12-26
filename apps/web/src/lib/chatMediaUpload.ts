@@ -69,23 +69,47 @@ export function getChatMediaUploadError(
   return null;
 }
 
-async function checkAudioDuration(file: File): Promise<void> {
+async function checkAudioDuration(
+  file: File,
+  signal?: AbortSignal,
+): Promise<void> {
   if (getChatMediaUploadCategory(file.type) !== 'audio') return;
+  if (signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError');
   const url = URL.createObjectURL(file);
   try {
-    const duration = await new Promise<number | null>((resolve) => {
+    const duration = await new Promise<number | null>((resolve, reject) => {
       const audio = new Audio();
-      const finish = (value: number | null) => {
+      let settled = false;
+      const cleanup = () => {
         clearTimeout(timeout);
+        signal?.removeEventListener('abort', abort);
+        audio.onloadedmetadata = null;
+        audio.onerror = null;
         audio.removeAttribute('src');
         audio.load();
+      };
+      const finish = (value: number | null) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         resolve(value);
       };
-      const timeout = setTimeout(() => finish(null), 5000);
+      const abort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new DOMException('Upload cancelled', 'AbortError'));
+      };
+      const timeout = window.setTimeout(() => finish(null), 5000);
       audio.onloadedmetadata = () =>
         finish(Number.isFinite(audio.duration) ? audio.duration : null);
       audio.onerror = () => finish(null);
       audio.preload = 'metadata';
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) {
+        abort();
+        return;
+      }
       audio.src = url;
     });
     if (duration !== null && duration > MAX_CHAT_AUDIO_SECONDS) {
@@ -121,8 +145,10 @@ export async function uploadChatMediaWithPresign(
   file: File,
   token: string,
   purpose: 'public-chat' | 'community-feed' = 'public-chat',
+  signal?: AbortSignal,
 ): Promise<{ attachment: UploadedChatMedia }> {
-  await checkAudioDuration(file);
+  await checkAudioDuration(file, signal);
+  if (signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError');
   const fallbackPath =
     purpose === 'community-feed'
       ? '/api/chat/media?purpose=community-feed'
@@ -130,6 +156,7 @@ export async function uploadChatMediaWithPresign(
   const presign = await apiRequest<PresignResponse>('/api/chat/media/presign', {
     method: 'POST',
     token,
+    signal,
     body: {
       mimeType: file.type,
       sizeBytes: file.size,
@@ -138,8 +165,9 @@ export async function uploadChatMediaWithPresign(
   });
   if (presign.mode === 'r2') {
     try {
-      await putFileToPresignedR2(presign.uploadUrl, file);
-    } catch {
+      await putFileToPresignedR2(presign.uploadUrl, file, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
       // Mobile browsers can block the cross-origin R2 PUT when bucket CORS is
       // missing or cached incorrectly. Retry through the API proxy so the
       // attachment remains sendable without requiring a client-side R2 CORS
@@ -148,6 +176,8 @@ export async function uploadChatMediaWithPresign(
         fallbackPath,
         file,
         token,
+        undefined,
+        signal,
       );
     }
     return apiRequest<{ attachment: UploadedChatMedia }>(
@@ -155,6 +185,7 @@ export async function uploadChatMediaWithPresign(
       {
         method: 'POST',
         token,
+        signal,
         body: {
           commitToken: presign.commitToken,
           title: file.name || undefined,
@@ -166,6 +197,8 @@ export async function uploadChatMediaWithPresign(
     fallbackPath,
     file,
     token,
+    undefined,
+    signal,
   );
 }
 

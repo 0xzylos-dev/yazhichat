@@ -40,6 +40,7 @@ import { createPortal } from 'react-dom';
 import type { ProfileQuickAction } from './components/ProfileView';
 import { ProfileAvatarLink } from './components/ProfileAvatarLink';
 import { DailyStreakPreviewDialog } from './components/DailyStreakPreviewDialog';
+import { LoadingIndicator } from './components/LoadingIndicator';
 import {
   StaffConsoleActionMenu,
   type StaffTab,
@@ -3333,7 +3334,7 @@ export function App() {
       <Suspense
         fallback={
           <main className="site-status-loading" aria-live="polite">
-            Loading YazhiChat…
+            <LoadingIndicator label="Loading YazhiChat…" />
           </main>
         }
       >
@@ -3385,7 +3386,7 @@ export function App() {
       <Suspense
         fallback={
           <main className="site-status-loading" aria-live="polite">
-            Loading YazhiChat…
+            <LoadingIndicator label="Loading YazhiChat…" />
           </main>
         }
       >
@@ -3400,7 +3401,7 @@ export function App() {
         <Suspense
           fallback={
             <div className="site-status-loading" aria-live="polite">
-              Loading Staff Lounge…
+              <LoadingIndicator label="Loading Staff Lounge…" />
             </div>
           }
         >
@@ -3425,7 +3426,7 @@ export function App() {
       <Suspense
         fallback={
           <main className="site-status-loading" aria-live="polite">
-            Loading YazhiChat…
+            <LoadingIndicator label="Loading YazhiChat…" />
           </main>
         }
       >
@@ -3627,7 +3628,7 @@ export function App() {
               <Suspense
                 fallback={
                   <div className="site-status-loading" aria-live="polite">
-                    Loading…
+                    <LoadingIndicator label="Loading…" />
                   </div>
                 }
               >
@@ -4370,7 +4371,7 @@ export function App() {
         <Suspense
           fallback={
             <div className="site-status-loading" aria-live="polite">
-              Loading view…
+              <LoadingIndicator label="Loading view…" />
             </div>
           }
         >
@@ -4570,7 +4571,7 @@ export function App() {
                 >
                   <header>Direct Inbox</header>
                   <div className="pm-inbox-loading-content">
-                    Loading your inbox…
+                    <LoadingIndicator label="Loading your inbox…" />
                   </div>
                 </aside>
               }
@@ -4713,7 +4714,7 @@ export function App() {
               <Suspense
                 fallback={
                   <div className="site-status-loading" aria-live="polite">
-                    Loading reports…
+                    <LoadingIndicator label="Loading reports…" />
                   </div>
                 }
               >
