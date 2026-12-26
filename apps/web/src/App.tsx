@@ -198,12 +198,15 @@ const ChatMediaPlaybackControls = lazy(() =>
 const STORAGE_KEY = 'yazhichat_session_v1';
 const PUBLIC_CACHE_PREFIX = 'yazhichat_public_cache_v1:';
 const NOTIFICATION_STORAGE_PREFIX = 'yazhichat_notifications_v1:';
+const LOUNGE_PREFERENCE_PREFIX = 'yazhichat_lounge_preference_v1:';
 const FEMALE_VERIFICATION_SEEN_PREFIX =
   'yazhichat_female_verification_seen_v1:';
 const STAFF_APPLICATIONS_SEEN_PREFIX = 'yazhichat_staff_applications_seen_v1:';
 const NOTIFICATION_RETENTION_MS = 24 * 60 * 60 * 1000;
 const WELCOME_RULES_SECONDS = 5;
 const ALLOW_EARLY_WELCOME_RULES_DISMISSAL = true;
+
+type LoungePreference = 'main_lounge' | 'adults_only';
 
 function readSavedSession(): SessionState | null {
   try {
@@ -218,6 +221,39 @@ function readSavedSession(): SessionState | null {
   } catch {
     localStorage.removeItem(STORAGE_KEY);
     return null;
+  }
+}
+
+function readSavedLoungePreference(userId: string): LoungePreference | null {
+  try {
+    const saved = localStorage.getItem(`${LOUNGE_PREFERENCE_PREFIX}${userId}`);
+    return saved === 'main_lounge' || saved === 'adults_only' ? saved : null;
+  } catch (error) {
+    console.error('Unable to read the saved lounge preference.', error);
+    return null;
+  }
+}
+
+function saveLoungePreference(userId: string, preference: LoungePreference) {
+  try {
+    localStorage.setItem(`${LOUNGE_PREFERENCE_PREFIX}${userId}`, preference);
+  } catch (error) {
+    console.error('Unable to save the lounge preference.', error);
+  }
+}
+
+function readInitialLoungePreference(): LoungePreference {
+  const savedSession = readSavedSession();
+  if (!savedSession || savedSession.isGuest) return 'main_lounge';
+  const preference = readSavedLoungePreference(savedSession.user.id);
+  if (preference) return preference;
+  try {
+    return localStorage.getItem('yazhichat_last_room_v1') === 'adults_only'
+      ? 'adults_only'
+      : 'main_lounge';
+  } catch (error) {
+    console.error('Unable to restore the lounge preference.', error);
+    return 'main_lounge';
   }
 }
 const COMMUNITY_RULES = [
@@ -544,6 +580,13 @@ function HeaderSolidIcon({ name }: { name: HeaderSolidIconName }) {
 
 export function App() {
   const [session, setSession] = useState<SessionState | null>(readSavedSession);
+  const loungeSessionToken = session?.token;
+  const loungeSessionUserId = session?.user.id;
+  const loungeSessionIsGuest = session?.isGuest;
+  const [loungePreference, setLoungePreference] = useState<LoungePreference>(
+    readInitialLoungePreference,
+  );
+  const [canSwitchToAdultsRoom, setCanSwitchToAdultsRoom] = useState(false);
   const [fmRadioOpen, setFmRadioOpen] = useState(false);
   const [fmRadioMounted, setFmRadioMounted] = useState(false);
   const openFmRadio = useCallback(() => {
@@ -556,6 +599,12 @@ export function App() {
   const [apiOnline, setApiOnline] = useState(false);
   const [socketOnline, setSocketOnline] = useState(false);
   const [page, setPage] = useState<AppPage>(() => {
+    const savedSession = readSavedSession();
+    const preference =
+      savedSession && !savedSession.isGuest
+        ? readSavedLoungePreference(savedSession.user.id)
+        : null;
+    if (preference) return preference === 'adults_only' ? 'rooms' : 'chat';
     try {
       const saved = localStorage.getItem('yazhichat_last_room_v1');
       if (
@@ -573,6 +622,14 @@ export function App() {
   const [selectedCommunityRoom, setSelectedCommunityRoom] = useState<
     'adults_only' | 'secret_confessions' | 'late_night_thoughts' | null
   >(() => {
+    const savedSession = readSavedSession();
+    const preference =
+      savedSession && !savedSession.isGuest
+        ? readSavedLoungePreference(savedSession.user.id)
+        : null;
+    if (preference) {
+      return preference === 'adults_only' ? 'adults_only' : null;
+    }
     try {
       const saved = localStorage.getItem('yazhichat_last_room_v1');
       if (
@@ -623,6 +680,67 @@ export function App() {
   }, [page, selectedCommunityRoom, session?.token]);
 
   useEffect(() => {
+    if (!loungeSessionUserId || !loungeSessionToken || loungeSessionIsGuest) {
+      setCanSwitchToAdultsRoom(false);
+      return;
+    }
+
+    let cancelled = false;
+    const userId = loungeSessionUserId;
+    apiRequest<{ eligible: boolean; accepted: boolean }>(
+      '/api/communities/rooms/adults_only/eligibility',
+      { token: loungeSessionToken },
+    )
+      .then((result) => {
+        if (cancelled) return;
+        const isRegistered = result.eligible && result.accepted;
+        setCanSwitchToAdultsRoom(isRegistered);
+        const savedPreference = readSavedLoungePreference(userId);
+
+        if (isRegistered && savedPreference) {
+          setLoungePreference(savedPreference);
+          setSelectedCommunityRoom(
+            savedPreference === 'adults_only' ? 'adults_only' : null,
+          );
+          setPage(savedPreference === 'adults_only' ? 'rooms' : 'chat');
+        } else if (!isRegistered && savedPreference === 'adults_only') {
+          saveLoungePreference(userId, 'main_lounge');
+          setLoungePreference('main_lounge');
+          setSelectedCommunityRoom(null);
+          setPage('chat');
+        }
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setCanSwitchToAdultsRoom(false);
+        console.error('Unable to check Adults Only lounge membership.', error);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loungeSessionIsGuest, loungeSessionToken, loungeSessionUserId]);
+
+  useEffect(() => {
+    if (
+      !loungeSessionUserId ||
+      loungeSessionIsGuest ||
+      !canSwitchToAdultsRoom ||
+      loungePreference !== 'adults_only'
+    ) {
+      return;
+    }
+    if (readSavedLoungePreference(loungeSessionUserId) !== 'adults_only') {
+      saveLoungePreference(loungeSessionUserId, 'adults_only');
+    }
+  }, [
+    canSwitchToAdultsRoom,
+    loungePreference,
+    loungeSessionIsGuest,
+    loungeSessionUserId,
+  ]);
+
+  useEffect(() => {
     try {
       if (page === 'rooms' && selectedCommunityRoom) {
         localStorage.setItem('yazhichat_last_room_v1', selectedCommunityRoom);
@@ -633,6 +751,7 @@ export function App() {
       // ignore
     }
   }, [page, selectedCommunityRoom]);
+
   const [staffConsoleTab, setStaffConsoleTab] = useState<StaffTab>('reports');
   const [staffActionSelected, setStaffActionSelected] = useState(false);
   const pageRef = useRef(page);
@@ -918,6 +1037,32 @@ export function App() {
   const [ownerMessageError, setOwnerMessageError] = useState('');
   const [ownerMessageSending, setOwnerMessageSending] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const selectLounge = useCallback(
+    (preference: LoungePreference) => {
+      if (
+        preference === 'adults_only' &&
+        (!loungeSessionUserId || loungeSessionIsGuest || !canSwitchToAdultsRoom)
+      ) {
+        return;
+      }
+      if (loungeSessionUserId && !loungeSessionIsGuest) {
+        saveLoungePreference(loungeSessionUserId, preference);
+      }
+      setLoungePreference(preference);
+      setSelectedCommunityRoom(
+        preference === 'adults_only' ? 'adults_only' : null,
+      );
+      setPage(preference === 'adults_only' ? 'rooms' : 'chat');
+      setAccountMenuOpen(false);
+    },
+    [canSwitchToAdultsRoom, loungeSessionIsGuest, loungeSessionUserId],
+  );
+  const handleAdultsOnlyRoomRegistered = useCallback(() => {
+    if (!loungeSessionUserId || loungeSessionIsGuest) return;
+    setCanSwitchToAdultsRoom(true);
+    setLoungePreference('adults_only');
+    saveLoungePreference(loungeSessionUserId, 'adults_only');
+  }, [loungeSessionIsGuest, loungeSessionUserId]);
   const [giftNotification, setGiftNotification] =
     useState<NotificationItem | null>(null);
   const [dailyStreakPreviewOpen, setDailyStreakPreviewOpen] = useState(false);
@@ -3027,6 +3172,12 @@ export function App() {
     persistTemporaryAccessInfo(null);
     setTemporaryAccess(null);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession));
+    setCanSwitchToAdultsRoom(false);
+    setLoungePreference(
+      nextSession.isGuest
+        ? 'main_lounge'
+        : (readSavedLoungePreference(nextSession.user.id) ?? 'main_lounge'),
+    );
     const history = nextSession.isGuest
       ? []
       : readNotificationHistory(nextSession.user.id);
@@ -3060,6 +3211,10 @@ export function App() {
     persistTemporaryAccessInfo(null);
     setTemporaryAccess(null);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession));
+    setCanSwitchToAdultsRoom(false);
+    setLoungePreference(
+      readSavedLoungePreference(nextSession.user.id) ?? 'main_lounge',
+    );
     setSession(nextSession);
     setDailyStreakPreviewOpen(false);
     setDailyStreakPopupReason(null);
@@ -3133,6 +3288,7 @@ export function App() {
   function handleLogout() {
     stopBgmPlayback();
     localStorage.removeItem(STORAGE_KEY);
+    setCanSwitchToAdultsRoom(false);
     setSession(null);
     setFemaleVerificationUnread(false);
     setPmInboxOpen(false);
@@ -3679,10 +3835,9 @@ export function App() {
                       setPage('rooms');
                     }}
                     onSelectMainLounge={() => {
-                      setSelectedCommunityRoom(null);
                       setNavDrawerPage(null);
                       setNavExpanded(false);
-                      setPage('chat');
+                      selectLounge('main_lounge');
                     }}
                   />
                 )}
@@ -4329,14 +4484,72 @@ export function App() {
                           <span>Chat preferences</span>
                         </button>
                         <div className="account-menu-divider" />
-                        <button
-                          type="button"
-                          className="account-menu-item"
-                          onClick={() => navigateToOwnProfile('settings')}
-                        >
-                          <Settings size={17} aria-hidden="true" />
-                          <span>Settings</span>
-                        </button>
+                        {canSwitchToAdultsRoom ? (
+                          <>
+                            <button
+                              type="button"
+                              className="account-menu-item"
+                              onClick={() => navigateToOwnProfile('settings')}
+                            >
+                              <Settings size={17} aria-hidden="true" />
+                              <span>Settings</span>
+                            </button>
+                            <div className="account-default-room-row">
+                              <span className="account-default-room-label">
+                                Default room on login
+                              </span>
+                              <div
+                                className={`account-lounge-switch ${loungePreference === 'adults_only' ? 'is-adults-only' : ''}`}
+                                role="group"
+                                aria-label="Switch lounge and set login default"
+                              >
+                                <span
+                                  className="account-lounge-switch-thumb"
+                                  aria-hidden="true"
+                                />
+                                <button
+                                  type="button"
+                                  className="account-lounge-switch-option"
+                                  onClick={() => selectLounge('main_lounge')}
+                                  aria-label="Switch to Main Lounge"
+                                  title="Main Lounge"
+                                  aria-pressed={
+                                    loungePreference === 'main_lounge'
+                                  }
+                                >
+                                  <Users size={19} aria-hidden="true" />
+                                </button>
+                                <span
+                                  className="account-lounge-switch-divider"
+                                  aria-hidden="true"
+                                />
+                                <button
+                                  type="button"
+                                  className="account-lounge-switch-option"
+                                  onClick={() => selectLounge('adults_only')}
+                                  aria-label="Switch to Adults Only lounge"
+                                  title="Adults Only lounge"
+                                  aria-pressed={
+                                    loungePreference === 'adults_only'
+                                  }
+                                >
+                                  <span className="account-lounge-switch-age">
+                                    18+
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="account-menu-item"
+                            onClick={() => navigateToOwnProfile('settings')}
+                          >
+                            <Settings size={17} aria-hidden="true" />
+                            <span>Settings</span>
+                          </button>
+                        )}
                       </>
                     )}
                     <div className="account-menu-divider" />
@@ -4389,7 +4602,7 @@ export function App() {
               targetConfessionId={notificationConfessionTargetId}
               onConfessionTargetHandled={clearNotificationConfessionTarget}
               onBack={() => {
-                setPage('chat');
+                selectLounge('main_lounge');
                 openNavigationDrawerPage('rooms');
               }}
               session={session}
@@ -4398,6 +4611,7 @@ export function App() {
               allUsers={allUsers}
               siteSettings={siteSettings}
               stickers={stickers}
+              onAdultsOnlyRoomRegistered={handleAdultsOnlyRoomRegistered}
               showOnlineUsers={onlineUsersOpen}
               onCloseOnlineUsers={() => setOnlineUsersOpen(false)}
               onToggleOnlineUsers={toggleOnlineUsersSheet}

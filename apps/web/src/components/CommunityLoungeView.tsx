@@ -92,6 +92,7 @@ interface CommunityLoungeViewProps {
   onOpenFm: () => void;
   onNotify: (text: string, kind?: 'info' | 'error') => void;
   onBack: () => void;
+  onRoomRegistered?: () => void;
 }
 
 export function CommunityLoungeView({
@@ -110,6 +111,7 @@ export function CommunityLoungeView({
   onOpenFm,
   onNotify,
   onBack,
+  onRoomRegistered,
 }: CommunityLoungeViewProps) {
   const [gateState, setGateState] = useState<
     'checking' | 'warning' | 'ineligible' | 'ready'
@@ -117,7 +119,8 @@ export function CommunityLoungeView({
   const [ineligibleReason, setIneligibleReason] = useState('');
   const [messages, setMessages] = useState<PublicMessage[]>([]);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUserPresence[]>([]);
-  const [registeredMemberIds, setRegisteredMemberIds] = useState<Set<string> | null>(null);
+  const [registeredMemberIds, setRegisteredMemberIds] =
+    useState<Set<string> | null>(null);
 
   useEffect(() => {
     if (roomId !== 'adults_only' || gateState !== 'ready') return;
@@ -159,6 +162,7 @@ export function CommunityLoungeView({
           setGateState('warning');
         } else {
           setGateState('ready');
+          if (roomId === 'adults_only') onRoomRegistered?.();
         }
       })
       .catch((err: unknown) => {
@@ -171,7 +175,7 @@ export function CommunityLoungeView({
     return () => {
       cancelled = true;
     };
-  }, [roomId, session.token]);
+  }, [roomId, session.token, onRoomRegistered]);
 
   useEffect(() => {
     if (gateState !== 'ready' || !socket) return;
@@ -236,6 +240,7 @@ export function CommunityLoungeView({
         token: session.token,
       });
       setGateState('ready');
+      if (roomId === 'adults_only') onRoomRegistered?.();
     } catch (err) {
       setIneligibleReason(
         err instanceof Error ? err.message : 'Could not enter lounge.',
@@ -281,7 +286,11 @@ export function CommunityLoungeView({
           </li>
         </ul>
         <div className="community-lounge-gate-actions">
-          <button type="button" className="btn-primary" onClick={handleAcceptWarning}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={handleAcceptWarning}
+          >
             Enter Lounge
           </button>
           <button type="button" className="btn-secondary" onClick={onBack}>

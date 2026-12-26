@@ -9,9 +9,7 @@ import { CommunityLoungeView } from './CommunityLoungeView';
 import { SecretConfessionsView } from './SecretConfessionsView';
 
 export type CommunityRoomChoice =
-  | 'adults_only'
-  | 'secret_confessions'
-  | 'late_night_thoughts';
+  'adults_only' | 'secret_confessions' | 'late_night_thoughts';
 
 interface CommunitiesViewProps {
   mode: 'sheet' | 'room';
@@ -35,6 +33,7 @@ interface CommunitiesViewProps {
   onOpenPm?: (userId: string) => void;
   onOpenFm?: () => void;
   onNotify?: (text: string, kind?: 'info' | 'error') => void;
+  onAdultsOnlyRoomRegistered?: () => void;
 }
 
 export function CommunitiesView({
@@ -59,6 +58,7 @@ export function CommunitiesView({
   onOpenPm = () => {},
   onOpenFm = () => {},
   onNotify = () => {},
+  onAdultsOnlyRoomRegistered,
 }: CommunitiesViewProps) {
   if (mode === 'room') {
     if (selectedRoom === 'adults_only' && session && siteSettings) {
@@ -79,6 +79,7 @@ export function CommunitiesView({
           onOpenFm={onOpenFm}
           onNotify={onNotify}
           onBack={onBack ?? (() => {})}
+          onRoomRegistered={onAdultsOnlyRoomRegistered}
         />
       );
     }
@@ -132,7 +133,9 @@ export function CommunitiesView({
         <h2 style={{ margin: 0, fontSize: '1.1rem', letterSpacing: '0.03em' }}>
           ROOMS
         </h2>
-        <p style={{ opacity: 0.75, margin: '0.25rem 0 0', fontSize: '0.85rem' }}>
+        <p
+          style={{ opacity: 0.75, margin: '0.25rem 0 0', fontSize: '0.85rem' }}
+        >
           Find your own corner of conversations.
         </p>
       </div>
@@ -153,7 +156,13 @@ export function CommunitiesView({
           <>
             <div>
               <h3 style={{ margin: 0, fontSize: '1rem' }}>💬 Main Lounge</h3>
-              <p style={{ opacity: 0.8, margin: '0.25rem 0 0', fontSize: '0.84rem' }}>
+              <p
+                style={{
+                  opacity: 0.8,
+                  margin: '0.25rem 0 0',
+                  fontSize: '0.84rem',
+                }}
+              >
                 Return to the main public lounge.
               </p>
             </div>
@@ -170,7 +179,13 @@ export function CommunitiesView({
           <>
             <div>
               <h3 style={{ margin: 0, fontSize: '1rem' }}>🔞 Adults Only</h3>
-              <p style={{ opacity: 0.8, margin: '0.25rem 0 0', fontSize: '0.84rem' }}>
+              <p
+                style={{
+                  opacity: 0.8,
+                  margin: '0.25rem 0 0',
+                  fontSize: '0.84rem',
+                }}
+              >
                 Private conversations for verified adults.
               </p>
             </div>
@@ -202,7 +217,13 @@ export function CommunitiesView({
           <>
             <div>
               <h3 style={{ margin: 0, fontSize: '1rem' }}>💬 Main Lounge</h3>
-              <p style={{ opacity: 0.8, margin: '0.25rem 0 0', fontSize: '0.84rem' }}>
+              <p
+                style={{
+                  opacity: 0.8,
+                  margin: '0.25rem 0 0',
+                  fontSize: '0.84rem',
+                }}
+              >
                 Return to the main public lounge.
               </p>
             </div>
@@ -218,8 +239,16 @@ export function CommunitiesView({
         ) : (
           <>
             <div>
-              <h3 style={{ margin: 0, fontSize: '1rem' }}>🤫 Secret Confessions</h3>
-              <p style={{ opacity: 0.8, margin: '0.25rem 0 0', fontSize: '0.84rem' }}>
+              <h3 style={{ margin: 0, fontSize: '1rem' }}>
+                🤫 Secret Confessions
+              </h3>
+              <p
+                style={{
+                  opacity: 0.8,
+                  margin: '0.25rem 0 0',
+                  fontSize: '0.84rem',
+                }}
+              >
                 Say what you can&apos;t say elsewhere.
               </p>
             </div>
@@ -251,7 +280,13 @@ export function CommunitiesView({
           <>
             <div>
               <h3 style={{ margin: 0, fontSize: '1rem' }}>💬 Main Lounge</h3>
-              <p style={{ opacity: 0.8, margin: '0.25rem 0 0', fontSize: '0.84rem' }}>
+              <p
+                style={{
+                  opacity: 0.8,
+                  margin: '0.25rem 0 0',
+                  fontSize: '0.84rem',
+                }}
+              >
                 Return to the main public lounge.
               </p>
             </div>
@@ -267,8 +302,16 @@ export function CommunitiesView({
         ) : (
           <>
             <div>
-              <h3 style={{ margin: 0, fontSize: '1rem' }}>🧠 Late Night Thoughts</h3>
-              <p style={{ opacity: 0.8, margin: '0.25rem 0 0', fontSize: '0.84rem' }}>
+              <h3 style={{ margin: 0, fontSize: '1rem' }}>
+                🧠 Late Night Thoughts
+              </h3>
+              <p
+                style={{
+                  opacity: 0.8,
+                  margin: '0.25rem 0 0',
+                  fontSize: '0.84rem',
+                }}
+              >
                 Random thoughts. Weird questions. No context needed.
               </p>
             </div>

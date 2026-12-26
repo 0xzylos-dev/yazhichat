@@ -10,7 +10,7 @@ export function EmojiComposerIcon() {
 }
 
 export function StickerComposerIcon() {
-  return <Sticker size={20} aria-hidden="true" />;
+  return <Sticker size={18} aria-hidden="true" />;
 }
 
 export function GiphyComposerIcon() {

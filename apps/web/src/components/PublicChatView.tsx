@@ -792,6 +792,12 @@ export function PublicChatView({
   onNotify,
   communityRoomId,
 }: PublicChatViewProps) {
+  const composerRoomLabel =
+    communityRoomId === 'adults_only'
+      ? 'Private Lounge'
+      : communityRoomId === 'late_night_thoughts'
+        ? 'Late Night Thoughts'
+        : siteSettings.roomName;
   const chatDisplayByUserId = useMemo(() => {
     const preferences = new Map<string, ChatDisplayPreferences>();
     for (const user of allUsers) {
@@ -2304,8 +2310,8 @@ export function PublicChatView({
                   onPointerDown={() => setActivePopover(null)}
                   onFocus={handleComposerFocus}
                   onKeyDown={handleKeyDown}
-                  placeholder={`#${siteSettings.roomName} @username`}
-                  ariaLabel={`Message #${siteSettings.roomName}`}
+                  placeholder={`#${composerRoomLabel} @username`}
+                  ariaLabel={`Message #${composerRoomLabel}`}
                 />
                 {!composerFocused &&
                   visualCaretX !== null &&
@@ -2407,7 +2413,7 @@ export function PublicChatView({
                     {mediaSending ? (
                       <MediaTransferIndicator cancellable={uploadingMedia} />
                     ) : (
-                      <Plus size={28} />
+                      <Plus size={24} />
                     )}
                   </button>
                   <button
