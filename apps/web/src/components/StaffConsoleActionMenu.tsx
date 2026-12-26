@@ -39,6 +39,7 @@ interface StaffAction {
   label: string;
   icon: React.ReactNode;
   show: boolean;
+  wide?: boolean;
 }
 
 export function StaffConsoleActionMenu({
@@ -119,18 +120,19 @@ export function StaffConsoleActionMenu({
       show: session.permissions.includes('site:settings'),
     },
     {
-      id: 'applications',
-      label: 'Application Receiving Center',
-      icon: <ClipboardList />,
-      show: isOwner,
-    },
-    {
       id: 'security',
       label: 'Security & Matrix',
       icon: <Crown />,
       show: session.permissions.includes('site:security'),
     },
     { id: 'audit', label: 'Audit Log', icon: <Activity />, show: true },
+    {
+      id: 'applications',
+      label: 'Application Receiving Center',
+      icon: <ClipboardList />,
+      show: isOwner,
+      wide: true,
+    },
   ];
 
   useEffect(() => {
@@ -212,7 +214,7 @@ export function StaffConsoleActionMenu({
             <button
               key={action.id}
               type="button"
-              className={`staff-header-action-item${selectedTab === action.id ? ' active' : ''}`}
+              className={`staff-header-action-item${selectedTab === action.id ? ' active' : ''}${action.wide ? ' is-wide' : ''}`}
               aria-current={selectedTab === action.id ? 'page' : undefined}
               tabIndex={open ? 0 : -1}
               onClick={() => selectAction(action.id)}

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -421,6 +422,54 @@ function createR2Client(): S3Client | null {
 }
 
 const r2Client = createR2Client();
+
+export interface R2StoredObject {
+  objectKey: string;
+  sizeBytes: number;
+}
+
+export async function listR2BucketObjects(): Promise<R2StoredObject[]> {
+  if (!r2Client || !config.R2_BUCKET_NAME) {
+    throw new Error('Cloudflare R2 storage is not configured.');
+  }
+
+  const objects: R2StoredObject[] = [];
+  let continuationToken: string | undefined;
+
+  do {
+    const response = await r2Client.send(
+      new ListObjectsV2Command({
+        Bucket: config.R2_BUCKET_NAME,
+        ContinuationToken: continuationToken,
+      }),
+    );
+
+    for (const object of response.Contents ?? []) {
+      if (
+        !object.Key ||
+        typeof object.Size !== 'number' ||
+        !Number.isSafeInteger(object.Size) ||
+        object.Size < 0
+      ) {
+        throw new Error(
+          'Cloudflare R2 returned an object without a key or size.',
+        );
+      }
+      objects.push({ objectKey: object.Key, sizeBytes: object.Size });
+    }
+
+    if (response.IsTruncated && !response.NextContinuationToken) {
+      throw new Error(
+        'Cloudflare R2 returned an incomplete listing without a continuation token.',
+      );
+    }
+    continuationToken = response.IsTruncated
+      ? response.NextContinuationToken
+      : undefined;
+  } while (continuationToken);
+
+  return objects;
+}
 
 export function detectPublicImageMimeType(
   buffer: Buffer,

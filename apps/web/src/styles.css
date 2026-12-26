@@ -10091,6 +10091,10 @@ button.community-feed-profile-link {
     background 160ms ease;
 }
 
+.staff-header-action-item.is-wide {
+  grid-column: span 2;
+}
+
 .staff-action-unread-dot {
   width: 8px;
   height: 8px;
@@ -10390,6 +10394,109 @@ button.community-feed-profile-link {
 
 .media-pool-table {
   --staff-console-grid-min-width: 760px;
+}
+
+.media-pool-summary-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.media-pool-summary-heading > div {
+  min-width: 0;
+}
+
+.media-pool-breakdown-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.media-pool-actual-usage {
+  display: inline-block;
+  margin-left: 14px;
+}
+
+.media-pool-usage-error,
+.media-pool-breakdown-error {
+  color: #b42336 !important;
+}
+
+.media-pool-breakdown-page {
+  display: grid;
+  gap: 14px;
+}
+
+.media-pool-breakdown-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+}
+
+.media-pool-breakdown-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.media-pool-breakdown-heading h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+}
+
+.media-pool-breakdown-heading p {
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.media-pool-breakdown-heading .is-spinning {
+  animation: topbar-refresh-spin 0.8s linear infinite;
+}
+
+.media-pool-breakdown-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.media-pool-breakdown-summary .card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.media-pool-breakdown-summary span,
+.media-pool-breakdown-summary small {
+  color: var(--text-secondary);
+}
+
+.media-pool-breakdown-summary strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-pool-breakdown-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.media-pool-breakdown-section h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+}
+
+.media-pool-breakdown-section .table-scroll {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.media-pool-breakdown-section .data-table {
+  min-width: 480px;
 }
 
 .audit-log-table {
@@ -15532,6 +15639,25 @@ button.community-feed-profile-link {
 }
 
 @media (max-width: 520px) {
+  .media-pool-summary-heading,
+  .media-pool-breakdown-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .media-pool-breakdown-heading {
+    align-items: flex-start;
+  }
+
+  .media-pool-actual-usage {
+    display: block;
+    margin: 6px 0 0;
+  }
+
+  .media-pool-breakdown-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .staff-lounge-header {
     align-items: flex-start;
     flex-direction: column;

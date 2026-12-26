@@ -5560,6 +5560,14 @@ export class DataStore {
     return this.mediaItems.filter((m) => m.status === 'active');
   }
 
+  async listMediaMetadataOnDemand(): Promise<MediaMetadataItem[]> {
+    if (this.mode !== 'mongodb') return this.listMediaMetadata();
+    const docs = await MediaMetadataModel.find({ status: 'active' }).lean();
+    return docs.map(
+      (doc) => ({ ...doc, id: String(doc._id) }) as MediaMetadataItem,
+    );
+  }
+
   getMediaMetadataById(id: string): MediaMetadataItem | undefined {
     return this.mediaItems.find(
       (item) => item.id === id && item.status === 'active',

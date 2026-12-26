@@ -9,8 +9,10 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
+  Database,
   Flag,
   Lock,
   Palette,
@@ -358,6 +360,21 @@ interface ModerationOverview {
   } | null;
 }
 
+interface MediaPoolBreakdown {
+  scannedAt: string;
+  totalBytes: number;
+  objectCount: number;
+  untrackedBytes: number;
+  untrackedObjectCount: number;
+  byType: Array<{ category: string; bytes: number; objectCount: number }>;
+  byUser: Array<{
+    userId: string;
+    username: string;
+    bytes: number;
+    objectCount: number;
+  }>;
+}
+
 interface OwnerAccountInsights {
   deletionRequests: Array<{
     id: string;
@@ -404,6 +421,18 @@ interface OwnerAccountInsights {
       accessCount: number;
     }>;
   }>;
+}
+
+function formatStorageBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unitIndex = -1;
+  do {
+    value /= 1024;
+    unitIndex += 1;
+  } while (value >= 1024 && unitIndex < units.length - 1);
+  return `${value.toFixed(2)} ${units[unitIndex]}`;
 }
 
 export function StaffConsoleView({
@@ -465,6 +494,14 @@ export function StaffConsoleView({
     EMPTY_STAFF_USER_FILTERS,
   );
   const [data, setData] = useState<ModerationOverview | null>(null);
+  const [mediaBreakdownOpen, setMediaBreakdownOpen] = useState(false);
+  const [mediaBreakdown, setMediaBreakdown] =
+    useState<MediaPoolBreakdown | null>(null);
+  const [mediaBreakdownLoading, setMediaBreakdownLoading] = useState(false);
+  const [mediaBreakdownError, setMediaBreakdownError] = useState<string | null>(
+    null,
+  );
+  const mediaBreakdownRequestRef = useRef(false);
   const [siteDraft, setSiteDraft] = useState<SiteSettingsData | null>(null);
   const [savingSiteSettings, setSavingSiteSettings] = useState(false);
   const [staffRoomSecretDraft, setStaffRoomSecretDraft] = useState('');
@@ -842,6 +879,33 @@ export function StaffConsoleView({
       );
     }
   }, [data?.mediaPool?.nextCursor, onNotify, session.token]);
+
+  const loadMediaBreakdown = useCallback(async () => {
+    if (mediaBreakdownRequestRef.current) return;
+    mediaBreakdownRequestRef.current = true;
+    setMediaBreakdownLoading(true);
+    setMediaBreakdownError(null);
+    setMediaBreakdown(null);
+    try {
+      const response = await apiRequest<MediaPoolBreakdown>(
+        '/api/moderation/owner/media-pool/breakdown',
+        { token: session.token },
+      );
+      setMediaBreakdown(response);
+    } catch (err) {
+      setMediaBreakdownError(
+        err instanceof Error ? err.message : 'Failed to load R2 storage usage',
+      );
+    } finally {
+      mediaBreakdownRequestRef.current = false;
+      setMediaBreakdownLoading(false);
+    }
+  }, [session.token]);
+
+  useEffect(() => {
+    if (tab === 'media') void loadMediaBreakdown();
+    else setMediaBreakdownOpen(false);
+  }, [loadMediaBreakdown, tab]);
 
   useEffect(() => {
     void loadOverview();
@@ -1221,6 +1285,138 @@ export function StaffConsoleView({
           <div className="card">
             Loading {session.user.role} control panel...
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (mediaBreakdownOpen && tab === 'media') {
+    return (
+      <div className="page-scroll">
+        <div className="page-container media-pool-breakdown-page">
+          <section className="card-elevated media-pool-breakdown-heading">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setMediaBreakdownOpen(false)}
+            >
+              <ArrowLeft size={15} aria-hidden="true" />
+              Back to Media / BGM Pool
+            </button>
+            <div>
+              <h2>Actual Cloudflare R2 storage</h2>
+              <p>
+                Live bucket object sizes
+                {mediaBreakdown
+                  ? ` · Scanned ${new Date(mediaBreakdown.scannedAt).toLocaleString()}`
+                  : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={mediaBreakdownLoading}
+              onClick={() => void loadMediaBreakdown()}
+            >
+              <RefreshCw
+                size={14}
+                className={mediaBreakdownLoading ? 'is-spinning' : undefined}
+                aria-hidden="true"
+              />
+              {mediaBreakdownLoading ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </section>
+
+          {mediaBreakdownLoading && !mediaBreakdown && (
+            <div className="card" role="status">
+              Scanning the R2 bucket…
+            </div>
+          )}
+          {mediaBreakdownError && (
+            <div className="card media-pool-breakdown-error" role="alert">
+              Could not load actual R2 storage usage: {mediaBreakdownError}
+            </div>
+          )}
+          {mediaBreakdown && (
+            <>
+              <section className="media-pool-breakdown-summary">
+                <div className="card">
+                  <span>Actual bucket usage</span>
+                  <strong>
+                    {formatStorageBytes(mediaBreakdown.totalBytes)}
+                  </strong>
+                  <small>
+                    {mediaBreakdown.objectCount.toLocaleString()} objects
+                  </small>
+                </div>
+                <div className="card">
+                  <span>Untracked / unattributed</span>
+                  <strong>
+                    {formatStorageBytes(mediaBreakdown.untrackedBytes)}
+                  </strong>
+                  <small>
+                    {mediaBreakdown.untrackedObjectCount.toLocaleString()}{' '}
+                    objects without an active owner record
+                  </small>
+                </div>
+              </section>
+
+              <section className="card media-pool-breakdown-section">
+                <h3>Storage by type</h3>
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Category</th>
+                        <th scope="col">Objects</th>
+                        <th scope="col">Actual size</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {mediaBreakdown.byType.map((item) => (
+                        <tr key={item.category}>
+                          <td>{item.category}</td>
+                          <td>{item.objectCount.toLocaleString()}</td>
+                          <td>{formatStorageBytes(item.bytes)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="card media-pool-breakdown-section">
+                <h3>Storage by user</h3>
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">User</th>
+                        <th scope="col">User ID</th>
+                        <th scope="col">Objects</th>
+                        <th scope="col">Actual size</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {mediaBreakdown.byUser.map((user) => (
+                        <tr key={user.userId}>
+                          <td>{user.username}</td>
+                          <td>{user.userId}</td>
+                          <td>{user.objectCount.toLocaleString()}</td>
+                          <td>{formatStorageBytes(user.bytes)}</td>
+                        </tr>
+                      ))}
+                      {mediaBreakdown.byUser.length === 0 && (
+                        <tr>
+                          <td colSpan={4}>No attributable objects found.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          )}
         </div>
       </div>
     );
@@ -2921,20 +3117,50 @@ export function StaffConsoleView({
         {tab === 'media' && data.mediaPool && (
           <section className="staff-console-edge-table media-pool-table">
             <div className="staff-console-edge-table-summary">
-              <h3>Cloudflare R2 Media Metadata & 10 GB BGM Pool</h3>
-              <p>
-                Active BGM Pool Allocation:{' '}
-                <strong>
-                  {(data.mediaPool.bgmPoolUsedBytes / (1024 * 1024)).toFixed(2)}{' '}
-                  MB
-                </strong>{' '}
-                /{' '}
-                {(
-                  data.mediaPool.bgmPoolLimitBytes /
-                  (1024 * 1024 * 1024)
-                ).toFixed(1)}{' '}
-                GB
-              </p>
+              <div className="media-pool-summary-heading">
+                <div>
+                  <h3>Cloudflare R2 Media Metadata & 10 GB BGM Pool</h3>
+                  <p>
+                    Active BGM Pool Allocation:{' '}
+                    <strong>
+                      {(
+                        data.mediaPool.bgmPoolUsedBytes /
+                        (1024 * 1024)
+                      ).toFixed(2)}{' '}
+                      MB
+                    </strong>{' '}
+                    /{' '}
+                    {(
+                      data.mediaPool.bgmPoolLimitBytes /
+                      (1024 * 1024 * 1024)
+                    ).toFixed(1)}{' '}
+                    GB
+                    <span className="media-pool-actual-usage">
+                      Actual R2 usage:{' '}
+                      <strong>
+                        {mediaBreakdown
+                          ? formatStorageBytes(mediaBreakdown.totalBytes)
+                          : mediaBreakdownLoading
+                            ? 'Scanning…'
+                            : 'Unavailable'}
+                      </strong>
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary media-pool-breakdown-button"
+                  onClick={() => setMediaBreakdownOpen(true)}
+                >
+                  <Database size={15} aria-hidden="true" />
+                  View breakdown
+                </button>
+              </div>
+              {mediaBreakdownError && (
+                <p className="media-pool-usage-error" role="status">
+                  Actual R2 usage unavailable: {mediaBreakdownError}
+                </p>
+              )}
             </div>
             <div
               className="staff-console-edge-table-sticky-header"

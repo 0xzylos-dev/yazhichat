@@ -18,6 +18,7 @@ import {
   MODERATION_WARNING_CATEGORIES,
   getPublicChatDisplayPreferences,
 } from '../domain/types.js';
+import { buildMediaPoolBreakdown } from '../domain/mediaPoolBreakdown.js';
 import {
   isManagedStaffRole,
   isRoleEligibleForGender,
@@ -37,6 +38,8 @@ import {
 } from '../middleware/auth.js';
 import { broadcastPresenceChange, publicRoom } from '../realtime/publicRoom.js';
 import { dataStore, toPublicUser } from '../store/dataStore.js';
+import { isR2Configured } from '../config.js';
+import { listR2BucketObjects } from '../storage/mediaStorage.js';
 
 const createReportSchema = z.object({
   targetUserId: z.string().min(1),
@@ -993,6 +996,32 @@ export function createModerationRouter(io: Server): Router {
         bgmPoolUsedBytes: await dataStore.getBgmPoolUsageBytesOnDemand(),
         bgmPoolLimitBytes: dataStore.getRewardConfig().bgmPoolLimitBytes,
       });
+    },
+  );
+
+  router.get(
+    '/owner/media-pool/breakdown',
+    requireAuth,
+    requirePermission('media:manage_pool'),
+    async (_req: AuthenticatedRequest, res) => {
+      if (!isR2Configured) {
+        res.status(503).json({
+          error: 'Cloudflare R2 storage is not configured.',
+        });
+        return;
+      }
+
+      const [objects, mediaItems] = await Promise.all([
+        listR2BucketObjects(),
+        dataStore.listMediaMetadataOnDemand(),
+      ]);
+      const breakdown = buildMediaPoolBreakdown(
+        objects,
+        mediaItems,
+        dataStore.listStaffApplicationSubmissions(),
+        new Date().toISOString(),
+      );
+      res.set('Cache-Control', 'no-store').json(breakdown);
     },
   );
 
