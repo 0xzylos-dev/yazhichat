@@ -2,6 +2,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { signSessionToken } from './domain/security.js';
+import { UserModel } from './models/mongoose.js';
 import { publicRoom } from './realtime/publicRoom.js';
 import {
   createUserPersistenceUpdate,
@@ -15,6 +16,11 @@ describe('temporary moderation access', () => {
   beforeAll(async () => {
     await dataStore.init(false);
     publicRoom.seed(dataStore.listUsers());
+  });
+
+  it('preserves mixed-case usernames in the Mongo user schema', () => {
+    const user = new UserModel({ username: 'MiRa Chat' });
+    expect(user.username).toBe('MiRa Chat');
   });
 
   it('registers the protected R2 storage breakdown endpoint', async () => {

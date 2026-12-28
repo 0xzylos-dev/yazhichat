@@ -2170,6 +2170,29 @@ describe('YazhiChat API architecture & permissions', () => {
         loungeMessageFont: 'monospace',
       });
 
+      const sameNameStyleUpdate = await request(app)
+        .patch(`/api/moderation/users/${memberId}/identity`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          username: 'mIrA cHaT eDiToR',
+          chatDisplay: {
+            usernameColor: 'gradient:plum',
+            usernameAppearance: 'sharp_bold_italic',
+            messageColor: 'neon:cyan',
+            messageAppearance: 'italic',
+          },
+        });
+      expect(sameNameStyleUpdate.status).toBe(200);
+      expect(sameNameStyleUpdate.body.user).toMatchObject({
+        username: 'mIrA cHaT eDiToR',
+        chatDisplay: {
+          usernameColor: 'gradient:plum',
+          usernameAppearance: 'sharp_bold_italic',
+          messageColor: 'neon:cyan',
+          messageAppearance: 'italic',
+        },
+      });
+
       const duplicateName = await request(app)
         .patch(`/api/moderation/users/${memberId}/identity`)
         .set('Authorization', `Bearer ${adminToken}`)

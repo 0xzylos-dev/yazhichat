@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
-  ChevronDown,
   ClipboardList,
   Coins,
   Crown,
@@ -10,11 +10,13 @@ import {
   Globe2,
   MessageSquareWarning,
   Pencil,
+  Shield,
   Settings,
   ShieldAlert,
   Trash2,
   Users,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { SessionState } from '../types';
 
@@ -57,6 +59,8 @@ export function StaffConsoleActionMenu({
   const rootRef = useRef<HTMLDivElement>(null);
   const dragStartYRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
+  const [triggerTarget, setTriggerTarget] = useState<HTMLElement | null>(null);
+  const refreshTriggerTargetRef = useRef<() => void>(() => {});
 
   const isOwner = session.user.role === 'OWNER';
   const canEditIdentity = isOwner || session.user.role === 'ADMIN';
@@ -136,6 +140,58 @@ export function StaffConsoleActionMenu({
   ];
 
   useEffect(() => {
+    let observedToolbar: HTMLElement | null = null;
+    const resizeObserver = new ResizeObserver(() => {
+      refreshTriggerTargetRef.current();
+    });
+    const refreshTriggerTarget = () => {
+      const youtubeMarks = document.querySelectorAll<HTMLElement>(
+        '.composer-youtube-mark',
+      );
+      let nextTarget: HTMLElement | null = null;
+      let nextToolbar: HTMLElement | null = null;
+
+      for (const mark of youtubeMarks) {
+        const markRect = mark.getBoundingClientRect();
+        if (markRect.width === 0 || markRect.height === 0) continue;
+
+        const toolbar = mark.closest<HTMLElement>('.composer-toolbar');
+        const tools = mark.closest<HTMLElement>('.composer-tools-left');
+        if (!toolbar || !tools) continue;
+
+        nextTarget = tools;
+        nextToolbar = toolbar;
+        break;
+      }
+
+      if (observedToolbar !== nextToolbar) {
+        resizeObserver.disconnect();
+        observedToolbar = nextToolbar;
+        if (observedToolbar) resizeObserver.observe(observedToolbar);
+      }
+      setTriggerTarget((current) =>
+        current === nextTarget ? current : nextTarget,
+      );
+    };
+    refreshTriggerTargetRef.current = refreshTriggerTarget;
+    const mutationObserver = new MutationObserver(() => {
+      if (!observedToolbar?.isConnected) refreshTriggerTarget();
+    });
+    mutationObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+    });
+    window.addEventListener('resize', refreshTriggerTarget);
+    refreshTriggerTarget();
+    return () => {
+      mutationObserver.disconnect();
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', refreshTriggerTarget);
+      refreshTriggerTargetRef.current = () => {};
+    };
+  }, []);
+
+  useEffect(() => {
     if (!open) return;
     const closeOnOutsidePointer = (event: globalThis.PointerEvent) => {
       if (
@@ -168,7 +224,7 @@ export function StaffConsoleActionMenu({
     const deltaY = event.clientY - startY;
     if (Math.abs(deltaY) < 18) return;
     suppressClickRef.current = true;
-    setOpen(deltaY > 0);
+    setOpen(deltaY < 0);
     window.setTimeout(() => {
       suppressClickRef.current = false;
     }, 0);
@@ -180,59 +236,108 @@ export function StaffConsoleActionMenu({
   }
 
   return (
-    <div
-      ref={rootRef}
-      className={`staff-header-action-sheet${open ? ' is-open' : ''}`}
-    >
-      <button
-        type="button"
-        className="staff-header-action-handle"
-        aria-label={open ? 'Close staff actions' : 'Open staff actions'}
-        aria-expanded={open}
-        aria-controls="staff-header-action-list"
-        onClick={() => {
-          if (suppressClickRef.current) return;
-          setOpen((current) => !current);
-        }}
-        onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={() => {
-          dragStartYRef.current = null;
-        }}
-      >
-        <ChevronDown size={14} aria-hidden="true" />
-      </button>
-      <nav
-        id="staff-header-action-list"
-        className="staff-header-action-list"
-        aria-label="Staff control center actions"
-        aria-hidden={!open}
-      >
-        {actions
-          .filter((action) => action.show)
-          .map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className={`staff-header-action-item${selectedTab === action.id ? ' active' : ''}${action.wide ? ' is-wide' : ''}`}
-              aria-current={selectedTab === action.id ? 'page' : undefined}
-              tabIndex={open ? 0 : -1}
-              onClick={() => selectAction(action.id)}
+    <>
+      {triggerTarget &&
+        createPortal(
+          <button
+            type="button"
+            className="tool-pill composer-icon-btn staff-composer-action-btn"
+            aria-label="Open staff actions"
+            aria-expanded={open}
+            title="Staff actions"
+            onClick={() => {
+              if (!suppressClickRef.current) setOpen(true);
+            }}
+            onPointerDown={handlePointerDown}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={() => {
+              dragStartYRef.current = null;
+            }}
+          >
+            <Shield size={16} aria-hidden="true" />
+          </button>,
+          triggerTarget,
+        )}
+      {open &&
+        createPortal(
+          <div
+            className="sheet-backdrop member-action-backdrop staff-console-action-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Staff actions"
+            onClick={() => setOpen(false)}
+          >
+            <div
+              ref={rootRef}
+              className="sheet-panel member-action-panel staff-console-action-panel"
+              onClick={(event) => event.stopPropagation()}
             >
-              <span className="staff-header-action-icon" aria-hidden="true">
-                {action.icon}
-              </span>
-              <span>{action.label}</span>
-              {action.id === 'applications' && showApplicationsUnreadDot && (
-                <span
-                  className="staff-action-unread-dot"
-                  aria-label="Unseen staff applications"
-                  title="Unseen staff applications"
-                />
-              )}
-            </button>
-          ))}
-      </nav>
-    </div>
+              <button
+                type="button"
+                className="staff-action-sheet-grabber"
+                aria-label="Close staff actions"
+                onClick={() => {
+                  if (!suppressClickRef.current) setOpen(false);
+                }}
+                onPointerDown={handlePointerDown}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={() => {
+                  dragStartYRef.current = null;
+                }}
+              >
+                <span className="auth-sheet-handle" aria-hidden="true" />
+              </button>
+              <div className="auth-inline-heading">
+                <h2 className="auth-inline-title">Staff Actions</h2>
+                <button
+                  type="button"
+                  className="auth-sheet-close"
+                  aria-label="Close staff actions"
+                  onClick={() => setOpen(false)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <nav
+                id="staff-header-action-list"
+                className="staff-header-action-list"
+                aria-label="Staff control center actions"
+              >
+                {actions
+                  .filter((action) => action.show)
+                  .map((action) => (
+                    <button
+                      key={action.id}
+                      type="button"
+                      className={`staff-header-action-item${selectedTab === action.id ? ' active' : ''}${action.wide ? ' is-wide' : ''}`}
+                      aria-current={
+                        selectedTab === action.id ? 'page' : undefined
+                      }
+                      onClick={() => selectAction(action.id)}
+                    >
+                      <span
+                        className="staff-header-action-icon"
+                        aria-hidden="true"
+                      >
+                        {action.icon}
+                      </span>
+                      <span>{action.label}</span>
+                      {action.id === 'applications' &&
+                        showApplicationsUnreadDot && (
+                          <span
+                            className="staff-action-unread-dot"
+                            aria-label="Unseen staff applications"
+                            title="Unseen staff applications"
+                          />
+                        )}
+                    </button>
+                  ))}
+              </nav>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }

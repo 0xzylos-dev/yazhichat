@@ -2413,7 +2413,7 @@ export function PublicChatView({
                     {mediaSending ? (
                       <MediaTransferIndicator cancellable={uploadingMedia} />
                     ) : (
-                      <Plus size={24} />
+                      <Plus size={19} />
                     )}
                   </button>
                   <button

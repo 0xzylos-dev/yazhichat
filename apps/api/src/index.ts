@@ -3,7 +3,7 @@ import { Server } from 'socket.io';
 import mongoose from 'mongoose';
 import { createApp, isAllowedOrigin } from './app.js';
 import { finalizeUserAccountDeletion } from './accountDeletion.js';
-import { config } from './config.js';
+import { config, shouldUseMemoryFallback } from './config.js';
 import { gameRoomService } from './games/gameRoom.js';
 import {
   getMillisecondsUntilPublicLoungeMidnight,
@@ -67,7 +67,7 @@ async function start(): Promise<void> {
       mongoConnected = true;
       console.info('Connected to MongoDB');
     } catch (error) {
-      if (config.STORAGE_MODE === 'mongodb') {
+      if (!shouldUseMemoryFallback(config.NODE_ENV, config.STORAGE_MODE)) {
         throw error;
       }
       console.warn(

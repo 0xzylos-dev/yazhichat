@@ -44,6 +44,14 @@ const configSchema = z
     CHAT_UNREAD_MAX_RETENTION_DAYS: z.coerce.number().int().min(7).max(90).default(30),
   })
   .superRefine((value, context) => {
+    if (value.NODE_ENV === 'production' && value.STORAGE_MODE === 'memory') {
+      context.addIssue({
+        code: 'custom',
+        message: 'Production requires persistent MongoDB storage',
+        path: ['STORAGE_MODE'],
+      });
+    }
+
     const r2Settings = [
       value.R2_ACCOUNT_ID,
       value.R2_ACCESS_KEY_ID,
@@ -99,6 +107,13 @@ if (
 }
 
 export const config = result.data;
+
+export function shouldUseMemoryFallback(
+  nodeEnv: (typeof config)['NODE_ENV'],
+  storageMode: (typeof config)['STORAGE_MODE'],
+): boolean {
+  return nodeEnv !== 'production' && storageMode === 'auto';
+}
 
 export const isR2Configured = Boolean(
   config.R2_ACCOUNT_ID &&
