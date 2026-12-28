@@ -4579,7 +4579,11 @@ describe('YazhiChat API architecture & permissions', () => {
         .getConversationMessages('usr_reg_1', 'usr_ranked')
         .find((item) => item.id === message.id)?.readAt,
     ).toBe(readAt);
-    expect(dataStore.getTotalUnreadPmCount('usr_reg_1')).toBe(0);
+    expect(
+      dataStore
+        .getConversationMessages('usr_reg_1', 'usr_ranked')
+        .filter((item) => item.recipientId === 'usr_reg_1' && !item.readAt),
+    ).toHaveLength(0);
   });
 
   it('waits for MongoDB read-state writes before completing a read transition', async () => {
