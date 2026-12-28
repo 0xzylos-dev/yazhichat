@@ -669,14 +669,13 @@ export function getChatTextColorStyle(
     gradientColorList?.split(',').map((color) => color.trim()) ?? [];
   if (gradientColors.length === 0) return { backgroundImage: gradient };
 
-  const rotation =
-    (((getChatGradientRotationDegrees(gradientRotation) / 360) % 1) + 1) % 1;
   const seamlessColors = [...gradientColors, gradientColors[0]];
-  const repeatedGradient = `linear-gradient(90deg, ${seamlessColors.join(', ')})`;
+  const gradientAngle =
+    (90 + getChatGradientRotationDegrees(gradientRotation) + 360) % 360;
+  const repeatedGradient = `linear-gradient(${gradientAngle}deg, ${seamlessColors.join(', ')})`;
   return {
     backgroundImage: repeatedGradient,
     backgroundSize: `${10_000 / colorSpacing}% 100%`,
-    backgroundPosition: `${Number((rotation * 100).toFixed(2))}% center`,
     backgroundRepeat: 'repeat-x',
     backgroundClip: 'text',
     color: 'transparent',
