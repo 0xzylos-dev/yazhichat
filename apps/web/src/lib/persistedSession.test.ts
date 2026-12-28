@@ -44,7 +44,7 @@ describe('isPersistedSession', () => {
   });
 
   it('rejects an outdated session missing its permission list', () => {
-    const { permissions: _permissions, ...outdatedSession } = validSession;
+    const outdatedSession = { ...validSession, permissions: undefined };
 
     expect(isPersistedSession(outdatedSession)).toBe(false);
   });
