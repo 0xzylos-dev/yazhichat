@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Reply, Send, Trash2, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type { CommunityReactionType } from '../types';
+import { CommunityPostInteractions } from './CommunityPostInteractions';
 import {
   COMMUNITY_FEED_REACTIONS,
-  CommunityPostInteractions,
   type CommunityReactionOption,
-} from './CommunityPostInteractions';
+} from './communityReactions';
 
 type ConfessionReactionType = CommunityReactionType | 'sad';
 
@@ -78,7 +78,7 @@ export function SecretConfessionsView({
     (id) => expandedComments[id] !== undefined,
   );
 
-  const loadConfessions = async () => {
+  const loadConfessions = useCallback(async () => {
     try {
       setLoading(true);
       const data = await apiRequest<{ confessions: ConfessionItem[] }>(
@@ -93,11 +93,11 @@ export function SecretConfessionsView({
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
     void loadConfessions();
-  }, []);
+  }, [loadConfessions]);
 
   useEffect(() => {
     if (!targetConfessionId || loading) return;

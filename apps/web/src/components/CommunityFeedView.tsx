@@ -28,9 +28,9 @@ import {
   uploadChatMediaWithPresign,
 } from '../lib/chatMediaUpload';
 import {
-  COMMUNITY_FEED_REACTIONS,
   CommunityPostInteractions,
 } from './CommunityPostInteractions';
+import { COMMUNITY_FEED_REACTIONS } from './communityReactions';
 import type {
   CommunityFeedKind,
   CommunityFeedPost,

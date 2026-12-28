@@ -2,7 +2,6 @@ import type { Server, Socket } from 'socket.io';
 import { randomUUID } from 'node:crypto';
 import { config } from '../config.js';
 import {
-  canActOnTarget,
   hasPermission,
   isUserKicked,
   isUserMuted,

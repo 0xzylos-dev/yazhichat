@@ -3,7 +3,6 @@ import { Router, type Response } from 'express';
 import mongoose from 'mongoose';
 import type { Server } from 'socket.io';
 import { z } from 'zod';
-import { hasPermission } from '../domain/permissions.js';
 import type { UserNotificationItem } from '../domain/types.js';
 import { SlidingWindowLimiter } from '../domain/security.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
@@ -752,7 +751,6 @@ export function createCommunitiesRouter(io: Server): Router {
     '/confessions/:id/report',
     requireAuth,
     async (req: AuthenticatedRequest, res) => {
-      const viewerId = req.auth!.sub;
       const id = String(req.params.id);
       const parsed = reportConfessionSchema.safeParse(req.body);
       if (!parsed.success) {

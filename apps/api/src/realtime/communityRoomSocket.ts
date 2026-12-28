@@ -1,9 +1,5 @@
 import type { Server, Socket } from 'socket.io';
-import {
-  hasPermission,
-  isUserKicked,
-  isUserMuted,
-} from '../domain/permissions.js';
+import { isUserKicked, isUserMuted } from '../domain/permissions.js';
 import { SlidingWindowLimiter, type SessionTokenPayload } from '../domain/security.js';
 import { dataStore } from '../store/dataStore.js';
 import {
