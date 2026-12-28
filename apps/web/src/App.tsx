@@ -157,6 +157,7 @@ import {
   persistTemporaryAccessInfo,
   readTemporaryAccessInfo,
 } from './lib/api';
+import { isPersistedSession } from './lib/persistedSession';
 import {
   playCallChime,
   playChatChime,
@@ -212,12 +213,12 @@ function readSavedSession(): SessionState | null {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (!saved) return null;
-    const parsed = JSON.parse(saved) as Partial<SessionState>;
-    if (typeof parsed.token !== 'string' || !parsed.token || !parsed.user?.id) {
+    const parsed: unknown = JSON.parse(saved);
+    if (!isPersistedSession(parsed)) {
       localStorage.removeItem(STORAGE_KEY);
       return null;
     }
-    return parsed as SessionState;
+    return parsed;
   } catch {
     localStorage.removeItem(STORAGE_KEY);
     return null;
