@@ -49,6 +49,7 @@ import {
 } from '../lib/scrollInputCaretIntoView';
 import {
   GIPHY_STICKER_PACK,
+  getNocturneStickerUrl,
   getStickerCode,
   MAX_STICKERS_PER_MESSAGE,
   serializeStickerTokens,
@@ -74,6 +75,7 @@ import {
   DEFAULT_CHAT_DISPLAY_PREFERENCES,
   getChatTextAppearanceStyle,
   getChatTextColorStyle,
+  getChatWallTextColor,
   type ChatDisplayPreferences,
   type OnlineUserPresence,
   type PublicJoinNotice,
@@ -164,7 +166,10 @@ function renderRichMessageText(
         key={idx}
         style={{
           ...getChatTextColorStyle(
-            textColor,
+            getChatWallTextColor(
+              textColor,
+              DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
+            ),
             gradientScale,
             gradientColorSpacing,
           ),
@@ -475,7 +480,10 @@ const PublicMessageRow = memo(function PublicMessageRow({
             <span
               style={{
                 ...getChatTextColorStyle(
-                  senderChatDisplay.usernameColor,
+                  getChatWallTextColor(
+                    senderChatDisplay.usernameColor,
+                    DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameColor,
+                  ),
                   senderChatDisplay.usernameGradientScale,
                   senderChatDisplay.usernameGradientColorSpacing,
                 ),
@@ -1836,6 +1844,7 @@ export function PublicChatView({
   const activeStickerPack = availableStickerPacks.includes(selectedStickerPack)
     ? selectedStickerPack
     : (stickerPacks[0] ?? GIPHY_STICKER_PACK);
+  const isDarkTheme = document.documentElement.dataset.theme === 'dark';
   const packStickers = useMemo(
     () => stickers.filter((sticker) => sticker.pack === activeStickerPack),
     [stickers, activeStickerPack],
@@ -2126,7 +2135,11 @@ export function PublicChatView({
                           }
                         >
                           <img
-                            src={stk.url}
+                            src={
+                              activeStickerPack === 'Nocturne'
+                                ? getNocturneStickerUrl(stk.url, isDarkTheme)
+                                : stk.url
+                            }
                             alt={stk.label}
                             loading="lazy"
                             decoding="async"

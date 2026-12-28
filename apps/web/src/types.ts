@@ -426,6 +426,12 @@ export const DEFAULT_CHAT_DISPLAY_PREFERENCES: ChatDisplayPreferences = {
   messageGradientColorSpacing: 100,
 };
 
+export function getChatWallTextColor(color: string, defaultColor: string): string {
+  return color === defaultColor
+    ? 'var(--chat-wall-default-text-color)'
+    : color;
+}
+
 export const CHAT_TEXT_FONT_FAMILIES: Record<ChatTextFont, string> = {
   default: 'var(--font-sans)',
   sans: 'Arial, "Helvetica Neue", sans-serif',

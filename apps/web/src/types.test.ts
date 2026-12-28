@@ -1,7 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { getChatTextColorStyle } from './types';
+import {
+  DEFAULT_CHAT_DISPLAY_PREFERENCES,
+  getChatTextColorStyle,
+  getChatWallTextColor,
+} from './types';
 
 describe('chat display styles', () => {
+  it('uses the theme-aware color for default wall text but preserves custom colors', () => {
+    expect(
+      getChatWallTextColor(
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.messageColor,
+      ),
+    ).toBe('var(--chat-wall-default-text-color)');
+    expect(
+      getChatWallTextColor(
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameColor,
+        DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameColor,
+      ),
+    ).toBe('var(--chat-wall-default-text-color)');
+    expect(
+      getChatWallTextColor('#ff4081', DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameColor),
+    ).toBe('#ff4081');
+  });
+
   it('applies gradient rotation as an angle at the default color spacing', () => {
     const original = getChatTextColorStyle('gradient:sunset', 100, 100);
     const rotated = getChatTextColorStyle('gradient:sunset', 125, 100);

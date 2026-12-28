@@ -1,0 +1,1391 @@
+/* ==========================================================================
+   Circular Icon Toggle (Theme & Default Room — works in Light & Dark)
+   ========================================================================== */
+.account-pill-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-pill-switch-btn {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.account-pill-switch-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.account-pill-switch-btn.is-active {
+  background: #2f6ce5;
+  border-color: #2f6ce5;
+  color: #ffffff;
+}
+
+.account-pill-switch-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border-strong);
+}
+
+/* ==========================================================================
+   YazhiChat — Premium Matte Dark Theme (Claude & Perplexity inspired)
+   Scoped strictly to :root[data-theme='dark'] so the original Light Theme
+   remains 100% untouched.
+   ========================================================================== */
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* --- Core Surface Hierarchy (Charcoal / Muted Grey, no pure #000000) --- */
+  --bg-canvas: #141416;
+  --bg-app: #161618;
+  --bg-rail: #1a1a1d;
+  --bg-sidebar: #1c1c1f;
+  --bg-surface: #1e1e21;
+  --bg-surface-alt: #232327;
+  --bg-elevated: #27272c;
+  --bg-overlay: #2c2c32;
+  --bg-input: #222226;
+  --bg-hover: rgb(255 255 255 / 5%);
+  --bg-active: rgb(255 255 255 / 9%);
+  --bg-selected: #2d2d33;
+
+  /* --- Borders (Restrained, Matte) --- */
+  --border-subtle: rgb(255 255 255 / 7%);
+  --border-default: rgb(255 255 255 / 11%);
+  --border-strong: rgb(255 255 255 / 17%);
+  --border-accent: rgb(255 255 255 / 26%);
+
+  /* --- Text Hierarchy (Readability First) --- */
+  --text-primary: #ececef;
+  --text-secondary: #a1a1aa;
+  --text-muted: #7f7f88;
+  --chat-wall-default-text-color: #e4e4e7;
+  --text-placeholder: #71717a;
+  --text-disabled: #52525b;
+  --text-inverse: #141416;
+
+  /* --- Icons --- */
+  --icon-primary: #e4e4e7;
+  --icon-secondary: #9b9ba4;
+  --icon-muted: #6e6e77;
+
+  /* --- Muted Accents --- */
+  --accent-primary: #d4d4d8;
+  --accent-mint: #5ea392;
+  --accent-emerald: #5ea392;
+  --accent-soft: rgb(255 255 255 / 7%);
+  --accent-gold: #c9974c;
+  --accent-rose: #c96875;
+
+  /* --- Flat Matte Elevation --- */
+  --shadow-lg: 0 14px 36px rgb(0 0 0 / 45%);
+  --shadow-md: 0 8px 20px rgb(0 0 0 / 32%);
+
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
+   Global Base & Scrollbars
+   ========================================================================== */
+:root[data-theme='dark'] body {
+  background: var(--bg-canvas) !important;
+  background-image: none !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] ::selection {
+  background: rgb(255 255 255 / 18%);
+  color: var(--text-primary);
+}
+
+:root[data-theme='dark'] * {
+  scrollbar-width: thin;
+  scrollbar-color: #34343a transparent;
+}
+
+:root[data-theme='dark'] *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+:root[data-theme='dark'] *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:root[data-theme='dark'] *::-webkit-scrollbar-thumb {
+  background: #34343a;
+  border-radius: 999px;
+}
+
+:root[data-theme='dark'] *::-webkit-scrollbar-thumb:hover {
+  background: #46464f;
+}
+
+/* Strip glassmorphism / blur globally in dark theme */
+:root[data-theme='dark'] .topbar,
+:root[data-theme='dark'] .nav-rail,
+:root[data-theme='dark'] .nav-drawer,
+:root[data-theme='dark'] .card,
+:root[data-theme='dark'] .card-elevated,
+:root[data-theme='dark'] .panel,
+:root[data-theme='dark'] .modal-card,
+:root[data-theme='dark'] .dialog-card,
+:root[data-theme='dark'] .chat-layout,
+:root[data-theme='dark'] .composer,
+:root[data-theme='dark'] .composer-box,
+:root[data-theme='dark'] .composer-bar,
+:root[data-theme='dark'] .chat-composer,
+:root[data-theme='dark'] .account-menu,
+:root[data-theme='dark'] .topbar-notification-popover,
+:root[data-theme='dark'] .topbar-notification-popover.topbar-side-sheet,
+:root[data-theme='dark'] .profile-settings-panel,
+:root[data-theme='dark'] .profile-tabs,
+:root[data-theme='dark'] .profile-info-card,
+:root[data-theme='dark'] .staff-header-action-sheet,
+:root[data-theme='dark'] .staff-header-action-list {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ==========================================================================
+   App Shell, Topbar & Navigation
+   ========================================================================== */
+:root[data-theme='dark'] .app-shell,
+:root[data-theme='dark'] .main-workspace,
+:root[data-theme='dark'] .workspace-content,
+:root[data-theme='dark'] .page-scroll,
+:root[data-theme='dark'] .chat-layout,
+:root[data-theme='dark'] .public-chat-layout,
+:root[data-theme='dark'] .chat-main,
+:root[data-theme='dark'] .message-feed {
+  background: var(--bg-app) !important;
+  background-image: none !important;
+  color: var(--text-primary) !important;
+}
+
+/* ==========================================================================
+   App Header (.workspace-topbar) — ALWAYS identical to Light Theme
+   ========================================================================== */
+:root[data-theme='dark'] .workspace-topbar {
+  --text-primary: #182b43;
+  --text-secondary: #4b617c;
+  --text-muted: #71849c;
+  --icon-primary: #182b43;
+  --icon-secondary: #4b617c;
+  --accent-primary: #4776b5;
+  --accent-mint: #12b89a;
+  --accent-rose: #e11d48;
+  --bg-rail: rgb(255 255 255 / 78%);
+  --bg-elevated: #ffffff;
+  --bg-hover: rgb(71 118 181 / 8%);
+  --bg-active: rgb(71 118 181 / 14%);
+  --border-subtle: rgb(71 118 181 / 12%);
+  --border-strong: rgb(71 118 181 / 22%);
+  color-scheme: light;
+  color: #182b43 !important;
+}
+
+:root[data-theme='dark'] .workspace-topbar .topbar-nav-toggle,
+:root[data-theme='dark'] .workspace-topbar .topbar-action-btn,
+:root[data-theme='dark'] .workspace-topbar .icon-btn,
+:root[data-theme='dark'] .workspace-topbar .topbar-right .icon-btn.topbar-action-btn {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #4b617c !important;
+}
+
+:root[data-theme='dark'] .workspace-topbar .topbar-nav-toggle {
+  color: #182b43 !important;
+}
+
+:root[data-theme='dark'] .workspace-topbar .topbar-nav-toggle:hover,
+:root[data-theme='dark'] .workspace-topbar .topbar-action-btn:hover,
+:root[data-theme='dark'] .workspace-topbar .icon-btn:hover,
+:root[data-theme='dark'] .workspace-topbar .topbar-right .icon-btn.topbar-action-btn:hover {
+  background: rgb(71 118 181 / 10%) !important;
+  color: #182b43 !important;
+}
+
+:root[data-theme='dark'] .workspace-topbar .topbar-notification-badge {
+  background: #e11d48 !important;
+  color: #ffffff !important;
+  border: 2px solid #ffffff !important;
+  box-shadow: none !important;
+}
+
+/* Staff dropdown handle & sheet */
+:root[data-theme='dark'] .staff-header-action-handle {
+  background: var(--bg-elevated) !important;
+  background-image: none !important;
+  color: var(--icon-secondary) !important;
+}
+
+:root[data-theme='dark'] .staff-header-action-handle:hover {
+  background: var(--bg-overlay) !important;
+  color: var(--icon-primary) !important;
+}
+
+:root[data-theme='dark'] .staff-header-action-sheet.is-open .staff-header-action-list,
+:root[data-theme='dark'] .staff-header-action-list {
+  background: var(--bg-surface) !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .staff-header-action-item {
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .staff-header-action-item:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .staff-header-action-item.active {
+  background: var(--bg-selected) !important;
+  color: var(--text-primary) !important;
+}
+
+/* Navigation rail & drawer */
+:root[data-theme='dark'] .nav-rail,
+:root[data-theme='dark'] .nav-shortcuts,
+:root[data-theme='dark'] .nav-drawer {
+  background: var(--bg-rail) !important;
+  border-color: var(--border-subtle) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .nav-shortcut-btn {
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  border: 1px solid transparent !important;
+}
+
+:root[data-theme='dark'] .nav-shortcut-btn:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .nav-shortcut-btn.active {
+  background: var(--bg-selected) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .drawer-backdrop,
+:root[data-theme='dark'] .modal-backdrop {
+  background: rgb(10 10 12 / 70%) !important;
+}
+
+/* Account Menu Popover (profile click panel) — stays dark inside .workspace-topbar */
+:root[data-theme='dark'] .account-menu,
+:root[data-theme='dark'] .account-menu-card,
+:root[data-theme='dark'] .workspace-topbar .account-menu,
+:root[data-theme='dark'] .workspace-topbar .account-menu-card {
+  --text-primary: #ececef;
+  --text-secondary: #a1a1aa;
+  --text-muted: #7f7f88;
+  --icon-primary: #e4e4e7;
+  --icon-secondary: #9b9ba4;
+  --bg-surface: #1e1e21;
+  --bg-input: #222226;
+  --bg-hover: rgb(255 255 255 / 6%);
+  --border-subtle: rgb(255 255 255 / 7%);
+  --border-default: rgb(255 255 255 / 11%);
+  --border-strong: rgb(255 255 255 / 17%);
+  color-scheme: dark;
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-default) !important;
+  box-shadow: var(--shadow-lg) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .account-menu-item {
+  background: transparent !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .account-menu-item:hover {
+  background: var(--bg-hover) !important;
+}
+
+:root[data-theme='dark'] .account-menu-item-danger {
+  color: #f87171 !important;
+}
+
+:root[data-theme='dark'] .account-menu-divider {
+  background: var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .account-default-room-label {
+  color: var(--text-secondary) !important;
+}
+
+:root[data-theme='dark'] .account-lounge-switch {
+  background: var(--bg-input) !important;
+  border: 1px solid var(--border-default) !important;
+}
+
+/* ==========================================================================
+   Main Lounge, Messages, Join Notice & Composer
+   ========================================================================== */
+:root[data-theme='dark'] .lounge-join-notice {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-secondary) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .lounge-join-notice-user {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .message-row,
+:root[data-theme='dark'] .chat-message,
+:root[data-theme='dark'] .staff-lounge-message {
+  background: transparent !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .message-row:hover,
+:root[data-theme='dark'] .chat-message:hover,
+:root[data-theme='dark'] .staff-lounge-message:hover {
+  background: rgb(255 255 255 / 3%) !important;
+}
+
+:root[data-theme='dark'] .msg-action-rail .mini-action-btn,
+:root[data-theme='dark'] .msg-action-rail .message-reply-action,
+:root[data-theme='dark'] .message-row-more,
+:root[data-theme='dark'] .msg-more-btn,
+:root[data-theme='dark'] .message-actions-trigger,
+:root[data-theme='dark'] .message-action-btn,
+:root[data-theme='dark'] .message-row .icon-btn,
+:root[data-theme='dark'] .message-row button {
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--icon-secondary) !important;
+}
+
+:root[data-theme='dark'] .msg-action-rail .mini-action-btn:hover,
+:root[data-theme='dark'] .msg-action-rail .message-reply-action:hover,
+:root[data-theme='dark'] .message-row-more:hover,
+:root[data-theme='dark'] .msg-more-btn:hover,
+:root[data-theme='dark'] .message-actions-trigger:hover,
+:root[data-theme='dark'] .message-action-btn:hover,
+:root[data-theme='dark'] .message-row .icon-btn:hover {
+  background: var(--bg-hover) !important;
+  border: 0 !important;
+  color: var(--icon-primary) !important;
+}
+
+:root[data-theme='dark'] .message-text,
+:root[data-theme='dark'] .chat-message-text,
+:root[data-theme='dark'] .message-body {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .message-time,
+:root[data-theme='dark'] .chat-message-time,
+:root[data-theme='dark'] .message-timestamp {
+  color: var(--text-muted) !important;
+}
+
+:root[data-theme='dark'] .reply-quote {
+  background: var(--bg-surface-alt) !important;
+  border-left-color: var(--border-strong) !important;
+  color: var(--text-secondary) !important;
+}
+
+/* Message Composer (Claude/Perplexity integrated matte bar) */
+:root[data-theme='dark'] .composer,
+:root[data-theme='dark'] .composer-box,
+:root[data-theme='dark'] .composer-bar,
+:root[data-theme='dark'] .chat-composer,
+:root[data-theme='dark'] .chat-composer-shell,
+:root[data-theme='dark'] .staff-lounge-composer {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-default) !important;
+  box-shadow: none !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .composer-input,
+:root[data-theme='dark'] .chat-composer-input,
+:root[data-theme='dark'] .composer input,
+:root[data-theme='dark'] .composer-box input,
+:root[data-theme='dark'] .composer-bar input,
+:root[data-theme='dark'] .chat-composer input,
+:root[data-theme='dark'] .composer textarea,
+:root[data-theme='dark'] .composer-box textarea,
+:root[data-theme='dark'] .chat-composer textarea {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .composer-input::placeholder,
+:root[data-theme='dark'] .chat-composer-input::placeholder {
+  color: var(--text-placeholder) !important;
+}
+
+:root[data-theme='dark'] .composer-tool-btn,
+:root[data-theme='dark'] .composer-icon-btn,
+:root[data-theme='dark'] .chat-composer-btn {
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--icon-secondary) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .composer-tool-btn:hover,
+:root[data-theme='dark'] .composer-icon-btn:hover,
+:root[data-theme='dark'] .chat-composer-btn:hover {
+  background: var(--bg-overlay) !important;
+  color: var(--icon-primary) !important;
+}
+
+:root[data-theme='dark'] .composer-send-btn,
+:root[data-theme='dark'] .send-btn {
+  background: #2f6ce5 !important;
+  color: #ffffff !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .composer-send-btn:hover:not(:disabled),
+:root[data-theme='dark'] .send-btn:hover:not(:disabled) {
+  background: #3b7bff !important;
+}
+
+:root[data-theme='dark'] .composer-send-btn:disabled,
+:root[data-theme='dark'] .send-btn:disabled {
+  background: #2a2a31 !important;
+  color: var(--text-disabled) !important;
+}
+
+/* ==========================================================================
+   Profile View, Tabs, Info Card & Account Settings Modal
+   ========================================================================== */
+:root[data-theme='dark'] .card,
+:root[data-theme='dark'] .card-elevated,
+:root[data-theme='dark'] .panel,
+:root[data-theme='dark'] .modal-card,
+:root[data-theme='dark'] .dialog-card,
+:root[data-theme='dark'] .profile-info-card,
+:root[data-theme='dark'] .profile-section,
+:root[data-theme='dark'] .profile-settings-panel,
+:root[data-theme='dark'] .profile-settings-panel-quick {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-default) !important;
+  box-shadow: var(--shadow-lg) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .profile-tabs {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-default) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .profile-tabs button {
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  border-color: transparent !important;
+}
+
+:root[data-theme='dark'] .profile-tabs button:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .profile-tabs button.active {
+  background: var(--bg-selected) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .profile-info-card h2,
+:root[data-theme='dark'] .profile-info-card h3,
+:root[data-theme='dark'] .profile-section-heading h3 {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .profile-section-heading p,
+:root[data-theme='dark'] .profile-info-rows dt {
+  color: var(--text-secondary) !important;
+}
+
+:root[data-theme='dark'] .profile-info-rows dd {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .profile-info-rows>div,
+:root[data-theme='dark'] .profile-info-row {
+  border-bottom: 1px solid var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .profile-settings-tabs {
+  background: var(--bg-rail) !important;
+  border: 1px solid var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .profile-settings-tabs button {
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+}
+
+:root[data-theme='dark'] .profile-settings-tabs button.active {
+  background: var(--bg-elevated) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .account-settings-list button {
+  background: var(--bg-surface-alt) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .account-settings-list button:hover {
+  background: var(--bg-overlay) !important;
+  border-color: var(--border-strong) !important;
+}
+
+:root[data-theme='dark'] .profile-card-icon-btn {
+  background: var(--bg-elevated) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .profile-card-icon-btn:hover {
+  background: var(--bg-overlay) !important;
+}
+
+/* ==========================================================================
+   Popovers, Notifications, Direct Inbox & Private Messages
+   ========================================================================== */
+:root[data-theme='dark'] .topbar-notification-popover,
+:root[data-theme='dark'] .topbar-notification-popover.topbar-side-sheet,
+:root[data-theme='dark'] .community-feed-reaction-panel,
+:root[data-theme='dark'] .pm-sidebar,
+:root[data-theme='dark'] .pm-inbox-popover {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-default) !important;
+  box-shadow: var(--shadow-lg) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .topbar-notification-header,
+:root[data-theme='dark'] .pm-thread-header,
+:root[data-theme='dark'] .staff-lounge-header {
+  background: var(--bg-rail) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .topbar-notification-item,
+:root[data-theme='dark'] .topbar-friend-request-item,
+:root[data-theme='dark'] .pm-conv-item {
+  background: transparent !important;
+  background-image: none !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .topbar-notification-item:hover,
+:root[data-theme='dark'] .topbar-friend-request-item:hover,
+:root[data-theme='dark'] .pm-conv-item:hover {
+  background: var(--bg-hover) !important;
+}
+
+:root[data-theme='dark'] .topbar-notification-item.unread,
+:root[data-theme='dark'] .pm-conv-item.active {
+  background: var(--bg-selected) !important;
+}
+
+:root[data-theme='dark'] .pm-conv-name,
+:root[data-theme='dark'] .topbar-friend-request-identity strong {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .pm-conv-last-message,
+:root[data-theme='dark'] .topbar-notification-item time,
+:root[data-theme='dark'] .topbar-notification-empty,
+:root[data-theme='dark'] .topbar-friend-request-identity small {
+  color: var(--text-muted) !important;
+}
+
+:root[data-theme='dark'] .pm-conv-unread {
+  background: #ececef !important;
+  color: #141416 !important;
+}
+
+:root[data-theme='dark'] .pm-thread,
+:root[data-theme='dark'] .pm-messages,
+:root[data-theme='dark'] .staff-lounge,
+:root[data-theme='dark'] .staff-lounge-messages {
+  background: var(--bg-app) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .pm-bubble.incoming {
+  background: var(--bg-surface-alt) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .pm-bubble.outgoing {
+  background: #2f2f36 !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-default) !important;
+}
+
+/* ==========================================================================
+   Buttons, Inputs, Community Feed, Chat Display & Tables
+   ========================================================================== */
+:root[data-theme='dark'] .btn-primary {
+  background: #2f6ce5 !important;
+  background-image: none !important;
+  color: #ffffff !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .btn-primary:hover:not(:disabled) {
+  background: #3b7bff !important;
+}
+
+:root[data-theme='dark'] .btn-primary:disabled {
+  background: #2a2a31 !important;
+  color: var(--text-disabled) !important;
+}
+
+:root[data-theme='dark'] .btn-secondary,
+:root[data-theme='dark'] .mini-action-btn {
+  background: #2a2a30 !important;
+  background-image: none !important;
+  color: #e4e4e7 !important;
+  border: 1px solid rgb(255 255 255 / 12%) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .btn-secondary:hover:not(:disabled),
+:root[data-theme='dark'] .mini-action-btn:hover:not(:disabled) {
+  background: #34343c !important;
+  border-color: rgb(255 255 255 / 20%) !important;
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+   Online Sheet & Member Directory (all 4 tabs)
+   ========================================================================== */
+:root[data-theme='dark'] .member-directory,
+:root[data-theme='dark'] .member-directory-content,
+:root[data-theme='dark'] .member-directory-list {
+  background: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .member-directory-header {
+  background: var(--bg-rail) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .member-directory-header h2,
+:root[data-theme='dark'] .member-directory-header h3 {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .member-directory-hint {
+  color: var(--text-muted) !important;
+}
+
+:root[data-theme='dark'] .member-directory-tabs {
+  background: var(--bg-rail) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .member-directory-tab {
+  background: transparent !important;
+  color: var(--icon-secondary) !important;
+  border-color: transparent !important;
+}
+
+:root[data-theme='dark'] .member-directory-tab:hover {
+  background: var(--bg-hover) !important;
+  color: var(--icon-primary) !important;
+}
+
+:root[data-theme='dark'] .member-directory-tab.active {
+  background: var(--bg-selected) !important;
+  color: #60a5fa !important;
+  border-bottom: 2px solid #2f6ce5 !important;
+}
+
+:root[data-theme='dark'] .member-directory-row {
+  background: transparent !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .member-directory-row:hover {
+  background: var(--bg-hover) !important;
+}
+
+:root[data-theme='dark'] .member-directory-meta {
+  color: var(--text-muted) !important;
+}
+
+:root[data-theme='dark'] .member-directory-filter-trigger,
+:root[data-theme='dark'] .member-directory-filter-options {
+  background: var(--bg-input) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .member-directory-action {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--icon-secondary) !important;
+}
+
+:root[data-theme='dark'] .member-directory-action:hover {
+  background: var(--bg-hover) !important;
+  color: var(--icon-primary) !important;
+}
+
+:root[data-theme='dark'] .member-directory-action.danger {
+  color: #f87171 !important;
+  border-color: rgb(248 113 113 / 30%) !important;
+}
+
+/* Soft light-pink glow around YAZHI_QUEENS badge in dark theme */
+:root[data-theme='dark'] .user-rank-badge-queens {
+  filter: drop-shadow(0 0 4px rgb(249 168 212 / 80%)) drop-shadow(0 0 10px rgb(244 114 182 / 50%));
+}
+
+/* Soft cyanish-blue glow around YAZHI_SHARKS badge in dark theme */
+:root[data-theme='dark'] .user-rank-badge-sharks {
+  filter: drop-shadow(0 0 4px rgb(103 232 249 / 80%)) drop-shadow(0 0 10px rgb(56 189 248 / 50%));
+}
+
+:root[data-theme='dark'] input,
+:root[data-theme='dark'] textarea,
+:root[data-theme='dark'] select {
+  color: var(--text-primary);
+}
+
+:root[data-theme='dark'] input::placeholder,
+:root[data-theme='dark'] textarea::placeholder {
+  color: var(--text-placeholder) !important;
+}
+
+:root[data-theme='dark'] .form-input,
+:root[data-theme='dark'] .text-input,
+:root[data-theme='dark'] .search-input,
+:root[data-theme='dark'] .select-input,
+:root[data-theme='dark'] .chat-display-select-trigger {
+  background: var(--bg-input) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .community-feed-post {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-default) !important;
+  box-shadow: none !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .community-feed-reaction-tab,
+:root[data-theme='dark'] .chat-display-tab {
+  background: var(--bg-surface-alt) !important;
+  color: var(--text-secondary) !important;
+  border: 1px solid var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .community-feed-reaction-tab.active,
+:root[data-theme='dark'] .chat-display-tab.active {
+  background: var(--bg-selected) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-strong) !important;
+}
+
+:root[data-theme='dark'] .chat-display-sheet,
+:root[data-theme='dark'] .chat-display-menu {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-default) !important;
+  box-shadow: var(--shadow-lg) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .data-table,
+:root[data-theme='dark'] .staff-users-table,
+:root[data-theme='dark'] .staff-console-edge-table {
+  background: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .data-table th,
+:root[data-theme='dark'] .staff-users-table th,
+:root[data-theme='dark'] .staff-console-edge-table-sticky-header {
+  background: var(--bg-rail) !important;
+  color: var(--text-secondary) !important;
+  border-bottom: 1px solid var(--border-default) !important;
+}
+
+:root[data-theme='dark'] .data-table td,
+:root[data-theme='dark'] .staff-users-table td {
+  border-bottom: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .maintenance-screen,
+:root[data-theme='dark'] .site-status-loading {
+  background: var(--bg-canvas) !important;
+  color: var(--text-primary) !important;
+}
+
+/* Keep landing / auth page strictly in light theme */
+:root[data-theme='dark'] .auth-gate,
+:root[data-theme='dark'] .auth-screen,
+:root[data-theme='dark'] .landing-page {
+  --bg-canvas: #edf5ff;
+  --bg-surface: rgb(255 255 255 / 80%);
+  --bg-elevated: #ffffff;
+  --bg-input: #f4f8ff;
+  --border-subtle: rgb(71 118 181 / 12%);
+  --border-strong: rgb(71 118 181 / 22%);
+  --text-primary: #182b43;
+  --text-secondary: #4b617c;
+  --text-muted: #71849c;
+  --accent-primary: #4776b5;
+  color-scheme: light;
+}
+
+/* ==========================================================================
+   End-to-End Dark Theme Polish (Friends Wall, News, Popovers, Inputs, Icons)
+   ========================================================================== */
+
+/* General icon buttons outside the light-locked .topbar */
+:root[data-theme='dark'] .community-feed-header .icon-btn,
+:root[data-theme='dark'] .community-feed-reaction-view .icon-btn,
+:root[data-theme='dark'] .community-feed-reaction-panel-header .icon-btn,
+:root[data-theme='dark'] .community-feed-modal-close,
+:root[data-theme='dark'] .drawer-close-btn {
+  background: var(--bg-elevated) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--icon-primary) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .community-feed-header .icon-btn:hover,
+:root[data-theme='dark'] .community-feed-reaction-view .icon-btn:hover,
+:root[data-theme='dark'] .community-feed-modal-close:hover,
+:root[data-theme='dark'] .drawer-close-btn:hover {
+  background: var(--bg-overlay) !important;
+  border-color: var(--border-strong) !important;
+}
+
+/* Friends Wall & News Broadcast (remove harsh borders & reaction chips) */
+:root[data-theme='dark'] .community-feed-view,
+:root[data-theme='dark'] .community-feed-header,
+:root[data-theme='dark'] .community-feed-modal {
+  background: var(--bg-app) !important;
+  background-image: none !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .community-feed-modal-header {
+  background: var(--bg-rail) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .community-feed-post {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .community-feed-post button {
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--text-secondary) !important;
+}
+
+:root[data-theme='dark'] .community-feed-post button:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .community-feed-post .community-feed-reaction-view .icon-btn {
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--icon-secondary) !important;
+}
+
+/* Expanded Composer Bottom Panels & All Floating Popovers */
+:root[data-theme='dark'] .floating-popover,
+:root[data-theme='dark'] .floating-popover.youtube-playlist-popover,
+:root[data-theme='dark'] .youtube-playlist-popover,
+:root[data-theme='dark'] [role='menu'],
+:root[data-theme='dark'] [role='listbox'],
+:root[data-theme='dark'] .dropdown-menu {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-default) !important;
+  box-shadow: var(--shadow-lg) !important;
+  color: var(--text-primary) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-tabs {
+  background: var(--bg-rail) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-tabs button {
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-tabs button.active {
+  background: var(--bg-selected) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-heading strong {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-heading small,
+:root[data-theme='dark'] .youtube-playlist-empty {
+  color: var(--text-muted) !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-scope-select,
+:root[data-theme='dark'] .youtube-playlist-category-option {
+  background: var(--bg-input) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-category-option.active {
+  background: var(--bg-selected) !important;
+  border-color: #2f6ce5 !important;
+}
+
+/* Global Search Boxes, Inputs, Selects & Textareas in Dark Mode */
+:root[data-theme='dark'] input[type='search'],
+:root[data-theme='dark'] input[type='text'],
+:root[data-theme='dark'] input[type='email'],
+:root[data-theme='dark'] input[type='password'],
+:root[data-theme='dark'] input[type='url'],
+:root[data-theme='dark'] input[type='number'],
+:root[data-theme='dark'] select,
+:root[data-theme='dark'] textarea {
+  background-color: var(--bg-input) !important;
+  border-color: var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] select option {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
+   Sticker Picker, Emoji Picker, YouTube Playlist Cards & Staff Actions Sheet
+   ========================================================================== */
+
+/* Sticker Pack Tabs & Grid */
+:root[data-theme='dark'] .sticker-pack-tabs {
+  background: var(--bg-rail) !important;
+  border: 1px solid var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .sticker-pack-tab {
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  border-color: transparent !important;
+}
+
+:root[data-theme='dark'] .sticker-pack-tab.active {
+  background: var(--bg-selected) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .sticker-picker-item,
+:root[data-theme='dark'] .sticker-grid button,
+:root[data-theme='dark'] .sticker-card,
+:root[data-theme='dark'] .sticker-pack-swipe-area button {
+  background: var(--bg-surface-alt) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .sticker-grid button.sticker-choice-nocturne,
+:root[data-theme='dark'] .sticker-pack-swipe-area button.sticker-choice-nocturne {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .giphy-sticker-picker .gif-choice,
+:root[data-theme='dark'] .giphy-sticker-picker .gif-choice:hover {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .sticker-picker-item:hover,
+:root[data-theme='dark'] .sticker-grid button:hover,
+:root[data-theme='dark'] .sticker-card:hover {
+  background: var(--bg-overlay) !important;
+}
+
+/* Emoji Picker */
+:root[data-theme='dark'] .EmojiPickerReact,
+:root[data-theme='dark'] .epr-main,
+:root[data-theme='dark'] .epr-body,
+:root[data-theme='dark'] .epr-category-nav,
+:root[data-theme='dark'] .epr-emoji-category-label {
+  background-color: var(--bg-surface) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+  --epr-bg-color: #1e1e21;
+  --epr-category-label-bg-color: #1e1e21;
+  --epr-text-color: #ececef;
+  --epr-hover-bg-color: #2c2c32;
+  --epr-focus-bg-color: #2c2c32;
+  --epr-search-input-bg-color: #222226;
+  --epr-search-input-text-color: #ececef;
+  --epr-picker-border-color: rgb(255 255 255 / 11%);
+  --epr-category-icon-active-color: #60a5fa;
+}
+
+/* YouTube Playlist Cards & Text */
+:root[data-theme='dark'] .youtube-playlist-item,
+:root[data-theme='dark'] .youtube-playlist-row,
+:root[data-theme='dark'] .youtube-playlist-card {
+  background: var(--bg-surface-alt) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-item:hover,
+:root[data-theme='dark'] .youtube-playlist-row:hover {
+  background: var(--bg-overlay) !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-item strong,
+:root[data-theme='dark'] .youtube-playlist-item a,
+:root[data-theme='dark'] .youtube-playlist-item-title,
+:root[data-theme='dark'] .youtube-playlist-title {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .youtube-playlist-item small,
+:root[data-theme='dark'] .youtube-playlist-channel,
+:root[data-theme='dark'] .youtube-playlist-meta {
+  color: var(--text-secondary) !important;
+}
+
+/* Staff Actions Sheet */
+:root[data-theme='dark'] .sheet-panel,
+:root[data-theme='dark'] .member-action-panel,
+:root[data-theme='dark'] .staff-console-action-panel {
+  background: var(--bg-surface) !important;
+  border-color: var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .staff-action-sheet-grabber,
+:root[data-theme='dark'] .auth-inline-heading {
+  background: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .auth-sheet-handle {
+  background: #46464f !important;
+}
+
+:root[data-theme='dark'] .auth-inline-title {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .auth-sheet-close {
+  background: var(--bg-elevated) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--icon-primary) !important;
+}
+
+/* ==========================================================================
+   Final Overrides: Composer Input Transparency
+   (placed after global input[type='text'] rules so it always wins)
+   ========================================================================== */
+:root[data-theme='dark'] .composer-input,
+:root[data-theme='dark'] .chat-composer-input,
+:root[data-theme='dark'] .composer input[type='text'],
+:root[data-theme='dark'] .composer-box input[type='text'],
+:root[data-theme='dark'] .composer-bar input[type='text'],
+:root[data-theme='dark'] .chat-composer input[type='text'],
+:root[data-theme='dark'] .chat-composer-shell input[type='text'],
+:root[data-theme='dark'] .staff-lounge-composer input[type='text'],
+:root[data-theme='dark'] .composer textarea,
+:root[data-theme='dark'] .composer-box textarea,
+:root[data-theme='dark'] .chat-composer textarea {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+/* ==========================================================================
+   Modal / Sheet Headers & Footers (Dark Theme)
+   ========================================================================== */
+:root[data-theme='dark'] .modal-header,
+:root[data-theme='dark'] .modal-footer,
+:root[data-theme='dark'] .dialog-header,
+:root[data-theme='dark'] .dialog-footer,
+:root[data-theme='dark'] .sheet-header,
+:root[data-theme='dark'] .sheet-footer,
+:root[data-theme='dark'] .profile-sheet-header,
+:root[data-theme='dark'] .profile-sheet-footer,
+:root[data-theme='dark'] .modal-actions,
+:root[data-theme='dark'] .dialog-actions,
+:root[data-theme='dark'] .sheet-actions,
+:root[data-theme='dark'] .community-feed-modal-actions {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .modal-header h2,
+:root[data-theme='dark'] .modal-header h3,
+:root[data-theme='dark'] .dialog-header h2,
+:root[data-theme='dark'] .dialog-header h3,
+:root[data-theme='dark'] .sheet-header h2,
+:root[data-theme='dark'] .sheet-header h3,
+:root[data-theme='dark'] .profile-sheet-header h2,
+:root[data-theme='dark'] .profile-sheet-header h3 {
+  color: var(--text-primary) !important;
+}
+
+/* ==========================================================================
+   Claude-Style Rounded Top Chat Wall (Main Lounge & Community Rooms)
+   ========================================================================== */
+:root[data-theme='dark'] .app-shell,
+:root[data-theme='dark'] .main-workspace,
+:root[data-theme='dark'] .workspace-content {
+  background: var(--bg-canvas) !important;
+}
+
+:root[data-theme='dark'] .chat-layout,
+:root[data-theme='dark'] .public-chat-layout,
+:root[data-theme='dark'] .staff-lounge {
+  border-radius: 22px 22px 0 0 !important;
+  border-top: 1px solid var(--border-subtle) !important;
+  overflow: hidden !important;
+  margin-top: 4px !important;
+  background: var(--bg-app) !important;
+}
+
+/* ==========================================================================
+   Global Claude-Style Rounded Chat Wall & Floating Header (Both Themes)
+   ========================================================================== */
+.workspace-topbar {
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+
+.chat-layout,
+.public-chat-layout,
+.staff-lounge {
+  border-radius: 22px 22px 0 0 !important;
+  overflow: hidden !important;
+  margin-top: 2px !important;
+}
+
+/* Dark theme: lighter header backsheet, darker rounded chat wall, white header icons */
+:root[data-theme='dark'] .app-shell,
+:root[data-theme='dark'] .main-workspace,
+:root[data-theme='dark'] .workspace-content {
+  background: #1f1f23 !important;
+}
+
+:root[data-theme='dark'] .chat-layout,
+:root[data-theme='dark'] .public-chat-layout,
+:root[data-theme='dark'] .staff-lounge,
+:root[data-theme='dark'] .chat-main,
+:root[data-theme='dark'] .message-feed {
+  background: #141416 !important;
+}
+
+:root[data-theme='dark'] .workspace-topbar .topbar-nav-toggle,
+:root[data-theme='dark'] .workspace-topbar .topbar-action-btn,
+:root[data-theme='dark'] .workspace-topbar .icon-btn,
+:root[data-theme='dark'] .workspace-topbar .topbar-right .icon-btn.topbar-action-btn {
+  color: #ececef !important;
+}
+
+:root[data-theme='dark'] .workspace-topbar .topbar-nav-toggle:hover,
+:root[data-theme='dark'] .workspace-topbar .topbar-action-btn:hover,
+:root[data-theme='dark'] .workspace-topbar .icon-btn:hover {
+  background: rgb(255 255 255 / 8%) !important;
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+   Global Rounded Top Corners (All Pages) & Directional Drawer Rounding
+   ========================================================================== */
+.page-scroll,
+.profile-page,
+.pm-shell,
+.community-feed-view,
+.game-room-page {
+  border-radius: 22px 22px 0 0 !important;
+  overflow-x: hidden !important;
+}
+
+/* Left-side drawer rounds right corners */
+.nav-drawer {
+  border-radius: 0 22px 22px 0 !important;
+  overflow: hidden !important;
+}
+
+/* Right-side sheets round left corners */
+.topbar-notification-popover.topbar-side-sheet,
+.member-directory,
+.pm-inbox-popover {
+  border-radius: 22px 0 0 22px !important;
+  overflow: hidden !important;
+}
+
+/* Ensure PM inbox sheet keeps its sidebar rounded on left corners without hiding the workspace */
+.pm-sidebar {
+  border-radius: 22px 0 0 22px !important;
+  overflow: hidden !important;
+}
+
+.pm-inbox-loading-sheet {
+  border-radius: 22px 0 0 22px !important;
+  overflow: hidden !important;
+}
+
+.pm-inbox-popover .pm-shell {
+  background: transparent !important;
+}
+
+/* ==========================================================================
+   Hamburger Drawer (.nav-rail.open), Online Sheet White Corner & PM Sheet
+   ========================================================================== */
+.nav-rail.open,
+.nav-rail.has-page,
+.nav-drawer-page {
+  border-radius: 0 22px 22px 0 !important;
+  overflow: hidden !important;
+}
+
+/* Remove white corners behind the rounded Online sheet */
+.online-users-sidebar,
+.online-sidebar,
+.chat-sidebar,
+.member-directory-panel,
+.member-directory-drawer,
+.online-drawer {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 22px 0 0 22px !important;
+  overflow: hidden !important;
+}
+
+/* Keep PM inbox sheet below the header so header & workspace stay visible */
+.pm-inbox-popover {
+  top: 62px !important;
+  max-height: calc(100dvh - 70px) !important;
+}
+
+/* ==========================================================================
+   Fix: Online Sheet Solid Background (Light Mode) & User Search Bar (Dark)
+   ========================================================================== */
+.member-directory {
+  background: var(--bg-sidebar, #f7fbff) !important;
+}
+
+:root[data-theme='dark'] .member-directory {
+  background: var(--bg-surface) !important;
+}
+
+:root[data-theme='dark'] .member-directory-search,
+:root[data-theme='dark'] .search-bar,
+:root[data-theme='dark'] .search-box {
+  background: var(--bg-input) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .member-directory-search input,
+:root[data-theme='dark'] .search-bar input,
+:root[data-theme='dark'] .search-box input {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--text-primary) !important;
+}
+
+/* Keep header crisp & unblurred while matching the rounded top corners of the chat wall */
+.drawer-backdrop.topbar-sheet-backdrop {
+  border-radius: 22px 22px 0 0 !important;
+  overflow: hidden !important;
+}

@@ -48,6 +48,7 @@ import {
 } from './ChatComposerIcons';
 import {
   getStickerCode,
+  getNocturneStickerUrl,
   GIPHY_STICKER_PACK,
   MAX_STICKERS_PER_MESSAGE,
   serializeStickerTokens,
@@ -1930,6 +1931,7 @@ export function PrivateMessagesView({
   const activeStickerPack = availableStickerPacks.includes(selectedStickerPack)
     ? selectedStickerPack
     : (stickerPacks[0] ?? GIPHY_STICKER_PACK);
+  const isDarkTheme = document.documentElement.dataset.theme === 'dark';
   const packStickers = useMemo(
     () => stickers.filter((sticker) => sticker.pack === activeStickerPack),
     [stickers, activeStickerPack],
@@ -2410,7 +2412,14 @@ export function PrivateMessagesView({
                                 }
                               >
                                 <img
-                                  src={sticker.url}
+                                  src={
+                                    activeStickerPack === 'Nocturne'
+                                      ? getNocturneStickerUrl(
+                                          sticker.url,
+                                          isDarkTheme,
+                                        )
+                                      : sticker.url
+                                  }
                                   alt={sticker.label}
                                   loading="lazy"
                                   decoding="async"

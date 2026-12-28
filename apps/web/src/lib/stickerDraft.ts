@@ -2,6 +2,25 @@ import type { MessageAttachment } from '../types';
 
 export const GIPHY_STICKER_PACK = 'GIPHY Stickers';
 
+const NOCTURNE_STICKER_DATA_PREFIX = 'data:image/svg+xml;utf8,';
+const nocturneDarkStickerUrlCache = new Map<string, string>();
+
+export function getNocturneStickerUrl(url: string, isDark: boolean): string {
+  if (!isDark || !url.startsWith(NOCTURNE_STICKER_DATA_PREFIX)) return url;
+
+  const cachedUrl = nocturneDarkStickerUrlCache.get(url);
+  if (cachedUrl) return cachedUrl;
+
+  const svg = decodeURIComponent(url.slice(NOCTURNE_STICKER_DATA_PREFIX.length));
+  if (!svg.includes('fill="#29243a"')) return url;
+
+  const darkUrl = `${NOCTURNE_STICKER_DATA_PREFIX}${encodeURIComponent(
+    svg.replace('fill="#29243a"', 'fill="#ffffff"'),
+  )}`;
+  nocturneDarkStickerUrlCache.set(url, darkUrl);
+  return darkUrl;
+}
+
 export interface StickerDraft {
   source: 'catalog' | 'giphy';
   id: string;

@@ -25,10 +25,12 @@ import {
   Menu,
   Mic,
   MessageSquare,
+  Moon,
   Plus,
   Settings,
   Shield,
   Sparkles,
+  Sun,
   Trophy,
   UserRound,
   Users,
@@ -752,6 +754,29 @@ export function App() {
       // ignore
     }
   }, [page, selectedCommunityRoom]);
+
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('yazhichat_theme_v1') === 'dark'
+        ? 'dark'
+        : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    if (theme === 'dark' && session) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    try {
+      localStorage.setItem('yazhichat_theme_v1', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme, session]);
 
   const [staffConsoleTab, setStaffConsoleTab] = useState<StaffTab>('reports');
   const [staffActionSelected, setStaffActionSelected] = useState(false);
@@ -4497,20 +4522,51 @@ export function App() {
                             </button>
                             <div className="account-default-room-row">
                               <span className="account-default-room-label">
-                                Default room on login
+                                Theme
                               </span>
                               <div
-                                className={`account-lounge-switch ${loungePreference === 'adults_only' ? 'is-adults-only' : ''}`}
+                                className="account-pill-switch"
                                 role="group"
-                                aria-label="Switch lounge and set login default"
+                                aria-label="Switch color theme"
                               >
+                                <button
+                                  type="button"
+                                  className={`account-pill-switch-btn${theme === 'light' ? ' is-active' : ''}`}
+                                  onClick={() => setTheme('light')}
+                                  aria-label="Light theme"
+                                  title="Light theme"
+                                  aria-pressed={theme === 'light'}
+                                >
+                                  <Sun size={16} aria-hidden="true" />
+                                </button>
                                 <span
-                                  className="account-lounge-switch-thumb"
+                                  className="account-pill-switch-divider"
                                   aria-hidden="true"
                                 />
                                 <button
                                   type="button"
-                                  className="account-lounge-switch-option"
+                                  className={`account-pill-switch-btn${theme === 'dark' ? ' is-active' : ''}`}
+                                  onClick={() => setTheme('dark')}
+                                  aria-label="Dark theme"
+                                  title="Dark theme"
+                                  aria-pressed={theme === 'dark'}
+                                >
+                                  <Moon size={16} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="account-default-room-row">
+                              <span className="account-default-room-label">
+                                Default room on login
+                              </span>
+                              <div
+                                className="account-pill-switch"
+                                role="group"
+                                aria-label="Switch lounge and set login default"
+                              >
+                                <button
+                                  type="button"
+                                  className={`account-pill-switch-btn${loungePreference === 'main_lounge' ? ' is-active' : ''}`}
                                   onClick={() => selectLounge('main_lounge')}
                                   aria-label="Switch to Main Lounge"
                                   title="Main Lounge"
@@ -4518,15 +4574,15 @@ export function App() {
                                     loungePreference === 'main_lounge'
                                   }
                                 >
-                                  <Users size={19} aria-hidden="true" />
+                                  <Users size={17} aria-hidden="true" />
                                 </button>
                                 <span
-                                  className="account-lounge-switch-divider"
+                                  className="account-pill-switch-divider"
                                   aria-hidden="true"
                                 />
                                 <button
                                   type="button"
-                                  className="account-lounge-switch-option"
+                                  className={`account-pill-switch-btn${loungePreference === 'adults_only' ? ' is-active' : ''}`}
                                   onClick={() => selectLounge('adults_only')}
                                   aria-label="Switch to Adults Only lounge"
                                   title="Adults Only lounge"
@@ -4542,14 +4598,51 @@ export function App() {
                             </div>
                           </>
                         ) : (
-                          <button
-                            type="button"
-                            className="account-menu-item"
-                            onClick={() => navigateToOwnProfile('settings')}
-                          >
-                            <Settings size={17} aria-hidden="true" />
-                            <span>Settings</span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="account-menu-item"
+                              onClick={() => navigateToOwnProfile('settings')}
+                            >
+                              <Settings size={17} aria-hidden="true" />
+                              <span>Settings</span>
+                            </button>
+                            <div className="account-default-room-row">
+                              <span className="account-default-room-label">
+                                Theme
+                              </span>
+                              <div
+                                className="account-pill-switch"
+                                role="group"
+                                aria-label="Switch color theme"
+                              >
+                                <button
+                                  type="button"
+                                  className={`account-pill-switch-btn${theme === 'light' ? ' is-active' : ''}`}
+                                  onClick={() => setTheme('light')}
+                                  aria-label="Light theme"
+                                  title="Light theme"
+                                  aria-pressed={theme === 'light'}
+                                >
+                                  <Sun size={16} aria-hidden="true" />
+                                </button>
+                                <span
+                                  className="account-pill-switch-divider"
+                                  aria-hidden="true"
+                                />
+                                <button
+                                  type="button"
+                                  className={`account-pill-switch-btn${theme === 'dark' ? ' is-active' : ''}`}
+                                  onClick={() => setTheme('dark')}
+                                  aria-label="Dark theme"
+                                  title="Dark theme"
+                                  aria-pressed={theme === 'dark'}
+                                >
+                                  <Moon size={16} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
+                          </>
                         )}
                       </>
                     )}

@@ -52,12 +52,12 @@ function getPreviewUrl(
 ): string | undefined {
   if (mediaType === 'stickers') {
     return (
-      gif.images?.fixed_width_small?.webp ??
-      gif.images?.fixed_width?.webp ??
-      gif.images?.original?.webp ??
       gif.images?.fixed_width_small?.url ??
       gif.images?.fixed_width?.url ??
-      gif.images?.original?.url
+      gif.images?.original?.url ??
+      gif.images?.fixed_width_small?.webp ??
+      gif.images?.fixed_width?.webp ??
+      gif.images?.original?.webp
     );
   }
 

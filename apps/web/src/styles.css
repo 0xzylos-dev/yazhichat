@@ -23,6 +23,7 @@
   --text-primary: #182b43;
   --text-secondary: #4b617c;
   --text-muted: #71849c;
+  --chat-wall-default-text-color: #182b43;
 
   --accent-primary: #4776b5;
   --accent-mint: #12b89a;
@@ -8778,6 +8779,17 @@ button.community-feed-profile-link {
   overflow: hidden;
   background: #f6f4fe;
   cursor: pointer;
+}
+
+.giphy-sticker-picker .gif-choice {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.giphy-sticker-picker .gif-choice:hover {
+  background: transparent;
 }
 
 .giphy-picker-preview {

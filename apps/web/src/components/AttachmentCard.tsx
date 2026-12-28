@@ -384,9 +384,11 @@ function GiphyStickerAttachment({
   inline: boolean;
   onStickerClick?: () => void;
 }) {
+  const previewUrl = attachment.previewUrl;
   const imageUrl =
-    attachment.previewUrl ??
-    `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId ?? '')}/giphy.gif`;
+    previewUrl && /\.gif(?:[?#]|$)/i.test(previewUrl)
+      ? previewUrl
+      : `https://media.giphy.com/media/${encodeURIComponent(attachment.providerId ?? '')}/giphy.gif`;
   const [imageFailed, setImageFailed] = useState(false);
 
   useEffect(() => setImageFailed(false), [imageUrl]);

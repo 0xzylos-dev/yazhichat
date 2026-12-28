@@ -235,6 +235,8 @@ export const UserRankBadge = memo(function UserRankBadge({
     role === 'VIP' && className.includes('message-rank-badge')
       ? 'message-rank-badge-vip'
       : '',
+    role === 'YAZHI_QUEENS' ? 'user-rank-badge-queens' : '',
+    role === 'YAZHI_SHARKS' ? 'user-rank-badge-sharks' : '',
   ]
     .filter(Boolean)
     .join(' ');
