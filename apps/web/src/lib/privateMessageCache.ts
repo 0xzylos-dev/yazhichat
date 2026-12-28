@@ -25,3 +25,18 @@ export function cacheIncomingPrivateMessage(
   if (cached.some((item) => item.id === message.id)) return;
   cachePmThread(cacheKey, [...cached.slice(-99), message]);
 }
+
+export function removeCachedPrivateMessage(
+  userId: string,
+  peerId: string,
+  messageId: string,
+) {
+  const cacheKey = `${userId}:${peerId}`;
+  const cached = pmThreadCache.get(cacheKey);
+  if (cached) {
+    cachePmThread(
+      cacheKey,
+      cached.filter((message) => message.id !== messageId),
+    );
+  }
+}

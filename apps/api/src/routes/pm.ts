@@ -290,6 +290,64 @@ export function createPmRouter(io: Server): Router {
   );
 
   router.delete(
+    '/conversations/:peerId/messages/:messageId',
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const peerId = String(req.params.peerId);
+      const messageId = String(req.params.messageId);
+      if (peerId === auth.sub) {
+        res.status(404).json({ error: 'Message not found' });
+        return;
+      }
+
+      const deleted = await dataStore.deletePrivateMessageForSender(
+        auth.sub,
+        peerId,
+        messageId,
+      );
+      if (!deleted) {
+        res.status(404).json({ error: 'Message not found' });
+        return;
+      }
+
+      const senderTotalUnread = await dataStore.getTotalUnreadPmCountOnDemand(
+        auth.sub,
+      );
+      const recipientTotalUnread =
+        await dataStore.getTotalUnreadPmCountOnDemand(peerId);
+      const senderConversation = {
+        unreadCount: deleted.conversation.unreadCounts[auth.sub] ?? 0,
+        lastMessageText: deleted.conversation.lastMessageText,
+        lastMessageAt: deleted.conversation.lastMessageAt,
+      };
+      io.to(`user:${auth.sub}`).emit('pm:message_deleted', {
+        peerId,
+        messageId,
+        deletedBy: auth.sub,
+        totalUnread: senderTotalUnread,
+        conversation: senderConversation,
+      });
+      io.to(`user:${peerId}`).emit('pm:message_deleted', {
+        peerId: auth.sub,
+        messageId,
+        deletedBy: auth.sub,
+        totalUnread: recipientTotalUnread,
+        conversation: {
+          unreadCount: deleted.conversation.unreadCounts[peerId] ?? 0,
+          lastMessageText: deleted.conversation.lastMessageText,
+          lastMessageAt: deleted.conversation.lastMessageAt,
+        },
+      });
+
+      res.json({
+        ok: true,
+        totalUnread: senderTotalUnread,
+        conversation: senderConversation,
+      });
+    },
+  );
+
+  router.delete(
     '/conversations/:peerId',
     async (req: AuthenticatedRequest, res) => {
       const auth = req.auth!;

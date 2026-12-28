@@ -39,7 +39,11 @@ import {
   scrollInputCaretIntoView,
 } from '../lib/scrollInputCaretIntoView';
 import { createClientMessageId } from '../lib/clientMessageId';
-import { cachePmThread, pmThreadCache } from '../lib/privateMessageCache';
+import {
+  cachePmThread,
+  pmThreadCache,
+  removeCachedPrivateMessage,
+} from '../lib/privateMessageCache';
 import {
   EmojiComposerIcon,
   GiphyComposerIcon,
@@ -137,6 +141,7 @@ interface PrivateMessageRowProps {
   stickersById: ReadonlyMap<string, StickerPackItem>;
   onReinsertSticker: (attachment: MessageAttachment) => void;
   onReply: (message: PrivateMessageItem) => void;
+  onDelete: (message: PrivateMessageItem) => void;
   onJumpToMessage: (messageId: string) => void;
 }
 
@@ -191,6 +196,7 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
   stickersById,
   onReinsertSticker,
   onReply,
+  onDelete,
   onJumpToMessage,
 }: PrivateMessageRowProps) {
   const swipeStartRef = useRef<{
@@ -198,6 +204,7 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
     x: number;
     y: number;
     active: boolean;
+    direction: 'reply' | 'delete' | null;
   } | null>(null);
   const inlineStickers = m.attachments.filter(
     (attachment) =>
@@ -239,6 +246,7 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
       x: event.clientX,
       y: event.clientY,
       active: false,
+      direction: null,
     };
   }
 
@@ -247,19 +255,29 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
     if (!swipe || swipe.pointerId !== event.pointerId) return;
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
+    const direction = dx > 0 ? 'delete' : 'reply';
     if (!swipe.active) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      if (dx >= 0 || Math.abs(dy) > Math.abs(dx)) {
+      if (
+        (direction === 'delete' && (!isMe || isSending)) ||
+        Math.abs(dy) > Math.abs(dx)
+      ) {
         swipeStartRef.current = null;
         return;
       }
       swipe.active = true;
-      event.currentTarget.classList.add('is-swiping');
       event.currentTarget.setPointerCapture(event.pointerId);
     }
+    if (direction === 'delete' && (!isMe || isSending)) return;
+    swipe.direction = direction;
+    event.currentTarget.classList.toggle(
+      'is-delete-swiping',
+      direction === 'delete',
+    );
+    event.currentTarget.classList.add('is-swiping');
     event.currentTarget.style.setProperty(
       '--reply-swipe-offset',
-      `${Math.max(dx, -64)}px`,
+      `${Math.max(-64, Math.min(dx, 64))}px`,
     );
   }
 
@@ -268,15 +286,21 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
     if (!swipe || swipe.pointerId !== event.pointerId) return;
     swipeStartRef.current = null;
     if (!swipe.active) return;
-    const shouldReply = event.clientX - swipe.x <= -36;
+    const dx = event.clientX - swipe.x;
+    const shouldReply = swipe.direction === 'reply' && dx <= -36;
+    const shouldDelete =
+      swipe.direction === 'delete' && dx >= 48 && isMe && !isSending;
     event.currentTarget.classList.remove('is-swiping');
+    event.currentTarget.classList.remove('is-delete-swiping');
     event.currentTarget.style.setProperty('--reply-swipe-offset', '0px');
     if (shouldReply) onReply(m);
+    if (shouldDelete) onDelete(m);
   }
 
   function handleSwipeCancel(event: ReactPointerEvent<HTMLDivElement>) {
     swipeStartRef.current = null;
     event.currentTarget.classList.remove('is-swiping');
+    event.currentTarget.classList.remove('is-delete-swiping');
     event.currentTarget.style.setProperty('--reply-swipe-offset', '0px');
   }
 
@@ -291,6 +315,9 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
     >
       <span className="message-reply-swipe-indicator" aria-hidden="true">
         <Reply size={17} />
+      </span>
+      <span className="message-delete-swipe-indicator" aria-hidden="true">
+        <Trash2 size={17} />
       </span>
       {mediaOnly ? (
         stickerOnly ? (
@@ -639,6 +666,7 @@ export function PrivateMessagesView({
   const confirmedClientMessageIdsRef = useRef(
     new Map<string, PrivateMessageItem>(),
   );
+  const deletingMessageIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
     pmConversationCache.set(conversationCacheKey, conversations);
@@ -1164,6 +1192,48 @@ export function PrivateMessagesView({
       }
     };
 
+    const handleMessageDeleted = (payload: {
+      peerId: string;
+      messageId: string;
+      deletedBy: string;
+      totalUnread: number;
+      conversation: Pick<
+        ConversationSummary,
+        'unreadCount' | 'lastMessageText' | 'lastMessageAt'
+      >;
+    }) => {
+      unreadRevisionRef.current += 1;
+      removeCachedPrivateMessage(
+        session.user.id,
+        payload.peerId,
+        payload.messageId,
+      );
+      if (selectedPeer?.id === payload.peerId) {
+        setMessages((current) =>
+          current.filter((message) => message.id !== payload.messageId),
+        );
+      }
+      const updateConversation = (items: ConversationSummary[]) =>
+        items
+          .map((conversation) =>
+            conversation.peer.id === payload.peerId
+              ? { ...conversation, ...payload.conversation }
+              : conversation,
+          )
+          .sort((left, right) =>
+            right.lastMessageAt.localeCompare(left.lastMessageAt),
+          );
+      setConversations((current) => {
+        const updated = updateConversation(current);
+        pmConversationCache.set(conversationCacheKey, updated);
+        return updated;
+      });
+      onUnreadCountChange(payload.totalUnread);
+      if (payload.deletedBy !== session.user.id) {
+        onNotify('A private message was deleted by the other user');
+      }
+    };
+
     const handleTyping = (payload: {
       fromUserId: string;
       isTyping: boolean;
@@ -1213,6 +1283,7 @@ export function PrivateMessagesView({
     socket.on('pm:receive', handleReceive);
     socket.on('pm:sent', handleReceive);
     socket.on('pm:conversation_deleted', handleConversationDeleted);
+    socket.on('pm:message_deleted', handleMessageDeleted);
     socket.on('pm:read', handleRead);
     socket.on('pm:delivered', handleDelivered);
     socket.on('pm:typing', handleTyping);
@@ -1220,6 +1291,7 @@ export function PrivateMessagesView({
       socket.off('pm:receive', handleReceive);
       socket.off('pm:sent', handleReceive);
       socket.off('pm:conversation_deleted', handleConversationDeleted);
+      socket.off('pm:message_deleted', handleMessageDeleted);
       socket.off('pm:read', handleRead);
       socket.off('pm:delivered', handleDelivered);
       socket.off('pm:typing', handleTyping);
@@ -1783,6 +1855,62 @@ export function PrivateMessagesView({
     }
   }
 
+  async function handleDeletePrivateMessage(message: PrivateMessageItem) {
+    const peer = selectedPeerRef.current;
+    if (
+      !peer ||
+      message.senderId !== session.user.id ||
+      pendingMessageIds.has(message.id) ||
+      deletingMessageIdsRef.current.has(message.id)
+    ) {
+      return;
+    }
+
+    deletingMessageIdsRef.current.add(message.id);
+    try {
+      const peerId = peer.id;
+      const result = await apiRequest<{
+        totalUnread: number;
+        conversation: Pick<
+          ConversationSummary,
+          'unreadCount' | 'lastMessageText' | 'lastMessageAt'
+        >;
+      }>(
+        `/api/pm/conversations/${encodeURIComponent(peerId)}/messages/${encodeURIComponent(message.id)}`,
+        {
+          method: 'DELETE',
+          token: session.token,
+        },
+      );
+      setMessages((current) =>
+        current.filter((item) => item.id !== message.id),
+      );
+      removeCachedPrivateMessage(session.user.id, peerId, message.id);
+      setConversations((current) => {
+        const updated = current
+          .map((conversation) =>
+            conversation.peer.id === peerId
+              ? { ...conversation, ...result.conversation }
+              : conversation,
+          )
+          .sort((left, right) =>
+            right.lastMessageAt.localeCompare(left.lastMessageAt),
+          );
+        pmConversationCache.set(conversationCacheKey, updated);
+        return updated;
+      });
+      onUnreadCountChange(result.totalUnread);
+      onNotify('Message deleted for both participants');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not delete message',
+        'error',
+      );
+    } finally {
+      deletingMessageIdsRef.current.delete(message.id);
+    }
+  }
+
   async function handleDeleteConversation() {
     if (!selectedPeer) return;
     try {
@@ -2298,6 +2426,7 @@ export function PrivateMessagesView({
                           messageInputRef.current?.focus(),
                         );
                       }}
+                      onDelete={handleDeletePrivateMessage}
                       onJumpToMessage={jumpToMessage}
                     />
                   </Fragment>

@@ -4452,6 +4452,74 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(modRes.status).toBe(403);
   });
 
+  it('lets senders delete only their own private messages for both participants', async () => {
+    const [senderLogin, recipientLogin] = await Promise.all([
+      request(app)
+        .post('/api/auth/login')
+        .send({ username: 'kaito', password: 'YazhiDemo!2026' }),
+      request(app)
+        .post('/api/auth/login')
+        .send({ username: 'mira', password: 'YazhiDemo!2026' }),
+    ]);
+    expect(senderLogin.status).toBe(200);
+    expect(recipientLogin.status).toBe(200);
+    const senderToken = senderLogin.body.token as string;
+    const recipientToken = recipientLogin.body.token as string;
+    const unreadBefore = dataStore.getTotalUnreadPmCount('usr_reg_1');
+    const olderMessage = await dataStore.addPrivateMessage(
+      'usr_ranked',
+      'usr_reg_1',
+      'Older message for deletion test',
+      [],
+    );
+    const message = await dataStore.addPrivateMessage(
+      'usr_ranked',
+      'usr_reg_1',
+      'Latest message for deletion test',
+      [],
+    );
+    expect(dataStore.getTotalUnreadPmCount('usr_reg_1')).toBe(unreadBefore + 2);
+
+    const recipientDelete = await request(app)
+      .delete(`/api/pm/conversations/usr_ranked/messages/${message.message.id}`)
+      .set('Authorization', `Bearer ${recipientToken}`);
+    expect(recipientDelete.status).toBe(404);
+    expect(
+      dataStore
+        .getConversationMessages('usr_ranked', 'usr_reg_1')
+        .some((item) => item.id === message.message.id),
+    ).toBe(true);
+
+    const senderDelete = await request(app)
+      .delete(`/api/pm/conversations/usr_reg_1/messages/${message.message.id}`)
+      .set('Authorization', `Bearer ${senderToken}`);
+    expect(senderDelete.status).toBe(200);
+    expect(senderDelete.body.ok).toBe(true);
+    expect(dataStore.getTotalUnreadPmCount('usr_reg_1')).toBe(unreadBefore + 1);
+    expect(
+      dataStore
+        .getConversationMessages('usr_ranked', 'usr_reg_1')
+        .some((item) => item.id === message.message.id),
+    ).toBe(false);
+
+    const senderInbox = await request(app)
+      .get('/api/pm/conversations')
+      .set('Authorization', `Bearer ${senderToken}`);
+    expect(
+      senderInbox.body.conversations.find(
+        (item: { peer: { id: string } }) => item.peer.id === 'usr_reg_1',
+      ).lastMessageText,
+    ).toBe(olderMessage.message.text);
+
+    const olderDelete = await request(app)
+      .delete(
+        `/api/pm/conversations/usr_reg_1/messages/${olderMessage.message.id}`,
+      )
+      .set('Authorization', `Bearer ${senderToken}`);
+    expect(olderDelete.status).toBe(200);
+    expect(dataStore.getTotalUnreadPmCount('usr_reg_1')).toBe(unreadBefore);
+  });
+
   it('enforces strict authority hierarchy (Moderator cannot mute Admin or Owner)', async () => {
     const modLogin = await request(app)
       .post('/api/auth/login')

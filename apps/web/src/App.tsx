@@ -48,7 +48,10 @@ import {
   type StaffTab,
 } from './components/StaffConsoleActionMenu';
 import { RoleBadge, UserAvatar } from './components/RoleBadge';
-import { cacheIncomingPrivateMessage } from './lib/privateMessageCache';
+import {
+  cacheIncomingPrivateMessage,
+  removeCachedPrivateMessage,
+} from './lib/privateMessageCache';
 import yazhiChatLogo from './assets/yazhichat-logo.svg';
 
 const AuthGate = lazy(() =>
@@ -3041,6 +3044,21 @@ export function App() {
           setMinimizedPmPeer(null);
           setMinimizedPmHasUnread(false);
         }
+        setSession((current) =>
+          current
+            ? { ...current, unreadPmCount: payload.totalUnread }
+            : current,
+        );
+      },
+    );
+    nextSocket.on(
+      'pm:message_deleted',
+      (payload: { peerId: string; messageId: string; totalUnread: number }) => {
+        removeCachedPrivateMessage(
+          session.user.id,
+          payload.peerId,
+          payload.messageId,
+        );
         setSession((current) =>
           current
             ? { ...current, unreadPmCount: payload.totalUnread }

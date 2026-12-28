@@ -5352,8 +5352,30 @@ a:hover {
   transition: opacity 110ms ease;
 }
 
+.message-delete-swipe-indicator {
+  position: absolute;
+  z-index: 0;
+  top: 50%;
+  left: calc(8px - var(--reply-swipe-offset, 0px));
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--danger, #ef4444);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity 110ms ease;
+}
+
 .message-card.is-swiping .message-reply-swipe-indicator,
 .pm-bubble-row.is-swiping .message-reply-swipe-indicator {
+  opacity: 1;
+}
+
+.pm-bubble-row.is-delete-swiping .message-delete-swipe-indicator {
   opacity: 1;
 }
 
@@ -9410,6 +9432,7 @@ button.community-feed-profile-link {
 }
 
 .pm-bubble-row {
+  position: relative;
   display: flex;
   width: 100%;
   align-self: stretch;

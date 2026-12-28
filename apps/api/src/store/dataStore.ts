@@ -5502,6 +5502,149 @@ export class DataStore {
     }
   }
 
+  async deletePrivateMessageForSender(
+    senderId: string,
+    recipientId: string,
+    messageId: string,
+  ): Promise<{
+    message: PrivateMessageItem;
+    conversation: PrivateConversationRecord;
+  } | null> {
+    const conversationId = makeConversationId(senderId, recipientId);
+    const conversation = await this.getConversationOnDemand(conversationId);
+    if (
+      !conversation ||
+      !conversation.participants.includes(senderId) ||
+      !conversation.participants.includes(recipientId)
+    ) {
+      return null;
+    }
+
+    let message =
+      this.getCachedPrivateMessageById(senderId, recipientId, messageId) ??
+      (await this.getPrivateMessageById(senderId, recipientId, messageId));
+    if (
+      !message ||
+      message.senderId !== senderId ||
+      message.recipientId !== recipientId
+    ) {
+      return null;
+    }
+
+    if (this.mode === 'mongodb') {
+      await this.flushPendingWrites();
+      if (this.privateMessageFlushPromise) {
+        await this.privateMessageFlushPromise;
+      }
+      const persistedMessage = await this.getPrivateMessageById(
+        senderId,
+        recipientId,
+        messageId,
+      );
+      if (!persistedMessage) return null;
+      message = persistedMessage;
+      const deleted = await PrivateMessageModel.deleteOne({
+        _id: messageId,
+        conversationId,
+        senderId,
+      });
+      if (deleted.deletedCount === 0) return null;
+    }
+
+    const now = new Date().toISOString();
+    const messages = this.pmMessages.get(conversationId) ?? [];
+    const remaining = messages.filter((item) => item.id !== messageId);
+    this.pmMessages.set(conversationId, remaining);
+    this.pmMessagesById.delete(messageId);
+    this.privateMessageDeliveryAcks.delete(messageId);
+    for (const [key, cachedMessage] of this.pmClientMessageIds) {
+      if (cachedMessage.id === messageId) this.pmClientMessageIds.delete(key);
+    }
+
+    conversation.unreadCounts[recipientId] =
+      this.mode === 'mongodb'
+        ? await PrivateMessageModel.countDocuments({
+            conversationId,
+            recipientId,
+            readAt: { $exists: false },
+            $or: [
+              { maximumExpiresAt: { $gt: now } },
+              { maximumExpiresAt: { $exists: false } },
+            ],
+          })
+        : remaining.filter(
+            (item) =>
+              item.recipientId === recipientId &&
+              !item.readAt &&
+              (!item.maximumExpiresAt || item.maximumExpiresAt > now),
+          ).length;
+
+    let latestMessage: PrivateMessageItem | undefined;
+    if (this.mode === 'mongodb') {
+      const latestDoc = await PrivateMessageModel.findOne({
+        conversationId,
+        $or: [
+          {
+            readAt: { $exists: true, $ne: null },
+            expiresAt: { $gt: now },
+          },
+          {
+            $or: [{ readAt: { $exists: false } }, { readAt: null }],
+            maximumExpiresAt: { $gt: now },
+          },
+          {
+            expiresAt: { $exists: false },
+            maximumExpiresAt: { $exists: false },
+          },
+        ],
+      })
+        .sort({ createdAt: -1, _id: -1 })
+        .lean();
+      if (latestDoc) {
+        latestMessage = {
+          ...latestDoc,
+          id: String(latestDoc._id),
+        } as unknown as PrivateMessageItem;
+      }
+    } else {
+      latestMessage = remaining
+        .filter((item) =>
+          item.readAt
+            ? !item.expiresAt || item.expiresAt > now
+            : !item.maximumExpiresAt || item.maximumExpiresAt > now,
+        )
+        .sort((left, right) =>
+          right.createdAt.localeCompare(left.createdAt),
+        )[0];
+    }
+
+    conversation.lastMessageText = latestMessage
+      ? latestMessage.text ||
+        `[${latestMessage.attachments[0]?.kind ?? 'media'}]`
+      : '';
+    conversation.lastMessageAt = latestMessage?.createdAt ?? now;
+    conversation.updatedAt = latestMessage?.createdAt ?? now;
+    this.conversations.set(conversationId, conversation);
+    this.indexConversation(conversation);
+
+    if (this.mode === 'mongodb') {
+      await PrivateConversationModel.updateOne(
+        { _id: conversationId },
+        {
+          $set: {
+            [`unreadCounts.${recipientId}`]:
+              conversation.unreadCounts[recipientId] ?? 0,
+            lastMessageText: conversation.lastMessageText,
+            lastMessageAt: conversation.lastMessageAt,
+            updatedAt: conversation.updatedAt,
+          },
+        },
+      );
+    }
+
+    return { message, conversation };
+  }
+
   async deleteConversationForParticipants(
     userId: string,
     peerId: string,
