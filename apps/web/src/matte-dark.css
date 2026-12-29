@@ -178,6 +178,27 @@
   color: var(--text-primary) !important;
 }
 
+:root[data-theme='dark'] .message-card.mention-me,
+:root[data-theme='dark'] .message-card.has-reply {
+  background: linear-gradient(
+    90deg,
+    rgb(255 255 255 / 16%) 0%,
+    rgb(255 255 255 / 8%) 60%,
+    transparent 100%
+  );
+  box-shadow: inset 2px 0 0 var(--accent-primary);
+}
+
+:root[data-theme='dark'] .pm-bubble-row.has-reply .pm-bubble {
+  background: linear-gradient(
+    90deg,
+    rgb(255 255 255 / 16%) 0%,
+    rgb(255 255 255 / 8%) 60%,
+    transparent 100%
+  ) !important;
+  box-shadow: inset 2px 0 0 var(--accent-primary) !important;
+}
+
 /* ==========================================================================
    App Header (.workspace-topbar) — ALWAYS identical to Light Theme
    ========================================================================== */
@@ -1284,6 +1305,26 @@
   color: #ffffff !important;
 }
 
+:root[data-theme='dark'] .workspace-topbar {
+  background: linear-gradient(
+    180deg,
+    rgb(34 211 238 / 8%) 0%,
+    rgb(34 211 238 / 3%) 65%,
+    transparent 100%
+  ) !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: 0 !important;
+}
+
+:root[data-theme='dark'] .composer-wrap {
+  background: radial-gradient(
+    ellipse at 50% 100%,
+    rgb(34 211 238 / 11%),
+    transparent 76%
+  );
+}
+
 /* ==========================================================================
    Global Rounded Top Corners (All Pages) & Directional Drawer Rounding
    ========================================================================== */
@@ -1388,4 +1429,13 @@
 .drawer-backdrop.topbar-sheet-backdrop {
   border-radius: 22px 22px 0 0 !important;
   overflow: hidden !important;
+}
+
+:root[data-theme='dark'] input[type='checkbox'] {
+  accent-color: #4776b5;
+}
+
+:root[data-theme='dark'] input[type='checkbox']:checked {
+  border-color: #4776b5;
+  background: #4776b5;
 }

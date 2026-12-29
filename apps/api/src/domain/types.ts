@@ -532,6 +532,23 @@ export const CHAT_TEXT_FONT_VALUES = [
   'source_code_pro',
   'inter',
   'liberation_sans',
+  'archivo_black',
+  'anton',
+  'bebas_neue',
+  'bungee',
+  'cinzel',
+  'cormorant_garamond',
+  'exo_2',
+  'manrope',
+  'merriweather',
+  'orbitron',
+  'playfair_display',
+  'poppins',
+  'raleway',
+  'rubik',
+  'sora',
+  'space_grotesk',
+  'unbounded',
 ] as const;
 
 export type ChatTextFont = (typeof CHAT_TEXT_FONT_VALUES)[number];

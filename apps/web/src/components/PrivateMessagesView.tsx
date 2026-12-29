@@ -307,7 +307,7 @@ const PrivateMessageRow = memo(function PrivateMessageRow({
   return (
     <div
       id={`pm-message-${m.id}`}
-      className={`pm-bubble-row ${isMe ? 'me' : 'peer'}${mediaOnly ? ' is-media-only' : ''}`}
+      className={`pm-bubble-row ${isMe ? 'me' : 'peer'}${m.replyTo ? ' has-reply' : ''}${mediaOnly ? ' is-media-only' : ''}`}
       onPointerDown={handleSwipeStart}
       onPointerMove={handleSwipeMove}
       onPointerUp={handleSwipeEnd}

@@ -506,8 +506,6 @@ export function MemberDirectoryPanel({
                     member.chatDisplay?.usernameFont ??
                       DEFAULT_CHAT_DISPLAY_PREFERENCES.usernameFont
                   ],
-                width: 'max-content',
-                maxWidth: '100%',
               }}
             >
               {member.username}

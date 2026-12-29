@@ -1571,12 +1571,12 @@ describe('YazhiChat API architecture & permissions', () => {
       .send({
         preferences: {
           loungeUsernameColor: 'gradient:plum',
-          loungeUsernameFont: 'inter',
+          loungeUsernameFont: 'cinzel',
           loungeUsernameAppearance: 'sharp_bold_italic',
           loungeUsernameGradientScale: 125,
           loungeUsernameGradientColorSpacing: 100,
           loungeMessageColor: 'neon:cyan',
-          loungeMessageFont: 'source_code_pro',
+          loungeMessageFont: 'archivo_black',
           loungeMessageAppearance: 'italic',
           loungeMessageGradientScale: 85,
           loungeMessageGradientColorSpacing: 250,
@@ -1585,12 +1585,12 @@ describe('YazhiChat API architecture & permissions', () => {
     expect(chatDisplayPreferences.status).toBe(200);
     expect(chatDisplayPreferences.body.preferences).toMatchObject({
       loungeUsernameColor: 'gradient:plum',
-      loungeUsernameFont: 'inter',
+      loungeUsernameFont: 'cinzel',
       loungeUsernameAppearance: 'sharp_bold_italic',
       loungeUsernameGradientScale: 125,
       loungeUsernameGradientColorSpacing: 100,
       loungeMessageColor: 'neon:cyan',
-      loungeMessageFont: 'source_code_pro',
+      loungeMessageFont: 'archivo_black',
       loungeMessageAppearance: 'italic',
       loungeMessageGradientScale: 85,
       loungeMessageGradientColorSpacing: 250,
@@ -1601,12 +1601,12 @@ describe('YazhiChat API architecture & permissions', () => {
     );
     expect(publicOwner.chatDisplay).toEqual({
       usernameColor: 'gradient:plum',
-      usernameFont: 'inter',
+      usernameFont: 'cinzel',
       usernameAppearance: 'sharp_bold_italic',
       usernameGradientScale: 125,
       usernameGradientColorSpacing: 100,
       messageColor: 'neon:cyan',
-      messageFont: 'source_code_pro',
+      messageFont: 'archivo_black',
       messageAppearance: 'italic',
       messageGradientScale: 85,
       messageGradientColorSpacing: 250,
@@ -1617,12 +1617,12 @@ describe('YazhiChat API architecture & permissions', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(refreshedOwnerSession.body.preferences).toMatchObject({
       loungeUsernameColor: 'gradient:plum',
-      loungeUsernameFont: 'inter',
+      loungeUsernameFont: 'cinzel',
       loungeUsernameAppearance: 'sharp_bold_italic',
       loungeUsernameGradientScale: 125,
       loungeUsernameGradientColorSpacing: 100,
       loungeMessageColor: 'neon:cyan',
-      loungeMessageFont: 'source_code_pro',
+      loungeMessageFont: 'archivo_black',
       loungeMessageAppearance: 'italic',
       loungeMessageGradientScale: 85,
       loungeMessageGradientColorSpacing: 250,

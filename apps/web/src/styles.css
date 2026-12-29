@@ -4982,6 +4982,16 @@ a:hover {
 }
 
 .member-directory-meta strong {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.4;
+  padding-inline: 0.14em;
+  margin-inline: -0.14em;
+}
+
+.member-directory-meta strong {
   font-size: 12px;
   font-weight: 700;
 }
@@ -5477,6 +5487,9 @@ a:hover {
 
 .sender-trigger {
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   background: none;
@@ -5485,6 +5498,20 @@ a:hover {
   font-weight: 800;
   font-size: 13px;
   color: var(--text-primary);
+  line-height: 1.4;
+}
+
+.sender-trigger .sender-name {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.4;
+  padding-inline: 0.14em;
+  margin-inline: -0.14em;
 }
 
 .sender-trigger:hover {
@@ -17467,8 +17494,8 @@ input[type='checkbox']:disabled {
   flex-direction: column;
   min-height: 360px;
   overflow: visible;
-  border: 1px solid rgb(255 255 255 / 92%);
-  border-radius: 0;
+  border: 0;
+  border-radius: 22px 22px 0 0;
   box-shadow: 0 18px 48px rgb(34 73 118 / 14%);
 }
 
@@ -17986,9 +18013,14 @@ input[type='checkbox']:disabled {
 }
 
 .profile-chat-display-preview-username {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  line-height: 1.45;
+  padding: 2px 0.14em;
+  margin-inline: -0.14em;
   font-size: 14px;
   font-weight: 800;
-  text-overflow: ellipsis;
 }
 
 .profile-chat-display-preview-message {
@@ -18107,16 +18139,35 @@ input[type='checkbox']:disabled {
 
 .profile-chat-gradient-scale {
   display: grid;
-  gap: 5px;
+  grid-template-columns: minmax(118px, 0.8fr) minmax(0, 1.2fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 2px;
   color: var(--text-secondary);
   font-size: 11px;
 }
 
-.profile-chat-gradient-scale > span:first-child,
+.profile-chat-gradient-scale > span:first-child {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-items: center;
+}
+
+.profile-chat-gradient-scale > input {
+  grid-column: 2;
+  grid-row: 1;
+}
+
 .profile-chat-gradient-scale-labels {
+  grid-column: 2;
+  grid-row: 2;
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 9px;
+  white-space: nowrap;
 }
 
 .profile-chat-gradient-scale output {
@@ -18163,9 +18214,10 @@ input[type='checkbox']:disabled {
 }
 
 .profile-chat-display-font-control {
-  display: flex;
+  display: grid;
   min-width: 0;
   flex: 0 0 auto;
+  grid-template-columns: 110px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   color: var(--text-secondary);
@@ -18176,8 +18228,8 @@ input[type='checkbox']:disabled {
 .profile-chat-display-font-dropdown {
   position: relative;
   z-index: 1;
-  width: min(100%, 220px);
-  margin-left: auto;
+  width: 100%;
+  min-width: 0;
 }
 
 .profile-chat-display-font-dropdown.open {
@@ -18254,6 +18306,7 @@ input[type='checkbox']:disabled {
   background: transparent;
   color: var(--text-primary);
   font-size: 11px;
+  font-weight: 700;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -18603,7 +18656,7 @@ input[type='checkbox']:disabled {
 
   .profile-page-scroll .profile-hero-card {
     min-height: 247px;
-    border-radius: 0;
+    border-radius: 22px 22px 0 0;
   }
 
   .profile-page-scroll .profile-hero-body {

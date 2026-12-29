@@ -593,8 +593,6 @@ export function ChatDisplayPreferencesSheet({
               ),
               fontFamily: CHAT_TEXT_FONT_FAMILIES[value.usernameFont],
               ...getChatTextAppearanceStyle(value.usernameAppearance),
-              width: 'max-content',
-              maxWidth: '100%',
             }}
           >
             {username}

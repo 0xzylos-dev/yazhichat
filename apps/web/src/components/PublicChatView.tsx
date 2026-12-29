@@ -413,7 +413,7 @@ const PublicMessageRow = memo(function PublicMessageRow({
   return (
     <div
       id={`public-message-${msg.id}`}
-      className={`message-card ${isMentionedMe ? 'mention-me' : ''} ${actionsOpen ? 'actions-open' : ''}`}
+      className={`message-card ${isMentionedMe ? 'mention-me' : ''} ${msg.replyTo ? 'has-reply' : ''} ${actionsOpen ? 'actions-open' : ''}`}
       onPointerDown={handleSwipeStart}
       onPointerMove={handleSwipeMove}
       onPointerUp={handleSwipeEnd}
@@ -490,9 +490,8 @@ const PublicMessageRow = memo(function PublicMessageRow({
                 ...getChatTextAppearanceStyle(
                   senderChatDisplay.usernameAppearance,
                 ),
-                width: 'max-content',
-                maxWidth: '100%',
               }}
+              className="sender-name"
             >
               {msg.senderUsername}
             </span>
