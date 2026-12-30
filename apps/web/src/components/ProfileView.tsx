@@ -37,6 +37,10 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, resolveAssetUrl } from '../lib/api';
+import {
+  hasDirectMediaExtension,
+  parseDirectMediaUrl,
+} from '../lib/directMediaUrl';
 import { uploadUserMediaWithPresign } from '../lib/chatMediaUpload';
 import { getLevelProgress } from '../lib/levels';
 import {
@@ -556,6 +560,11 @@ export function ProfileView({
   const profileBackgroundFileInputRef = useRef<HTMLInputElement>(null);
   const bgmFileInputRef = useRef<HTMLInputElement>(null);
   const [avatarUploadError, setAvatarUploadError] = useState('');
+  const [bgUrlInput, setBgUrlInput] = useState('');
+  const [avatarUrlInput, setAvatarUrlInput] = useState('');
+  const [bgmSheetOpen, setBgmSheetOpen] = useState(false);
+  const [bgmUrlInput, setBgmUrlInput] = useState('');
+  const [directUrlError, setDirectUrlError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const isOwn = targetUserId === session.user.id;
@@ -1316,7 +1325,49 @@ export function ProfileView({
 
   function openBgmFilePicker() {
     if (saving) return;
-    bgmFileInputRef.current?.click();
+    setBgmSheetOpen(true);
+  }
+
+  async function handleSaveBgmDirectUrl() {
+    setDirectUrlError('');
+    const parsed = parseDirectMediaUrl(bgmUrlInput, 'audio');
+    if (!parsed.ok) {
+      setDirectUrlError(parsed.error);
+      onNotify(parsed.error, 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await apiRequest<{ user: PublicUserSummary }>(
+        '/api/users/me/bgm',
+        {
+          method: 'POST',
+          token: session.token,
+          body: {
+            title: 'Profile BGM',
+            artist: profile?.username ?? 'Member',
+            url: parsed.url,
+            durationSec: 150,
+          },
+        },
+      );
+      setProfile(response.user);
+      onUserUpdated(response.user);
+      setBgmUrlInput('');
+      setDirectUrlError('');
+      setBgmSheetOpen(false);
+      onNotify(
+        parsed.transformed
+          ? 'Share link parsed and profile BGM updated'
+          : 'Profile BGM updated from URL',
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Could not save BGM URL';
+      setDirectUrlError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleRemoveBgm() {
@@ -1840,6 +1891,108 @@ export function ProfileView({
       );
     } finally {
       setProfileLikeBusy(false);
+    }
+  }
+
+  async function resolveUrlForProfile(
+    rawInput: string,
+    expectedKind: 'image' | 'video' | 'audio',
+  ): Promise<{ url: string; kind: 'image' | 'video' | 'audio'; transformed: boolean }> {
+    const parsed = parseDirectMediaUrl(rawInput, expectedKind);
+    if (!parsed.ok) {
+      throw new Error(parsed.error);
+    }
+    if (parsed.transformed || hasDirectMediaExtension(parsed.url)) {
+      return {
+        url: parsed.url,
+        kind: parsed.kind,
+        transformed: parsed.transformed,
+      };
+    }
+    return apiRequest<{
+      url: string;
+      kind: 'image' | 'video' | 'audio';
+      transformed: boolean;
+    }>('/api/users/me/media/resolve-url', {
+      method: 'POST',
+      token: session.token,
+      body: { url: parsed.url, expectedKind },
+    });
+  }
+
+  async function handleSaveAvatarDirectUrl() {
+    setDirectUrlError('');
+    setSaving(true);
+    try {
+      const resolved = await resolveUrlForProfile(avatarUrlInput, 'image');
+      if (resolved.kind !== 'image') {
+        throw new Error('That link points to a non-image file.');
+      }
+      const response = await apiRequest<{ user: PublicUserSummary }>(
+        '/api/users/me/avatar',
+        {
+          method: 'POST',
+          token: session.token,
+          body: {
+            avatarUrl: resolved.url,
+            sizeBytes: 1,
+          },
+        },
+      );
+      setProfile(response.user);
+      onUserUpdated(response.user);
+      setAvatarUrlInput('');
+      setDirectUrlError('');
+      setActiveSheet(null);
+      onNotify(
+        resolved.transformed
+          ? 'Share link parsed and profile photo updated'
+          : 'Profile photo updated from URL',
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Could not save avatar URL';
+      setDirectUrlError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveBackgroundDirectUrl() {
+    setDirectUrlError('');
+    setSaving(true);
+    try {
+      const resolved = await resolveUrlForProfile(bgUrlInput, 'image');
+      if (resolved.kind === 'audio') {
+        throw new Error('That link points to an audio file, not an image or video.');
+      }
+      const response = await apiRequest<{ user: PublicUserSummary }>(
+        '/api/users/me/background',
+        {
+          method: 'PATCH',
+          token: session.token,
+          body: {
+            url: resolved.url,
+            type: resolved.kind === 'video' ? 'video' : 'image',
+          },
+        },
+      );
+      setProfile(response.user);
+      onUserUpdated(response.user);
+      setBgUrlInput('');
+      setDirectUrlError('');
+      setActiveSheet(null);
+      onNotify(
+        resolved.transformed
+          ? 'Share link parsed and profile background updated'
+          : 'Profile background updated from URL',
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Could not save background URL';
+      setDirectUrlError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -4446,6 +4599,40 @@ export function ProfileView({
                   />
                 </div>
               )}
+              <div className="direct-media-url-row">
+                <input
+                  type="url"
+                  className="direct-media-url-input"
+                  value={avatarUrlInput}
+                  onChange={(event) => {
+                    setAvatarUrlInput(event.target.value);
+                    if (directUrlError) setDirectUrlError('');
+                  }}
+                  placeholder="Or paste direct image / share link URL..."
+                  aria-label="Direct profile photo URL"
+                  disabled={saving}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary direct-media-url-btn"
+                  disabled={saving || !avatarUrlInput.trim()}
+                  onClick={() => void handleSaveAvatarDirectUrl()}
+                >
+                  {saving ? 'Checking…' : 'Use URL'}
+                </button>
+              </div>
+              {directUrlError && (
+                <p
+                  role="alert"
+                  style={{
+                    color: '#f87171',
+                    fontSize: '12px',
+                    margin: '6px 0 0',
+                  }}
+                >
+                  {directUrlError}
+                </p>
+              )}
             </div>
 
             <div className="sheet-footer">
@@ -4488,6 +4675,89 @@ export function ProfileView({
               )}
             </div>
           </form>
+        </div>
+      )}
+
+      {bgmSheetOpen && (
+        <div
+          className="sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="profile-bgm-title"
+          onClick={() => setBgmSheetOpen(false)}
+        >
+          <div
+            className="sheet-panel profile-avatar-sheet"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-header">
+              <div>
+                <h3 id="profile-bgm-title">Profile Background Music</h3>
+                <p className="profile-background-picker-help">
+                  Upload an audio file or paste a direct MP3 / audio link.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={() => setBgmSheetOpen(false)}
+                aria-label="Close BGM settings"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div
+              className="sheet-body"
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ width: '100%' }}
+                disabled={saving}
+                onClick={() => {
+                  setBgmSheetOpen(false);
+                  bgmFileInputRef.current?.click();
+                }}
+              >
+                Choose audio file
+              </button>
+              <div className="direct-media-url-row" style={{ marginTop: 0 }}>
+                <input
+                  type="url"
+                  className="direct-media-url-input"
+                  value={bgmUrlInput}
+                  onChange={(event) => {
+                    setBgmUrlInput(event.target.value);
+                    if (directUrlError) setDirectUrlError('');
+                  }}
+                  placeholder="https://... (.mp3, .wav, .ogg, .m4a, .aac, .flac, .opus)"
+                  aria-label="Direct BGM audio URL"
+                  disabled={saving}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary direct-media-url-btn"
+                  disabled={saving || !bgmUrlInput.trim()}
+                  onClick={() => void handleSaveBgmDirectUrl()}
+                >
+                  {saving ? 'Checking…' : 'Use URL'}
+                </button>
+              </div>
+              {directUrlError && (
+                <p
+                  role="alert"
+                  style={{
+                    color: '#f87171',
+                    fontSize: '12px',
+                    margin: '4px 0 0',
+                  }}
+                >
+                  {directUrlError}
+                </p>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -4549,6 +4819,40 @@ export function ProfileView({
                       : 'Add media'}
                 </button>
               </div>
+              <div className="direct-media-url-row">
+                <input
+                  type="url"
+                  className="direct-media-url-input"
+                  value={bgUrlInput}
+                  onChange={(event) => {
+                    setBgUrlInput(event.target.value);
+                    if (directUrlError) setDirectUrlError('');
+                  }}
+                  placeholder="Or paste direct media / share link URL..."
+                  aria-label="Direct background media URL"
+                  disabled={saving}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary direct-media-url-btn"
+                  disabled={saving || !bgUrlInput.trim()}
+                  onClick={() => void handleSaveBackgroundDirectUrl()}
+                >
+                  {saving ? 'Checking…' : 'Use URL'}
+                </button>
+              </div>
+              {directUrlError && (
+                <p
+                  role="alert"
+                  style={{
+                    color: '#f87171',
+                    fontSize: '12px',
+                    margin: '6px 0 0',
+                  }}
+                >
+                  {directUrlError}
+                </p>
+              )}
               <div
                 className="profile-background-theme-grid"
                 role="group"

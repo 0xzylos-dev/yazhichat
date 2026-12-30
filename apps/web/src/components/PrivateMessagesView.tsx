@@ -74,6 +74,7 @@ import { getEditableSelection } from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import { MediaTransferIndicator } from './MediaTransferIndicator';
 import { LoadingIndicator } from './LoadingIndicator';
+import { WhatsAppMediaPicker } from './WhatsAppMediaPicker';
 import type {
   ConversationSummary,
   MessageAttachment,
@@ -660,6 +661,7 @@ export function PrivateMessagesView({
     null,
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const typingTimeoutRef = useRef<number | null>(null);
   const threadRequestRef = useRef(0);
   const unreadRevisionRef = useRef(0);
@@ -2607,6 +2609,14 @@ export function PrivateMessagesView({
                     }}
                     onClose={() => setMediaSelectionError('')}
                   />
+                  <WhatsAppMediaPicker
+                    open={mediaPickerOpen}
+                    onClose={() => setMediaPickerOpen(false)}
+                    onCaptureFile={(file) =>
+                      void handleMediaFilesSelected([file])
+                    }
+                    onOpenGallery={() => fileInputRef.current?.click()}
+                  />
                   {activePopover === 'gif' && !isMuted && (
                     <div className="floating-popover giphy-popover">
                       <div className="composer-popover-heading">
@@ -2789,7 +2799,7 @@ export function PrivateMessagesView({
                         onClick={() =>
                           uploadingMedia
                             ? cancelMediaUpload()
-                            : fileInputRef.current?.click()
+                            : setMediaPickerOpen(true)
                         }
                         disabled={
                           (sending && !uploadingMedia) ||

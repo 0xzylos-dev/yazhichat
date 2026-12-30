@@ -2081,5 +2081,168 @@ export function createUsersRouter(io: Server): Router {
     },
   );
 
+  router.post(
+    '/me/media/resolve-url',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const schema = z.object({
+        url: z.string().trim().min(1).max(2048),
+        expectedKind: z.enum(['image', 'video', 'audio']).default('image'),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Enter a valid URL.' });
+        return;
+      }
+
+      const rawUrl = parsed.data.url;
+      let target: URL;
+      try {
+        target = new URL(rawUrl);
+      } catch {
+        res.status(400).json({ error: 'Enter a valid https:// URL.' });
+        return;
+      }
+      if (!isSafeHttpsUrl(target.toString())) {
+        res.status(400).json({ error: 'Only public https:// URLs are allowed.' });
+        return;
+      }
+
+      // Check redirect/search query params that directly carry the media URL
+      for (const param of ['imgurl', 'mediaurl', 'image_url']) {
+        const directParam = target.searchParams.get(param);
+        if (directParam && isSafeHttpsUrl(directParam)) {
+          res.json({ url: directParam, kind: 'image', transformed: true });
+          return;
+        }
+      }
+
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        const response = await fetch(target.toString(), {
+          method: 'GET',
+          redirect: 'follow',
+          signal: controller.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept:
+              'text/html,application/xhtml+xml,image/*,video/*,audio/*;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+        });
+        clearTimeout(timeout);
+
+        const contentType = (
+          response.headers.get('content-type') ?? ''
+        ).toLowerCase();
+
+        if (contentType.startsWith('image/')) {
+          res.json({
+            url: response.url || target.toString(),
+            kind: 'image',
+            transformed: false,
+          });
+          return;
+        }
+        if (contentType.startsWith('video/')) {
+          res.json({
+            url: response.url || target.toString(),
+            kind: 'video',
+            transformed: false,
+          });
+          return;
+        }
+        if (contentType.startsWith('audio/')) {
+          res.json({
+            url: response.url || target.toString(),
+            kind: 'audio',
+            transformed: false,
+          });
+          return;
+        }
+
+        if (!response.ok) {
+          res.status(400).json({
+            error: `Could not load that page (HTTP ${response.status}). Copy the direct image URL instead.`,
+          });
+          return;
+        }
+
+        if (!contentType.includes('text/html')) {
+          res.status(400).json({
+            error:
+              'That URL does not point to a supported media file or webpage.',
+          });
+          return;
+        }
+
+        const html = (await response.text()).slice(0, 1_000_000);
+        const matchMeta = (re: RegExp) => {
+          const m = html.match(re);
+          return m?.[1]
+            ?.replace(/&amp;/g, '&')
+            .replace(/&#x2F;/gi, '/')
+            .replace(/\\u002F/gi, '/')
+            .replace(/\\u0026/gi, '&')
+            .trim();
+        };
+
+        const extracted =
+          matchMeta(
+            /<meta[^>]+(?:property|name|itemprop)=["'](?:og:image|og:image:secure_url|og:image:url|twitter:image|twitter:image:src|image)["'][^>]+content=["']([^"']+)["']/i,
+          ) ??
+          matchMeta(
+            /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name|itemprop)=["'](?:og:image|og:image:secure_url|og:image:url|twitter:image|twitter:image:src|image)["']/i,
+          ) ??
+          matchMeta(
+            /<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i,
+          ) ??
+          matchMeta(
+            /<link[^>]+href=["']([^"']+)["'][^>]+rel=["']image_src["']/i,
+          ) ??
+          matchMeta(/"image"\s*:\s*"(https?:\/\/[^"]+)"/i) ??
+          matchMeta(
+            /<img[^>]+(?:src|data-src)=["'](https:\/\/encrypted-tbn0\.gstatic\.com\/images\?[^"']+)["']/i,
+          ) ??
+          matchMeta(
+            /<img[^>]+(?:src|data-src)=["'](https:\/\/[^"']+\.(?:jpe?g|png|webp|gif|avif)(?:\?[^"']*)?)["']/i,
+          );
+
+        if (!extracted) {
+          res.status(400).json({
+            error:
+              'That webpage does not expose a preview image (e.g. blocked or JavaScript-only page). Open the image directly and copy its image URL.',
+          });
+          return;
+        }
+
+        const resolvedUrl = new URL(extracted, response.url || target.toString());
+        if (resolvedUrl.protocol === 'http:') {
+          resolvedUrl.protocol = 'https:';
+        }
+        if (!isSafeHttpsUrl(resolvedUrl.toString())) {
+          res.status(400).json({
+            error: 'The extracted image URL is not a safe public HTTPS link.',
+          });
+          return;
+        }
+
+        res.json({
+          url: resolvedUrl.toString(),
+          kind: 'image',
+          transformed: true,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error && err.name === 'AbortError'
+            ? 'Timed out while loading that URL. Copy the direct image link instead.'
+            : 'Could not fetch that URL. Copy the direct image link instead.';
+        res.status(400).json({ error: message });
+      }
+    },
+  );
+
   return router;
 }

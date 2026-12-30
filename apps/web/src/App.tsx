@@ -3007,9 +3007,6 @@ export function App() {
           cacheIncomingPrivateMessage(session.user.id, payload.message);
           nextSocket.emit('pm:delivered', { messageId: payload.message.id });
         }
-        if (soundPreferencesRef.current?.privateSounds !== false) {
-          playPmChime();
-        }
         if (payload.sender?.id === minimizedPmPeerRef.current?.id) {
           setMinimizedPmHasUnread(true);
         }
@@ -3020,6 +3017,11 @@ export function App() {
             : prev.unreadPmCount + 1;
           return { ...prev, unreadPmCount };
         });
+        if (soundPreferencesRef.current?.privateSounds !== false) {
+          requestAnimationFrame(() => {
+            playPmChime();
+          });
+        }
         const senderName = payload.sender?.username;
         notify(
           senderName

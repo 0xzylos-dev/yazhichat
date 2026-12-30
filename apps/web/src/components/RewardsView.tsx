@@ -40,6 +40,7 @@ function RewardsListItem({
   progress,
   claimLabel,
   claimDisabled,
+  inactive = false,
   onClaim,
   expanded,
   onToggle,
@@ -51,6 +52,7 @@ function RewardsListItem({
   progress?: string;
   claimLabel: string;
   claimDisabled: boolean;
+  inactive?: boolean;
   onClaim: () => void;
   expanded: boolean;
   onToggle: () => void;
@@ -58,7 +60,10 @@ function RewardsListItem({
   const descriptionId = `reward-description-${id}`;
 
   return (
-    <article className="rewards-list-item">
+    <article
+      className="rewards-list-item"
+      style={inactive ? { opacity: 0.45 } : undefined}
+    >
       <div className="rewards-list-row">
         <div className="rewards-list-copy">
           <strong className="rewards-list-title" title={title}>
@@ -368,6 +373,13 @@ export function RewardsView({
                     title={achievement.title}
                     goldAmount={achievement.goldBonus}
                     description={achievement.description}
+                    inactive={
+                      achievement.id === 'event_founders' &&
+                      !(
+                        Date.now() >= Date.UTC(2027, 0, 1, 0, 0, 0) &&
+                        Date.now() <= Date.UTC(2027, 0, 10, 23, 59, 59, 999)
+                      )
+                    }
                     progress={`${Math.min(currentMetric, achievement.target).toLocaleString()} / ${achievement.target.toLocaleString()} progress`}
                     claimLabel={
                       claimingAchievementId === achievement.id

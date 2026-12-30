@@ -69,6 +69,7 @@ import { ComposerMessageInput } from './ComposerMessageInput';
 import { getEditableSelection } from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import { MediaTransferIndicator } from './MediaTransferIndicator';
+import { WhatsAppMediaPicker } from './WhatsAppMediaPicker';
 import {
   AUTHORITY_LEVEL,
   CHAT_TEXT_FONT_FAMILIES,
@@ -989,6 +990,7 @@ export function PublicChatView({
 
   useEffect(() => () => mediaUploadControllerRef.current?.abort(), []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
 
   const canDeleteAny =
     session.user.role === 'OWNER' || session.user.role === 'ADMIN';
@@ -2187,6 +2189,12 @@ export function PublicChatView({
                 }}
                 onClose={() => setMediaSelectionError('')}
               />
+              <WhatsAppMediaPicker
+                open={mediaPickerOpen}
+                onClose={() => setMediaPickerOpen(false)}
+                onCaptureFile={(file) => void handleMediaFilesSelected([file])}
+                onOpenGallery={() => fileInputRef.current?.click()}
+              />
               {activePopover === 'gif' && !isMuted && (
                 <div className="floating-popover giphy-popover">
                   <div className="composer-popover-heading">
@@ -2398,7 +2406,7 @@ export function PublicChatView({
                     onClick={() =>
                       uploadingMedia
                         ? cancelMediaUpload()
-                        : fileInputRef.current?.click()
+                        : setMediaPickerOpen(true)
                     }
                     disabled={
                       (sending && !uploadingMedia) ||

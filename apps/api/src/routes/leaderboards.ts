@@ -209,6 +209,19 @@ export function createLeaderboardsRouter(): Router {
         return;
       }
 
+      if (achievementId.data === 'event_founders') {
+        const now = Date.now();
+        const start = Date.UTC(2027, 0, 1, 0, 0, 0);
+        const end = Date.UTC(2027, 0, 10, 23, 59, 59, 999);
+        if (now < start || now > end) {
+          res.status(403).json({
+            error:
+              'Founding Nocturne can only be claimed between Jan 1 and Jan 10, 2027.',
+          });
+          return;
+        }
+      }
+
       const result = await dataStore.claimAchievement(
         auth.sub,
         achievementId.data,

@@ -1,13 +1,26 @@
 import type { Server, Socket } from 'socket.io';
 import { isUserKicked, isUserMuted } from '../domain/permissions.js';
-import { SlidingWindowLimiter, type SessionTokenPayload } from '../domain/security.js';
+import {
+  isSafeHttpUrl,
+  parseSafeAttachmentsFromText,
+  SlidingWindowLimiter,
+  type SessionTokenPayload,
+} from '../domain/security.js';
+import type { MessageAttachment } from '../domain/types.js';
 import { dataStore } from '../store/dataStore.js';
+import { GIF_CATALOG, STICKER_CATALOG } from '../store/seedData.js';
+import { publicMessageSchema } from './publicSend.js';
 import {
   checkAdultEligibility,
   COMMUNITY_ROOM_CONFIGS,
   communityRoomEngine,
   isValidCommunityRoomId,
 } from './communityRoom.js';
+
+const STICKER_BY_ID = new Map(
+  STICKER_CATALOG.map((sticker) => [sticker.id, sticker]),
+);
+const GIF_BY_URL = new Map(GIF_CATALOG.map((gif) => [gif.url, gif]));
 
 const communityRoomMessageLimiter = new SlidingWindowLimiter();
 
@@ -100,7 +113,7 @@ export function attachCommunityRoomHandlers(
   socket.on(
     'community_room:send',
     async (
-      payload: {
+      payload: Record<string, unknown> & {
         roomId?: unknown;
         text?: unknown;
         replyTo?: { id?: string; authorUsername?: string; text?: string };
@@ -109,29 +122,29 @@ export function attachCommunityRoomHandlers(
       ack?: (res: unknown) => void,
     ) => {
       if (!session) {
-        ack?.({ error: 'Authentication required' });
+        ack?.({ ok: false, error: 'Authentication required' });
         return;
       }
       if (!isValidCommunityRoomId(payload?.roomId)) {
-        ack?.({ error: 'Invalid community room' });
+        ack?.({ ok: false, error: 'Invalid community room' });
         return;
       }
       const roomId = payload.roomId;
       if (!communityRoomEngine.isSocketInRoom(roomId, socket.id)) {
-        ack?.({ error: 'Join the lounge before sending messages' });
+        ack?.({ ok: false, error: 'Join the lounge before sending messages' });
         return;
       }
       const user = dataStore.getUserById(session.sub);
       if (!user || user.status === 'banned') {
-        ack?.({ error: 'Account unavailable' });
+        ack?.({ ok: false, error: 'Account unavailable' });
         return;
       }
       if (isUserKicked(user)) {
-        ack?.({ error: 'You are currently kicked from chat' });
+        ack?.({ ok: false, error: 'You are currently kicked from chat' });
         return;
       }
       if (isUserMuted(user)) {
-        ack?.({ error: 'You are currently muted' });
+        ack?.({ ok: false, error: 'You are currently muted' });
         return;
       }
       const allowed = communityRoomMessageLimiter.consume(
@@ -140,19 +153,159 @@ export function attachCommunityRoomHandlers(
         10_000,
       );
       if (!allowed) {
-        ack?.({ error: 'Slow down a little before sending more messages' });
+        ack?.({
+          ok: false,
+          error: 'Slow down a little before sending more messages',
+        });
         return;
       }
-      const text = typeof payload.text === 'string' ? payload.text.trim() : '';
-      const attachments = Array.isArray(payload.attachments)
-        ? payload.attachments.slice(0, 4)
-        : [];
+
+      const parsed = publicMessageSchema.safeParse(payload);
+      const rawText = typeof payload.text === 'string' ? payload.text : '';
+      const text = parsed.success ? parsed.data.text : rawText.trim();
+      const attachments: MessageAttachment[] = [];
+
+      if (parsed.success) {
+        for (const stickerPayload of parsed.data.stickers ?? []) {
+          if (stickerPayload.stickerId) {
+            const sticker = STICKER_BY_ID.get(stickerPayload.stickerId);
+            if (!sticker) {
+              ack?.({ ok: false, error: 'Sticker is unavailable' });
+              return;
+            }
+            attachments.push({
+              kind: 'sticker',
+              url: sticker.url,
+              stickerId: sticker.id,
+              title: sticker.label,
+              position: Math.min(stickerPayload.position, text.length),
+            });
+          } else if (stickerPayload.giphyStickerId) {
+            attachments.push({
+              kind: 'sticker',
+              url: '',
+              provider: 'giphy',
+              providerId: stickerPayload.giphyStickerId,
+              previewUrl: stickerPayload.previewUrl,
+              title: stickerPayload.stickerTitle || 'Sticker',
+              attribution: stickerPayload.stickerAttribution,
+              attributionUrl: stickerPayload.stickerAttributionUrl,
+              position: Math.min(stickerPayload.position, text.length),
+            });
+          }
+        }
+
+        if (parsed.data.stickerId) {
+          const sticker = STICKER_BY_ID.get(parsed.data.stickerId);
+          if (sticker) {
+            attachments.push({
+              kind: 'sticker',
+              url: sticker.url,
+              stickerId: sticker.id,
+              title: sticker.label,
+              position: Math.min(
+                parsed.data.stickerPosition ?? text.length,
+                text.length,
+              ),
+            });
+          }
+        }
+
+        if (parsed.data.giphyStickerId) {
+          attachments.push({
+            kind: 'sticker',
+            url: '',
+            provider: 'giphy',
+            providerId: parsed.data.giphyStickerId,
+            previewUrl: parsed.data.stickerPreviewUrl,
+            title: parsed.data.stickerTitle || 'Sticker',
+            attribution: parsed.data.stickerAttribution,
+            attributionUrl: parsed.data.stickerAttributionUrl,
+            position: Math.min(
+              parsed.data.stickerPosition ?? text.length,
+              text.length,
+            ),
+          });
+        }
+
+        const giphyId = parsed.data.giphyId;
+        const gifUrl = parsed.data.gifUrl;
+        const catalogGif = gifUrl ? GIF_BY_URL.get(gifUrl) : undefined;
+        const canSendLegacyGif =
+          gifUrl !== undefined &&
+          (catalogGif !== undefined || isSafeHttpUrl(gifUrl));
+
+        if (giphyId || canSendLegacyGif) {
+          if (giphyId) {
+            attachments.push({
+              kind: 'gif',
+              url: '',
+              provider: 'giphy',
+              providerId: giphyId,
+              previewUrl: parsed.data.gifPreviewUrl,
+              title: parsed.data.gifTitle || 'GIF',
+              attribution: parsed.data.gifAttribution,
+              attributionUrl: parsed.data.gifAttributionUrl,
+            });
+          } else if (gifUrl) {
+            attachments.push({
+              kind: 'gif',
+              url: gifUrl,
+              title: parsed.data.gifTitle || catalogGif?.title || 'GIF',
+            });
+          }
+        }
+
+        for (const mediaId of parsed.data.mediaIds ?? []) {
+          const media = await dataStore.getMediaMetadataByIdOnDemand(mediaId);
+          if (
+            !media ||
+            media.ownerId !== user.id ||
+            media.mediaType !== 'public_chat' ||
+            !media.mimeType
+          ) {
+            ack?.({
+              ok: false,
+              error: 'Invalid or unavailable media attachment',
+            });
+            return;
+          }
+          attachments.push({
+            kind: media.mimeType.startsWith('image/')
+              ? 'image'
+              : media.mimeType.startsWith('audio/')
+                ? 'audio'
+                : 'video',
+            url: media.url,
+            title: media.title ?? 'Shared media',
+            mimeType: media.mimeType,
+          });
+        }
+      } else if (Array.isArray(payload.attachments)) {
+        attachments.push(
+          ...(payload.attachments.slice(0, 4) as MessageAttachment[]),
+        );
+      }
+
+      if (text) {
+        const siteSettings = dataStore.getSiteSettings();
+        const parsedUrls = parseSafeAttachmentsFromText(text, {
+          allowExternalMediaUrls: siteSettings.allowExternalMediaUrls,
+          allowYouTubeEmbeds: siteSettings.allowYouTubeEmbeds,
+        });
+        for (const item of parsedUrls) {
+          if (!attachments.some((a) => a.url === item.url)) {
+            attachments.push(item);
+          }
+        }
+      }
+
       if (!text && attachments.length === 0) {
-        ack?.({ error: 'Message cannot be empty' });
+        ack?.({ ok: false, error: 'Message cannot be empty' });
         return;
       }
       if (text.length > 2000) {
-        ack?.({ error: 'Message exceeds 2000 characters' });
+        ack?.({ ok: false, error: 'Message exceeds 2000 characters' });
         return;
       }
 
@@ -177,7 +330,7 @@ export function attachCommunityRoomHandlers(
       });
 
       void dataStore.recordPublicMessageStats(user.id, {
-        isValidMessage: text.length > 0,
+        isValidMessage: text.length > 0 || attachments.length > 0,
         goldAward: 0,
       });
 

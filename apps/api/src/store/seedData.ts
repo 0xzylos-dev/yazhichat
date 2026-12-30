@@ -636,7 +636,7 @@ export const SEED_ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'event_founders',
     title: 'Founding Nocturne',
-    description: 'Joined YazhiChat during the 2026 platform launch window.',
+    description: 'Joined YazhiChat during the 2027 platform launch window (Jan 1 – Jan 10).',
     category: 'events',
     target: 1,
     metric: 'event',

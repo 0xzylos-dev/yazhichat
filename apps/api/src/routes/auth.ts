@@ -292,7 +292,11 @@ export function createAuthRouter(io: Server): Router {
       validMessages: 0,
       experiencePoints: 0,
       rankingPoints: 50,
-      unlockedAchievements: ['event_founders'],
+      unlockedAchievements:
+        Date.now() >= Date.UTC(2027, 0, 1, 0, 0, 0) &&
+        Date.now() <= Date.UTC(2027, 0, 10, 23, 59, 59, 999)
+          ? ['event_founders']
+          : [],
       preferences: {
         soundEnabled: true,
         mentionAlerts: true,
