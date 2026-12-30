@@ -74,7 +74,10 @@ import { getEditableSelection } from '../lib/editableText';
 import { MediaUploadErrorDialog } from './MediaUploadErrorDialog';
 import { MediaTransferIndicator } from './MediaTransferIndicator';
 import { LoadingIndicator } from './LoadingIndicator';
-import { WhatsAppMediaPicker } from './WhatsAppMediaPicker';
+import {
+  recordRecentMedia,
+  WhatsAppMediaPicker,
+} from './WhatsAppMediaPicker';
 import type {
   ConversationSummary,
   MessageAttachment,
@@ -661,6 +664,7 @@ export function PrivateMessagesView({
     null,
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const allFilesInputRef = useRef<HTMLInputElement | null>(null);
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const typingTimeoutRef = useRef<number | null>(null);
   const threadRequestRef = useRef(0);
@@ -2596,6 +2600,7 @@ export function PrivateMessagesView({
                     onChange={(event) => {
                       const files = Array.from(event.currentTarget.files ?? []);
                       event.currentTarget.value = '';
+                      files.forEach((file) => recordRecentMedia(file));
                       handleMediaFilesSelected(files);
                     }}
                     disabled={sending || isMuted}
@@ -2609,6 +2614,19 @@ export function PrivateMessagesView({
                     }}
                     onClose={() => setMediaSelectionError('')}
                   />
+                  <input
+                    ref={allFilesInputRef}
+                    className="composer-file-input"
+                    type="file"
+                    onChange={(event) => {
+                      const files = Array.from(event.currentTarget.files ?? []);
+                      event.currentTarget.value = '';
+                      files.forEach((file) => recordRecentMedia(file));
+                      handleMediaFilesSelected(files);
+                    }}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                  />
                   <WhatsAppMediaPicker
                     open={mediaPickerOpen}
                     onClose={() => setMediaPickerOpen(false)}
@@ -2616,6 +2634,7 @@ export function PrivateMessagesView({
                       void handleMediaFilesSelected([file])
                     }
                     onOpenGallery={() => fileInputRef.current?.click()}
+                    onOpenFiles={() => allFilesInputRef.current?.click()}
                   />
                   {activePopover === 'gif' && !isMuted && (
                     <div className="floating-popover giphy-popover">

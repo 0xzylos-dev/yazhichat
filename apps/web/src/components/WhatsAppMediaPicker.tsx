@@ -2,10 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CameraOff,
-  FolderOpen,
   Image as ImageIcon,
   Music,
-  Plus,
   RefreshCw,
   Video as VideoIcon,
   X,
@@ -26,6 +24,7 @@ interface WhatsAppMediaPickerProps {
   onClose: () => void;
   onCaptureFile: (file: File) => void;
   onOpenGallery: () => void;
+  onOpenFiles?: () => void;
 }
 
 const LONG_PRESS_MS = 320;
@@ -34,7 +33,7 @@ const MAX_RECENT_MEDIA = 24;
 // Shared in-memory recent media list across picker openings in the current session
 const recentMediaCache: RecentMediaEntry[] = [];
 
-function recordRecentMedia(file: File): RecentMediaEntry {
+export function recordRecentMedia(file: File): RecentMediaEntry {
   const kind: RecentMediaEntry['kind'] = file.type.startsWith('video/')
     ? 'video'
     : file.type.startsWith('audio/')
@@ -65,6 +64,7 @@ export function WhatsAppMediaPicker({
   onClose,
   onCaptureFile,
   onOpenGallery,
+  onOpenFiles,
 }: WhatsAppMediaPickerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -339,10 +339,14 @@ export function WhatsAppMediaPicker({
     }
   }
 
-  function handleGalleryClick() {
+  function handleOpenFiles() {
     stopStream();
     onClose();
-    onOpenGallery();
+    if (onOpenFiles) {
+      onOpenFiles();
+    } else {
+      onOpenGallery();
+    }
   }
 
   function handleHandlePointerDown(event: React.PointerEvent) {
@@ -407,9 +411,9 @@ export function WhatsAppMediaPicker({
             <button
               type="button"
               className="wa-media-picker-fallback-btn"
-              onClick={handleGalleryClick}
+              onClick={handleOpenFiles}
             >
-              Open Gallery / Files
+              Open Files
             </button>
           </div>
         ) : (
@@ -423,7 +427,7 @@ export function WhatsAppMediaPicker({
         )}
 
         {/* Quick-pick horizontal media slider */}
-        {!recording && (
+        {!recording && recents.length > 0 && (
           <div className="wa-media-strip-wrap">
             <button
               type="button"
@@ -437,15 +441,6 @@ export function WhatsAppMediaPicker({
               <span className="wa-media-strip-handle" />
             </button>
             <div className="wa-media-strip" role="list" aria-label="Quick pick media">
-              <button
-                type="button"
-                className="wa-media-thumb-btn wa-media-thumb-add"
-                onClick={handleGalleryClick}
-                aria-label="Browse all media"
-              >
-                <Plus size={20} aria-hidden="true" />
-                <span>Browse</span>
-              </button>
               {recents.map((item) => (
                 <button
                   type="button"
@@ -479,9 +474,9 @@ export function WhatsAppMediaPicker({
             <button
               type="button"
               className="wa-media-picker-circle-btn"
-              onClick={() => setGalleryExpanded(true)}
-              aria-label="Open recent media grid"
-              title="Recent media"
+              onClick={handleOpenFiles}
+              aria-label="Open files"
+              title="Files"
             >
               <ImageIcon size={20} aria-hidden="true" />
             </button>
@@ -549,11 +544,11 @@ export function WhatsAppMediaPicker({
             <button
               type="button"
               className="wa-media-picker-circle-btn"
-              onClick={handleGalleryClick}
-              aria-label="Browse device files"
-              title="Browse device files"
+              onClick={handleOpenFiles}
+              aria-label="Open files"
+              title="Files"
             >
-              <FolderOpen size={18} aria-hidden="true" />
+              <ImageIcon size={18} aria-hidden="true" />
             </button>
           </div>
 
@@ -562,8 +557,8 @@ export function WhatsAppMediaPicker({
               <div className="wa-media-gallery-empty">
                 <ImageIcon size={36} aria-hidden="true" />
                 <p>
-                  No recent media in this session yet. Tap the folder button to
-                  pick any photo, video, or audio file from your device.
+                  No recent media in this session yet. Tap the image button to
+                  pick from Camera, Camcorder, or Files.
                 </p>
               </div>
             ) : (
@@ -596,11 +591,11 @@ export function WhatsAppMediaPicker({
             <button
               type="button"
               className="wa-media-gallery-fab"
-              onClick={handleGalleryClick}
-              aria-label="Browse all device files"
-              title="Browse all files"
+              onClick={handleOpenFiles}
+              aria-label="Open files"
+              title="Files"
             >
-              <FolderOpen size={22} aria-hidden="true" />
+              <ImageIcon size={22} aria-hidden="true" />
             </button>
           </div>
         </div>

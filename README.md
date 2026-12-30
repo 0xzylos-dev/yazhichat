@@ -116,3 +116,57 @@ as a legacy fallback.
 The initial architecture is single-instance: the in-memory public buffer and presence are local to
 one API process. Add a Socket.IO adapter and shared state only if horizontal scaling becomes
 necessary. Free-tier limits and WebSocket support must be checked against the selected providers.
+
+## Future Implementation: Capacitor Android Wrapper
+
+Standard web browsers strictly sandbox websites and prevent automatic access to a user's device
+gallery (`DCIM`, `Downloads`, recent photos/videos). To get the full native WhatsApp-style media
+experience while keeping the existing web codebase and backend intact, YazhiChat can be wrapped as
+a native Android app using **Capacitor**.
+
+### Why Capacitor (and Other Advantages)
+
+- **No rewrite required**: Packages the existing `apps/web` Vite build (`dist/`) inside a native
+  Android WebView shell while keeping `apps/api`, Socket.IO, MongoDB, and Cloudflare R2 unchanged.
+- **Native device gallery & Recents slider**: Requests Android `READ_MEDIA_IMAGES` and
+  `READ_MEDIA_VIDEO` permissions and queries Android's `MediaStore` directly to populate the
+  `WhatsAppMediaPicker` horizontal quick-pick slider and expandable **Recents** grid with real
+  device media sorted newest first.
+- **Native camera, microphone, and torch**: Better reliability for photo capture, hold-to-record
+  video, voice messages, and flashlight/torch controls than browser `getUserMedia`.
+- **Native push notifications (FCM)**: Enables background message, mention, friend request, and
+  private chat notifications even when the app is closed.
+- **Better mobile UX**: Hardware back-button handling for sheets/modals/threads, native status bar
+  and navigation bar colors synced with Light/Dark theme, haptic feedback on reactions and voice
+  recording, and smoother keyboard resizing.
+- **App distribution**: Produces installable `.apk` builds for direct sharing or `.aab` bundles for
+  Google Play.
+- **Web app stays intact**: Desktop and mobile browser users continue using the exact same hosted
+  website with the standard OS file/camera picker fallback.
+
+### Implementation Overview (When Ready)
+
+1. Install Capacitor packages in `apps/web`:
+   ```sh
+   pnpm --filter @yazhichat/web add @capacitor/core
+   pnpm --filter @yazhichat/web add -D @capacitor/cli @capacitor/android
+   ```
+2. Initialize Capacitor pointing `webDir` to `dist` (`apps/web/capacitor.config.ts`) and add the
+   Android platform (`npx cap add android`).
+3. Add a small Android plugin (or community `MediaStore` plugin) to query recent images/videos and
+   request `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` permissions (and `READ_EXTERNAL_STORAGE` for
+   older Android versions).
+4. Update `apps/web/src/components/WhatsAppMediaPicker.tsx` to load device `MediaStore` items when
+   `Capacitor.isNativePlatform()` is `true`, while keeping the existing browser picker fallback on
+   web.
+5. Configure `VITE_API_BASE_URL` to point to the live HTTPS API server, and add Capacitor's WebView
+   origin (`https://localhost` / `capacitor://localhost`) to `ADDITIONAL_CLIENT_ORIGINS` in
+   `apps/api/.env`.
+6. Build and open in Android Studio (`pnpm --filter @yazhichat/web build && npx cap sync android &&
+   npx cap open android`).
+
+### Requirements & Tradeoffs
+
+- Requires **Android Studio / Android SDK** to compile `.apk` / `.aab` releases.
+- Native UI bundle updates require rebuilding and republishing the app (unless using live server
+  loading or an OTA update solution).
