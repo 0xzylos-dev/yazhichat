@@ -5055,14 +5055,13 @@ export function App() {
                     onChange={(event) =>
                       setOwnerMessageDraft(event.target.value)
                     }
-                    placeholder="Write a short message or emoji..."
-                    maxLength={280}
+                    placeholder="Write a message or emoji..."
                     rows={3}
                     autoFocus
                     disabled={ownerMessageSending}
                   />
                   <div className="owner-message-composer-footer">
-                    <span>{ownerMessageDraft.length}/280</span>
+                    <span>{ownerMessageDraft.length} chars</span>
                     <button
                       type="button"
                       className="btn-secondary"

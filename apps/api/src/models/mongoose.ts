@@ -873,6 +873,7 @@ const GameSessionSchema = new Schema(
         'rps',
         'connect-four',
         'letter-clash',
+        'emoji-trivia',
       ],
       required: true,
     },

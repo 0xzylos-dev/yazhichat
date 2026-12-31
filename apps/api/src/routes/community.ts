@@ -26,7 +26,7 @@ const NEWS_REACTION_TYPES = [
 ] as const satisfies readonly CommunityReactionType[];
 
 const wallPostSchema = z.object({
-  content: z.string().trim().min(1).max(2000),
+  content: z.string().trim().min(1).max(100_000),
   imageIds: z.array(z.uuid()).max(1).default([]),
   allowComments: z.boolean().default(true),
   showReactionDetails: z.boolean().default(true),
@@ -34,7 +34,7 @@ const wallPostSchema = z.object({
 
 const newsPostSchema = z.object({
   title: z.string().trim().min(3).max(120),
-  content: z.string().trim().min(1).max(2000),
+  content: z.string().trim().min(1).max(100_000),
   imageIds: z.array(z.uuid()).max(1).default([]),
   allowComments: z.boolean().default(true),
   showReactionDetails: z.boolean().default(true),
@@ -46,16 +46,16 @@ const reactionSchema = z.object({
 });
 
 const commentSchema = z.object({
-  content: z.string().trim().min(1).max(1000),
+  content: z.string().trim().min(1).max(100_000),
 });
 
 const editPostSchema = z.object({
   title: z.string().trim().min(3).max(120).optional(),
-  content: z.string().trim().min(1).max(2000),
+  content: z.string().trim().min(1).max(100_000),
 });
 
 const ownerMessageSchema = z.object({
-  message: z.string().trim().min(1).max(280),
+  message: z.string().trim().min(1).max(100_000),
 });
 
 const communityPostIdSchema = z.string().regex(/^feed_[a-f0-9]{32}$/);

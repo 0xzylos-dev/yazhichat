@@ -2342,7 +2342,11 @@ export function PublicChatView({
                   className="composer-message-input"
                   value={text}
                   disabled={sending || isMuted}
-                  maxLength={siteSettings.maxMessageLength}
+                  maxLength={
+                    session.user.role === 'OWNER'
+                      ? 100_000
+                      : siteSettings.maxMessageLength
+                  }
                   onChange={(value, cursor) => handleTextChange(value, cursor)}
                   onSelectionChange={rememberComposerSelection}
                   onReceiveFiles={handleKeyboardMediaFiles}

@@ -6,7 +6,7 @@ import { dataStore } from '../store/dataStore.js';
 const userNotificationSchema = z
   .object({
     id: z.string().min(1).max(128),
-    text: z.string().max(4000),
+    text: z.string().max(100_000),
     kind: z.enum(['info', 'error', 'mention']),
     profiles: z
       .array(

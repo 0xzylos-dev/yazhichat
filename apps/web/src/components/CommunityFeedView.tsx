@@ -577,7 +577,9 @@ function CommunityFeedPostCard({
                         className="input"
                         value={comment}
                         onChange={(event) => setComment(event.target.value)}
-                        maxLength={1000}
+                        maxLength={
+                          session.user.role === 'OWNER' ? undefined : 1000
+                        }
                         placeholder="Write a comment…"
                         aria-label="Write a comment"
                       />
@@ -613,7 +615,9 @@ function CommunityFeedPostCard({
                       className="input"
                       value={editContent}
                       onChange={(event) => setEditContent(event.target.value)}
-                      maxLength={2000}
+                      maxLength={
+                        session.user.role === 'OWNER' ? undefined : 2000
+                      }
                       rows={5}
                       required
                       aria-label={
@@ -954,7 +958,13 @@ export function CommunityFeedView({
                       ? 'Write an official update…'
                       : 'Share something with the community…'
                   }
-                  maxLength={isNews ? 2000 : 500}
+                  maxLength={
+                    session.user.role === 'OWNER'
+                      ? undefined
+                      : isNews
+                        ? 2000
+                        : 500
+                  }
                   rows={3}
                   required
                   aria-label={isNews ? 'News content' : 'Wall post'}

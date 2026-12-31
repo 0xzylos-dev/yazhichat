@@ -77,7 +77,7 @@ const publicStickerSchema = z
 
 export const publicMessageSchema = z
   .object({
-    text: z.string().trim().max(2000).default(''),
+    text: z.string().trim().max(100_000).default(''),
     stickers: z.array(publicStickerSchema).max(10).optional(),
     stickerId: z.string().max(64).optional(),
     giphyStickerId: z
@@ -241,7 +241,10 @@ export async function processPublicMessageSend(
     return { ok: false, status: 400, error: 'Invalid message format' };
   }
 
-  const text = parsed.data.text.slice(0, siteSettings.maxMessageLength);
+  const text =
+    effectiveRole === 'OWNER'
+      ? parsed.data.text
+      : parsed.data.text.slice(0, siteSettings.maxMessageLength);
   const mediaIds = parsed.data.mediaIds ?? [];
   if (
     !text &&
@@ -533,6 +536,34 @@ export async function processPublicMessageSend(
       text: msg.text,
       createdAt: msg.createdAt,
     });
+  }
+
+  if (/(?:^|\s)@all\b/i.test(msg.text)) {
+    const mentionedIds = new Set(mentions.map((m) => m.userId));
+    for (const online of publicRoom.listOnlineUsers()) {
+      if (online.userId === sender.userId || mentionedIds.has(online.userId)) {
+        continue;
+      }
+      io.to(`user:${online.userId}`).emit('mention:notify', {
+        messageId: msg.id,
+        fromUserId: sender.userId,
+        fromUsername: msg.senderUsername,
+        ...(durableUser
+          ? {
+              fromProfile: {
+                userId: durableUser.id,
+                username: durableUser.username,
+                role: durableUser.role,
+                avatarUrl: durableUser.avatarUrl || undefined,
+                gender: durableUser.gender,
+                isProfileAvailable: true,
+              },
+            }
+          : {}),
+        text: msg.text,
+        createdAt: msg.createdAt,
+      });
+    }
   }
 
   if (durableUser) {

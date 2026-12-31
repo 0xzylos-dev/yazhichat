@@ -304,7 +304,7 @@ export function attachCommunityRoomHandlers(
         ack?.({ ok: false, error: 'Message cannot be empty' });
         return;
       }
-      if (text.length > 2000) {
+      if (user?.role !== 'OWNER' && text.length > 2000) {
         ack?.({ ok: false, error: 'Message exceeds 2000 characters' });
         return;
       }
