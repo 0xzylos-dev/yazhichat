@@ -153,7 +153,6 @@ const LANDING_PREVIEWS: LandingPreviewSlide[] = [
 type RegistrationAgeRange = AgeRange | 'UNDER_18';
 
 const REGISTRATION_AGE_RANGES: Array<[RegistrationAgeRange, string]> = [
-  ['UNDER_18', 'Below 18'],
   ['18-24', '18-24'],
   ['25-34', '25-34'],
   ['35-44', '35-44'],
@@ -551,7 +550,7 @@ export function AuthGate({ onAuthenticated, apiOnline }: AuthGateProps) {
       <div className="auth-demographic-fields">
         <div className="field-group">
           <label className="field-label" htmlFor={`${prefix}-age-range`}>
-            Age range
+            Age range (18+ only)
           </label>
           <ThemedSelect
             id={`${prefix}-age-range`}

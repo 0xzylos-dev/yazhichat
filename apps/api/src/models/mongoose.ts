@@ -867,7 +867,13 @@ const GameSessionSchema = new Schema(
     _id: { type: String, required: true },
     gameType: {
       type: String,
-      enum: ['tic-tac-toe', 'bingo'],
+      enum: [
+        'tic-tac-toe',
+        'bingo',
+        'rps',
+        'connect-four',
+        'letter-clash',
+      ],
       required: true,
     },
     bingoSize: { type: Number, enum: [5, 8] },

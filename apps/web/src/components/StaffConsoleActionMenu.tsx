@@ -88,12 +88,6 @@ export function StaffConsoleActionMenu({
     },
     { id: 'rename', label: 'Rename', icon: <Pencil />, show: canEditIdentity },
     {
-      id: 'underage',
-      label: 'Underage Blocks',
-      icon: <ShieldAlert />,
-      show: isOwner,
-    },
-    {
       id: 'deletion-requests',
       label: 'Delete Requests',
       icon: <Trash2 />,

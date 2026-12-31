@@ -14,7 +14,13 @@ import {
 const challengeLimiter = new SlidingWindowLimiter();
 const challengeSchema = z
   .object({
-    gameType: z.enum(['tic-tac-toe', 'bingo']),
+    gameType: z.enum([
+      'tic-tac-toe',
+      'bingo',
+      'rps',
+      'connect-four',
+      'letter-clash',
+    ]),
     bingoSize: z.union([z.literal(5), z.literal(8)]).optional(),
     visibility: z.enum(['direct', 'open']),
     targetId: z.string().min(1).max(100).optional(),
@@ -28,7 +34,17 @@ const challengeSchema = z
     return targetIsValid && sizeIsValid;
   }, 'Choose a player or open the challenge to everyone');
 const leaderboardSchema = z.object({
-  game: z.enum(['overall', 'tic-tac-toe', 'bingo']).default('overall'),
+  game: z
+    .enum([
+      'overall',
+      'tic-tac-toe',
+      'bingo',
+      'rps',
+      'connect-four',
+      'letter-clash',
+      'emoji-trivia',
+    ])
+    .default('overall'),
   metric: z.enum(['wins', 'points']).default('wins'),
 });
 const moveSchema = z.object({
@@ -376,6 +392,30 @@ export function createGamesRouter(io: Server): Router {
       handleGameError(error, res);
     }
   });
+
+  router.post(
+    '/sessions/:id/resign',
+    async (req: AuthenticatedRequest, res) => {
+      const userId = requirePlayer(req, res);
+      if (!userId) return;
+      try {
+        const game = await gameRoomService.resignSession(
+          String(req.params.id),
+          userId,
+        );
+        for (const participantId of game.participants) {
+          io.to(`user:${participantId}`).emit('games:session_updated', {
+            gameId: game.id,
+          });
+        }
+        res.json({
+          game: await gameRoomService.getSession(game.id, userId),
+        });
+      } catch (error) {
+        handleGameError(error, res);
+      }
+    },
+  );
 
   return router;
 }

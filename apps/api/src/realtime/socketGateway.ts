@@ -32,6 +32,7 @@ import {
   attachCommunityRoomHandlers,
   handleCommunityRoomDisconnect,
 } from '../realtime/communityRoomSocket.js';
+import { attachPartyGamesSocket } from '../games/partyGames.js';
 import { processPublicMessageSend } from '../realtime/publicSend.js';
 import {
   dataStore,
@@ -253,6 +254,7 @@ export function attachSocketGateway(io: Server): void {
         socket.emit('staff-room:history', staffRoom.getMessages());
       }
     }
+    attachPartyGamesSocket(io, socket);
 
     const skipInitialHistory =
       socket.handshake.auth?.skipInitialHistory === true;

@@ -1489,3 +1489,478 @@
     box-sizing: border-box;
   }
 }
+
+/* ==========================================================================
+   Welcome / Community Rules Card (Dark Theme)
+   ========================================================================== */
+:root[data-theme='dark'] .welcome-rules-backdrop {
+  background: rgb(10 10 12 / 72%) !important;
+}
+
+:root[data-theme='dark'] .welcome-rules-panel {
+  background: var(--bg-surface) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-default) !important;
+  box-shadow: var(--shadow-lg) !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .welcome-rules-kicker {
+  color: var(--text-muted) !important;
+}
+
+:root[data-theme='dark'] .welcome-rules-header,
+:root[data-theme='dark'] .welcome-rules-header h2,
+:root[data-theme='dark'] .welcome-rules-greeting {
+  background: transparent !important;
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .welcome-rules-header p {
+  color: var(--text-secondary) !important;
+}
+
+:root[data-theme='dark'] .welcome-rules-list li {
+  background: var(--bg-surface-alt) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-secondary) !important;
+}
+
+:root[data-theme='dark'] .welcome-rules-list li strong {
+  color: var(--text-primary) !important;
+}
+
+:root[data-theme='dark'] .welcome-rules-footer {
+  background: transparent !important;
+  border-color: var(--border-subtle) !important;
+}
+
+:root[data-theme='dark'] .welcome-rules-close {
+  background: var(--bg-elevated) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--icon-primary) !important;
+}
+
+/* --------------------------------------------------------------------------
+ * Game Room cards & dark theme readability
+ * -------------------------------------------------------------------------- */
+:root[data-theme='dark'] .game-room-card,
+:root[data-theme='dark'] .game-room-card-tictactoe,
+:root[data-theme='dark'] .game-room-card-bingo {
+  background: #1c1f24 !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  box-shadow: none !important;
+  color: #f1f3f5 !important;
+}
+
+:root[data-theme='dark'] .game-room-card:hover,
+:root[data-theme='dark'] .game-room-card-tictactoe:hover,
+:root[data-theme='dark'] .game-room-card-bingo:hover {
+  background: #22262d !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+:root[data-theme='dark'] .game-room-card-copy h2,
+:root[data-theme='dark'] .game-room-card h2 {
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-card-copy p,
+:root[data-theme='dark'] .game-room-card p {
+  color: #a9b2c0 !important;
+}
+
+:root[data-theme='dark'] .game-room-card-icon {
+  background: #262b33 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  color: #e5e7eb !important;
+}
+
+:root[data-theme='dark'] .game-room-card-badge {
+  background: #2a303a !important;
+  color: #cbd5e1 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+:root[data-theme='dark'] .game-room-card-price {
+  color: #e5e7eb !important;
+}
+
+:root[data-theme='dark'] .game-room-card-price small {
+  color: #9ca3af !important;
+}
+
+:root[data-theme='dark'] .game-room-tictactoe-icon {
+  background: #1c1f24 !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-board-panel {
+  background: #1c1f24 !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  color: #f1f3f5 !important;
+}
+
+:root[data-theme='dark'] .game-room-panel-heading h2 {
+  color: #f3f4f6 !important;
+}
+
+/* Consistent subtle top-right glow on ALL game cards in dark mode */
+:root[data-theme='dark'] .game-room-card::before,
+:root[data-theme='dark'] .game-room-card-tictactoe::before,
+:root[data-theme='dark'] .game-room-card-bingo::before {
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.14), transparent 70%) !important;
+}
+
+/* Dark theme for the "Who's playing?" challenge / invite modal */
+:root[data-theme='dark'] .game-room-modal {
+  background: #1c1f24 !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  color: #f3f4f6 !important;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5) !important;
+}
+
+:root[data-theme='dark'] .game-room-modal-heading h2 {
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-modal-close {
+  color: #cbd5e1 !important;
+}
+
+:root[data-theme='dark'] .game-room-mode-tabs button,
+:root[data-theme='dark'] .game-room-directory-tabs button {
+  background: #242830 !important;
+  color: #b0b7c3 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+:root[data-theme='dark'] .game-room-mode-tabs button.is-selected,
+:root[data-theme='dark'] .game-room-directory-tabs button.is-selected {
+  background: #1f3d3b !important;
+  color: #5eead4 !important;
+  border-color: rgba(45, 212, 191, 0.35) !important;
+}
+
+:root[data-theme='dark'] .game-room-player-option {
+  background: transparent !important;
+  color: #e5e7eb !important;
+}
+
+:root[data-theme='dark'] .game-room-player-option:hover {
+  background: #262b33 !important;
+}
+
+:root[data-theme='dark'] .game-room-player-option.is-selected {
+  background: #1f3d3b !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-search {
+  background: #242830 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-search input {
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-list-empty {
+  color: #9ca3af !important;
+}
+
+/* Keep game challenge toast globally on top across all lounges */
+.game-challenge-toast {
+  z-index: 9999 !important;
+}
+
+/* --------------------------------------------------------------------------
+ * Game Room — Complete Matte Dark Theme Pass (header, ongoing, waiting, boards)
+ * -------------------------------------------------------------------------- */
+:root[data-theme='dark'] .game-room-scroll,
+:root[data-theme='dark'] .game-room-page {
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-title h1 {
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-title p {
+  color: #9ca3af !important;
+}
+
+:root[data-theme='dark'] .game-room-title-icon {
+  background: #242830 !important;
+  color: #5eead4 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+:root[data-theme='dark'] .game-room-game-select-trigger,
+:root[data-theme='dark'] .game-room-gold,
+:root[data-theme='dark'] .game-room-leaderboard-button,
+:root[data-theme='dark'] .game-room-back-button,
+:root[data-theme='dark'] .game-room-secondary-button {
+  background: #22262e !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #f1f3f5 !important;
+}
+
+:root[data-theme='dark'] .game-room-game-menu {
+  background: #1e2229 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.5) !important;
+}
+
+:root[data-theme='dark'] .game-room-game-menu button {
+  color: #e5e7eb !important;
+}
+
+:root[data-theme='dark'] .game-room-game-menu button:hover {
+  background: #2a303a !important;
+}
+
+:root[data-theme='dark'] .game-room-ongoing,
+:root[data-theme='dark'] .game-room-waiting-panel {
+  background: #1c1f24 !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-ongoing-match {
+  background: #232830 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-ongoing-match:hover {
+  background: #2b313c !important;
+}
+
+:root[data-theme='dark'] .game-room-ongoing-icon,
+:root[data-theme='dark'] .game-room-waiting-icon {
+  background: #2a303a !important;
+  color: #5eead4 !important;
+}
+
+:root[data-theme='dark'] .game-room-ongoing-copy small,
+:root[data-theme='dark'] .game-room-waiting-copy p,
+:root[data-theme='dark'] .game-room-bingo-hint {
+  color: #a9b2c0 !important;
+}
+
+:root[data-theme='dark'] .game-room-ongoing-state {
+  background: #1f3d3b !important;
+  color: #5eead4 !important;
+}
+
+:root[data-theme='dark'] .game-room-player {
+  background: #232830 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-cell,
+:root[data-theme='dark'] .game-room-bingo-cell {
+  background: #242933 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-cell:hover:not(:disabled),
+:root[data-theme='dark'] .game-room-bingo-cell:hover:not(:disabled) {
+  background: #2e3542 !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-cell.is-called {
+  background: #1f3d3b !important;
+  color: #5eead4 !important;
+  border-color: rgba(45, 212, 191, 0.4) !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-letters span {
+  background: #242933 !important;
+  color: #9ca3af !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-letters span.is-active {
+  background: #0d9488 !important;
+  color: #ffffff !important;
+}
+
+:root[data-theme='dark'] .game-challenge-toast {
+  background: #1e2229 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-challenge-toast-copy span {
+  color: #a9b2c0 !important;
+}
+
+/* Remaining Game Room surfaces & CSS variable override for matte dark */
+:root[data-theme='dark'] {
+  --surface-card: #1c1f24;
+}
+
+:root[data-theme='dark'] .game-room-result-message.is-win,
+:root[data-theme='dark'] .game-room-result-message.is-draw,
+:root[data-theme='dark'] .game-room-result-message.is-loss {
+  background: #1e2229 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-size-option {
+  background: #232830 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-size-option.is-selected {
+  background: #1f3d3b !important;
+  border-color: rgba(45, 212, 191, 0.4) !important;
+  color: #5eead4 !important;
+}
+
+:root[data-theme='dark'] .game-room-open-challenge,
+:root[data-theme='dark'] .game-room-bingo-turn,
+:root[data-theme='dark'] .game-room-bingo-player-board {
+  background: #22262e !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  color: #e5e7eb !important;
+}
+
+:root[data-theme='dark'] .game-room-card-tictactoe .game-room-card-icon,
+:root[data-theme='dark'] .game-room-card-bingo .game-room-card-icon,
+:root[data-theme='dark'] .game-room-card-bingo .game-room-card-badge,
+:root[data-theme='dark'] .game-room-card-bingo .game-room-coming-soon {
+  background: #262b33 !important;
+  color: #e5e7eb !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Remaining Game Room interactive & Bingo dark-mode overrides */
+:root[data-theme='dark'] .game-challenge-accept {
+  background: #1f3d3b !important;
+  color: #5eead4 !important;
+}
+
+:root[data-theme='dark'] .game-challenge-deny {
+  background: #2a303a !important;
+  color: #cbd5e1 !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-random {
+  background: #2b2416 !important;
+  border-color: #b48224 !important;
+  color: #fbbf24 !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-start-notice {
+  background: #2b2416 !important;
+  border-color: #b48224 !important;
+  color: #fbbf24 !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4) !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-size-option strong {
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-size-option small {
+  color: #9ca3af !important;
+}
+
+:root[data-theme='dark'] .game-room-bingo-size-option.is-selected small {
+  color: #5eead4 !important;
+}
+
+:root[data-theme='dark'] .game-room-player-option:hover,
+:root[data-theme='dark'] .game-room-player-option.is-selected {
+  background: #1f3d3b !important;
+  border-color: rgba(45, 212, 191, 0.35) !important;
+}
+
+:root[data-theme='dark'] .game-room-board-panel {
+  background: #1c1f24 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* Final Game Room dark-mode sweep (marks, coming-soon, hover states, borders) */
+:root[data-theme='dark'] .game-room-coming-soon {
+  background: #232830 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #cbd5e1 !important;
+}
+
+:root[data-theme='dark'] .game-room-card {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='dark'] .game-room-ongoing-match:hover:not(:disabled),
+:root[data-theme='dark'] .game-room-ongoing-match.is-open {
+  background: #2b313c !important;
+  border-color: rgba(45, 212, 191, 0.35) !important;
+}
+
+:root[data-theme='dark'] .game-room-mark-x {
+  background: #1f3d3b !important;
+  color: #5eead4 !important;
+}
+
+:root[data-theme='dark'] .game-room-mark-o {
+  background: #2f2640 !important;
+  color: #c4b5fd !important;
+}
+
+:root[data-theme='dark'] .game-room-game-menu button:hover,
+:root[data-theme='dark'] .game-room-game-menu button:focus-visible {
+  background: #2a303a !important;
+}
+
+:root[data-theme='dark'] .game-room-modal {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* --------------------------------------------------------------------------
+ * Leaderboards View — Matte Dark Theme
+ * -------------------------------------------------------------------------- */
+:root[data-theme='dark'] .leaderboards-heading,
+:root[data-theme='dark'] .leaderboard-rules-page,
+:root[data-theme='dark'] .leaderboard-top-three,
+:root[data-theme='dark'] .leaderboard-filter-pill {
+  background: #1c1f24 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .leaderboard-category-pill,
+:root[data-theme='dark'] .leaderboard-period-pill,
+:root[data-theme='dark'] .leaderboard-rules-toggle,
+:root[data-theme='dark'] .leaderboard-close,
+:root[data-theme='dark'] .leaderboard-rules-back {
+  background: #232830 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #cbd5e1 !important;
+}
+
+:root[data-theme='dark'] .leaderboard-category-pill.active,
+:root[data-theme='dark'] .leaderboard-period-pill.active {
+  background: #1f3d3b !important;
+  border-color: rgba(45, 212, 191, 0.4) !important;
+  color: #5eead4 !important;
+}
+
+:root[data-theme='dark'] .leaderboard-podium-member {
+  background: #22262e !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme='dark'] .leaderboard-rules-hint,
+:root[data-theme='dark'] .leaderboard-podium-place {
+  color: #a9b2c0 !important;
+}

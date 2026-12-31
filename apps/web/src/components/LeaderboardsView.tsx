@@ -8,13 +8,17 @@ import {
   Gift,
   Gamepad2,
   Grid2X2,
+  Grid3x3,
+  Hand,
   Heart,
+  HelpCircle,
   Info,
   MessageCircle,
   Sparkles,
   Star,
   Trophy,
   Ticket,
+  Type,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
@@ -126,7 +130,14 @@ interface LeaderboardRow {
   currentStreak?: number;
 }
 
-type GameLeaderboardCategory = 'overall' | 'tic-tac-toe' | 'bingo';
+type GameLeaderboardCategory =
+  | 'overall'
+  | 'tic-tac-toe'
+  | 'bingo'
+  | 'rps'
+  | 'connect-four'
+  | 'letter-clash'
+  | 'emoji-trivia';
 type LeaderboardViewCategory =
   LeaderboardCategory | Exclude<GameLeaderboardCategory, 'overall'>;
 type GameLeaderboardMetric = 'wins' | 'points';
@@ -154,6 +165,30 @@ const GAME_CATEGORIES: Array<{
     label: 'Bingo',
     metricLabel: 'Wins',
     icon: <Ticket size={14} />,
+  },
+  {
+    id: 'rps',
+    label: 'Rock Paper Scissors',
+    metricLabel: 'Wins',
+    icon: <Hand size={14} />,
+  },
+  {
+    id: 'connect-four',
+    label: 'Connect 4',
+    metricLabel: 'Wins',
+    icon: <Grid3x3 size={14} />,
+  },
+  {
+    id: 'letter-clash',
+    label: 'Letter Clash',
+    metricLabel: 'Wins',
+    icon: <Type size={14} />,
+  },
+  {
+    id: 'emoji-trivia',
+    label: 'Emoji Trivia',
+    metricLabel: 'Wins',
+    icon: <HelpCircle size={14} />,
   },
 ];
 

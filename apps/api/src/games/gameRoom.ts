@@ -6,7 +6,13 @@ import { dataStore, toPublicUser } from '../store/dataStore.js';
 export const GAME_ENTRY_FEE = 10;
 export const GAME_CHALLENGE_TTL_MS = 5 * 60_000;
 
-export type GameType = 'tic-tac-toe' | 'bingo';
+export type GameType =
+  | 'tic-tac-toe'
+  | 'bingo'
+  | 'rps'
+  | 'connect-four'
+  | 'letter-clash'
+  | 'emoji-trivia';
 export type BingoSize = 5 | 8;
 export type GameMetric = 'wins' | 'points';
 export type GameVisibility = 'direct' | 'open';
@@ -252,7 +258,12 @@ function toRecord(
   value: Record<string, unknown> & { _id: unknown },
 ): GameSessionRecord {
   const gameType: GameType =
-    value.gameType === 'bingo' ? 'bingo' : 'tic-tac-toe';
+    value.gameType === 'bingo' ||
+    value.gameType === 'rps' ||
+    value.gameType === 'connect-four' ||
+    value.gameType === 'letter-clash'
+      ? value.gameType
+      : 'tic-tac-toe';
   const rawBingoBoards = value.bingoBoards;
   const bingoBoards =
     rawBingoBoards &&
@@ -400,7 +411,7 @@ export class GameRoomService {
   ): Promise<{ challenge: GameChallengeView; gold: number }> {
     if (
       (gameType === 'bingo' && bingoSize !== 5 && bingoSize !== 8) ||
-      (gameType === 'tic-tac-toe' && bingoSize !== undefined)
+      (gameType !== 'bingo' && bingoSize !== undefined)
     ) {
       throw new GameRoomError('Choose a valid game and board size', 400);
     }
@@ -1627,7 +1638,12 @@ export class GameRoomService {
   }
 
   private recordResultInMemory(game: GameSessionRecord): void {
-    const prefix = game.gameType === 'tic-tac-toe' ? 'ticTacToe' : 'bingo';
+    const prefix =
+      game.gameType === 'tic-tac-toe'
+        ? 'ticTacToe'
+        : game.gameType === 'bingo'
+          ? 'bingo'
+          : null;
     for (const userId of game.participants) {
       const stats = this.stats.get(userId) ?? { ...EMPTY_STATS };
       const isDraw = game.result === 'draw';
@@ -1635,17 +1651,88 @@ export class GameRoomService {
       const points = isDraw ? 1 : isWinner ? 3 : 0;
       stats.overallGames += 1;
       stats.overallPoints += points;
-      stats[`${prefix}Games`] += 1;
-      stats[`${prefix}Points`] += points;
+      if (prefix) {
+        stats[`${prefix}Games`] += 1;
+        stats[`${prefix}Points`] += points;
+      }
       if (isDraw) {
         stats.overallDraws += 1;
-        stats[`${prefix}Draws`] += 1;
+        if (prefix) stats[`${prefix}Draws`] += 1;
       } else if (isWinner) {
         stats.overallWins += 1;
-        stats[`${prefix}Wins`] += 1;
+        if (prefix) stats[`${prefix}Wins`] += 1;
       }
       this.stats.set(userId, stats);
     }
+  }
+
+  async resignSession(
+    gameId: string,
+    userId: string,
+  ): Promise<GameSessionRecord> {
+    const now = new Date().toISOString();
+    if (this.isMongo()) {
+      return this.withMemoryLock(async () => {
+        const doc = await GameSessionModel.findOne({
+          _id: gameId,
+          participants: userId,
+          status: { $in: ['setting_up', 'active'] },
+        }).lean();
+        if (!doc) {
+          throw new GameRoomError('Active game not found', 404);
+        }
+        const current = toRecord(
+          doc as unknown as Record<string, unknown> & { _id: unknown },
+        );
+        const winnerId = current.participants.find((id) => id !== userId);
+        const updated = await GameSessionModel.findOneAndUpdate(
+          { _id: gameId, status: { $in: ['setting_up', 'active'] } },
+          {
+            $set: {
+              status: 'completed',
+              result: 'win',
+              ...(winnerId ? { winnerId } : {}),
+              updatedAt: now,
+            },
+            $inc: { version: 1 },
+          },
+          { new: true },
+        ).lean();
+        if (!updated) {
+          throw new GameRoomError('Game has already ended', 409);
+        }
+        await UserModel.updateMany(
+          { _id: { $in: current.participants }, activeGameId: gameId },
+          { $unset: { activeGameId: 1, gameFeeReservedId: 1 } },
+        );
+        return toRecord(
+          updated as unknown as Record<string, unknown> & { _id: unknown },
+        );
+      });
+    }
+
+    return this.withMemoryLock(async () => {
+      const current = this.sessions.get(gameId);
+      if (
+        !current ||
+        !current.participants.includes(userId) ||
+        (current.status !== 'setting_up' && current.status !== 'active')
+      ) {
+        throw new GameRoomError('Active game not found', 404);
+      }
+      const winnerId = current.participants.find((id) => id !== userId);
+      const updated: GameSessionRecord = {
+        ...current,
+        status: 'completed',
+        result: 'win',
+        ...(winnerId ? { winnerId } : {}),
+        updatedAt: now,
+        version: current.version + 1,
+      };
+      this.sessions.set(gameId, updated);
+      this.recordResultInMemory(updated);
+      return updated;
+    });
   }
 
   async getLeaderboard(
