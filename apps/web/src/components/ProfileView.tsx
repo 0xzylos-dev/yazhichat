@@ -1312,12 +1312,12 @@ export function ProfileView({
       onUserUpdated(response.user);
       onNotify('Profile music updated');
     } catch (error) {
-      onNotify(
+      const message =
         error instanceof Error
           ? error.message
-          : 'Could not upload profile music',
-        'error',
-      );
+          : 'Could not upload profile music';
+      setDirectUrlError(message);
+      onNotify(message, 'error');
     } finally {
       setSaving(false);
     }

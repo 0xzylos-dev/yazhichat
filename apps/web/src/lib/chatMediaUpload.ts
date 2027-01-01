@@ -223,15 +223,19 @@ export async function uploadUserMediaWithPresign<T>(options: {
     },
   );
   if (presign.mode === 'r2') {
-    await putFileToPresignedR2(presign.uploadUrl, options.file);
-    return apiRequest<T>('/api/users/me/media/commit', {
-      method: 'POST',
-      token: options.token,
-      body: {
-        commitToken: presign.commitToken,
-        ...options.commitBody,
-      },
-    });
+    try {
+      await putFileToPresignedR2(presign.uploadUrl, options.file);
+      return await apiRequest<T>('/api/users/me/media/commit', {
+        method: 'POST',
+        token: options.token,
+        body: {
+          commitToken: presign.commitToken,
+          ...options.commitBody,
+        },
+      });
+    } catch {
+      // Fall back to server upload when direct R2 PUT fails (e.g. CORS/network)
+    }
   }
   return apiUpload<T>(
     options.fallbackPath,
