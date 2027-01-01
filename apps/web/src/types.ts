@@ -108,6 +108,7 @@ export interface CommunityFeedReaction {
   username?: string;
   role?: Role;
   avatarUrl?: string;
+  avatarCrop?: AvatarCrop;
   reaction: CommunityReactionType;
   createdAt?: string;
 }
@@ -118,6 +119,7 @@ export interface CommunityFeedComment {
   username: string;
   role: Role;
   avatarUrl?: string;
+  avatarCrop?: AvatarCrop;
   content: string;
   createdAt: string;
 }
@@ -130,6 +132,7 @@ export interface CommunityFeedPost {
   authorRole: Role;
   isOfficial?: boolean;
   authorAvatarUrl?: string;
+  authorAvatarCrop?: AvatarCrop;
   authorGender?: GenderIdentity;
   title?: string;
   content: string;
@@ -969,6 +972,7 @@ export interface ReportProfile {
   username: string;
   role: Role;
   avatarUrl?: string;
+  avatarCrop?: AvatarCrop;
   gender?: GenderIdentity;
   isProfileAvailable: boolean;
 }

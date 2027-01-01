@@ -136,6 +136,7 @@ function CommunityFeedReactionPanel({
                   name={reaction.username ?? ''}
                   size={26}
                   role={reaction.role}
+                  crop={reaction.avatarCrop}
                 />
                 <span>{reaction.username}</span>
               </button>
@@ -149,6 +150,7 @@ function CommunityFeedReactionPanel({
                   name={reaction.username ?? ''}
                   size={26}
                   role={reaction.role}
+                  crop={reaction.avatarCrop}
                 />
                 <span>{reaction.username}</span>
               </span>
@@ -335,6 +337,7 @@ function CommunityFeedPostCard({
           size={38}
           role={post.authorRole}
           gender={post.authorGender}
+          crop={post.authorAvatarCrop}
         />
       )}
       <span className="community-feed-post-author-info">
@@ -557,6 +560,7 @@ function CommunityFeedPostCard({
                                     name={item.username}
                                     size={26}
                                     role={item.role}
+                                    crop={item.avatarCrop}
                                   />
                                   <span>{item.username}</span>
                                 </button>

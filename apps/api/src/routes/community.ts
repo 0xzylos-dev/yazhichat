@@ -89,32 +89,38 @@ function getCommunityAuthorProfile(post: CommunityFeedPost) {
     username: author.username,
     role: author.role,
     avatarUrl: author.avatarUrl || undefined,
+    avatarCrop: author.avatarCrop,
     gender: author.gender,
     isProfileAvailable: true,
   } satisfies ReportProfile;
 }
 
 function presentCommunityFeedPost(post: CommunityFeedPost, viewerId: string) {
-  const reactions = post.reactions.map((reaction) => ({
-    ...reaction,
-    avatarUrl:
-      reaction.avatarUrl ??
-      dataStore.getUserById(reaction.userId)?.avatarUrl ??
-      undefined,
-  }));
-  const comments = post.comments.map((comment) => ({
-    ...comment,
-    avatarUrl:
-      comment.avatarUrl ??
-      dataStore.getUserById(comment.userId)?.avatarUrl ??
-      undefined,
-  }));
+  const reactions = post.reactions.map((reaction) => {
+    const live = dataStore.getUserById(reaction.userId);
+    return {
+      ...reaction,
+      avatarUrl: live?.avatarUrl ?? reaction.avatarUrl ?? undefined,
+      avatarCrop: live?.avatarCrop ?? reaction.avatarCrop,
+    };
+  });
+  const comments = post.comments.map((comment) => {
+    const live = dataStore.getUserById(comment.userId);
+    return {
+      ...comment,
+      avatarUrl: live?.avatarUrl ?? comment.avatarUrl ?? undefined,
+      avatarCrop: live?.avatarCrop ?? comment.avatarCrop,
+    };
+  });
   const reactionCounts = Object.fromEntries(
     NEWS_REACTION_TYPES.map((reaction) => [
       reaction,
       post.reactions.filter((item) => item.reaction === reaction).length,
     ]),
   ) as Record<CommunityReactionType, number>;
+  const liveAuthor = post.isOfficial
+    ? undefined
+    : dataStore.getUserById(post.authorId);
 
   return {
     ...post,
@@ -124,7 +130,8 @@ function presentCommunityFeedPost(post: CommunityFeedPost, viewerId: string) {
     authorGender: post.isOfficial ? undefined : post.authorGender,
     authorAvatarUrl: post.isOfficial
       ? undefined
-      : (dataStore.getUserById(post.authorId)?.avatarUrl ?? undefined),
+      : (liveAuthor?.avatarUrl ?? undefined),
+    authorAvatarCrop: post.isOfficial ? undefined : liveAuthor?.avatarCrop,
     reactionCounts,
     viewerReaction:
       post.reactions.find((item) => item.userId === viewerId)?.reaction ?? null,
@@ -530,6 +537,7 @@ export function createCommunityRouter(io?: Server): Router {
           username: req.auth!.username,
           role: req.auth!.role,
           avatarUrl: dataStore.getUserById(req.auth!.sub)?.avatarUrl,
+          avatarCrop: dataStore.getUserById(req.auth!.sub)?.avatarCrop,
         },
       );
       if (!post) {
@@ -601,6 +609,7 @@ export function createCommunityRouter(io?: Server): Router {
           username: req.auth!.username,
           role: req.auth!.role,
           avatarUrl: dataStore.getUserById(req.auth!.sub)?.avatarUrl,
+          avatarCrop: dataStore.getUserById(req.auth!.sub)?.avatarCrop,
         },
         parsed.data.content,
       );

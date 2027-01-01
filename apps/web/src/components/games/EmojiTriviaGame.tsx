@@ -399,6 +399,7 @@ export function EmojiTriviaGame({
                       src={u.avatarUrl}
                       name={u.username}
                       role={u.role}
+                      crop={u.avatarCrop}
                       size={34}
                     />
                     <span>{u.username}</span>
@@ -471,6 +472,7 @@ export function EmojiTriviaGame({
                 src={session.user.avatarUrl}
                 name={session.user.username}
                 role={session.user.role}
+                crop={session.user.avatarCrop}
                 size={34}
               />
               <span>{session.user.username} (Host)</span>
@@ -482,6 +484,7 @@ export function EmojiTriviaGame({
                   src={user.avatarUrl}
                   name={user.username}
                   role={user.role}
+                  crop={user.avatarCrop}
                   size={34}
                 />
                 <span>{user.username}</span>

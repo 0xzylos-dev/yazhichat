@@ -286,6 +286,7 @@ export function createGamesRouter(io: Server): Router {
             id: challenger.id,
             username: challenger.username,
             avatarUrl: challenger.avatarUrl,
+            avatarCrop: challenger.avatarCrop,
             role: challenger.role,
           },
         };

@@ -4162,6 +4162,7 @@ export class DataStore {
       username: string;
       role: CommunityFeedReaction['role'];
       avatarUrl?: CommunityFeedReaction['avatarUrl'];
+      avatarCrop?: CommunityFeedReaction['avatarCrop'];
     },
   ): Promise<CommunityFeedPost | undefined> {
     const post = this.getCommunityFeedPostById(feed, postId);
@@ -4200,6 +4201,7 @@ export class DataStore {
       username: string;
       role: CommunityFeedComment['role'];
       avatarUrl?: CommunityFeedComment['avatarUrl'];
+      avatarCrop?: CommunityFeedComment['avatarCrop'];
     },
     content: string,
   ): Promise<CommunityFeedPost | undefined> {

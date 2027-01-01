@@ -566,6 +566,18 @@ export function ProfileView({
   const [bgmUrlInput, setBgmUrlInput] = useState('');
   const [directUrlError, setDirectUrlError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [optimisticPrefs, setOptimisticPrefs] =
+    useState<UserPreferences | null>(null);
+  const pendingPrefsRef = useRef<UserPreferences | null>(null);
+  const prefsQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const prefsMutationVersionRef = useRef(0);
+  const privacyDraftRef = useRef<Record<
+    keyof typeof PROFILE_PRIVACY_DEFAULTS,
+    boolean
+  > | null>(null);
+  const privacyQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const privacyMutationVersionRef = useRef(0);
+  const childSafetyMutationVersionRef = useRef(0);
 
   const isOwn = targetUserId === session.user.id;
   const isOwnGuest = isOwn && session.isGuest;
@@ -656,46 +668,37 @@ export function ProfileView({
   if (canWarnProfile) {
     profileModerationOptions.push({ value: 'warn', label: 'Warn' });
   }
-  const currentPreferences = useMemo<UserPreferences>(() => ({
-    soundEnabled: true,
-    mentionAlerts: true,
-    autoPlayProfileBgm: false,
-    compactChat: false,
-    showGiftsOnProfile: true,
-    privateChatEnabled: true,
-    memberTextColors: true,
-    friendRequestsEnabled: true,
-    loginMethod: 'USERNAME_OR_EMAIL',
-    ...session.preferences,
-    chatSounds:
-      session.preferences?.chatSounds ??
-      session.preferences?.soundEnabled ??
-      true,
-    privateSounds:
-      session.preferences?.privateSounds ??
-      session.preferences?.soundEnabled ??
-      true,
-    notificationSounds:
-      session.preferences?.notificationSounds ??
-      session.preferences?.soundEnabled ??
-      true,
-    usernameSounds:
-      session.preferences?.usernameSounds ??
-      session.preferences?.mentionAlerts ??
-      true,
-    callSounds:
-      session.preferences?.callSounds ??
-      session.preferences?.soundEnabled ??
-      true,
-    mainLoungeReplySounds:
-      session.preferences?.mainLoungeReplySounds ??
-      session.preferences?.soundEnabled ??
-      true,
-    loungeUsernameColor: session.preferences?.loungeUsernameColor ?? '#182b43',
-    loungeUsernameFont: session.preferences?.loungeUsernameFont ?? 'default',
-    loungeMessageColor: session.preferences?.loungeMessageColor ?? '#182b43',
-    loungeMessageFont: session.preferences?.loungeMessageFont ?? 'default',
-  }), [session.preferences]);
+  const currentPreferences = useMemo<UserPreferences>(() => {
+    const basePrefs = optimisticPrefs ?? session.preferences;
+    return {
+      soundEnabled: true,
+      mentionAlerts: true,
+      autoPlayProfileBgm: false,
+      compactChat: false,
+      showGiftsOnProfile: true,
+      privateChatEnabled: true,
+      memberTextColors: true,
+      friendRequestsEnabled: true,
+      loginMethod: 'USERNAME_OR_EMAIL',
+      ...basePrefs,
+      chatSounds:
+        basePrefs?.chatSounds ?? basePrefs?.soundEnabled ?? true,
+      privateSounds:
+        basePrefs?.privateSounds ?? basePrefs?.soundEnabled ?? true,
+      notificationSounds:
+        basePrefs?.notificationSounds ?? basePrefs?.soundEnabled ?? true,
+      usernameSounds:
+        basePrefs?.usernameSounds ?? basePrefs?.mentionAlerts ?? true,
+      callSounds:
+        basePrefs?.callSounds ?? basePrefs?.soundEnabled ?? true,
+      mainLoungeReplySounds:
+        basePrefs?.mainLoungeReplySounds ?? basePrefs?.soundEnabled ?? true,
+      loungeUsernameColor: basePrefs?.loungeUsernameColor ?? '#182b43',
+      loungeUsernameFont: basePrefs?.loungeUsernameFont ?? 'default',
+      loungeMessageColor: basePrefs?.loungeMessageColor ?? '#182b43',
+      loungeMessageFont: basePrefs?.loungeMessageFont ?? 'default',
+    };
+  }, [optimisticPrefs, session.preferences]);
 
   useEffect(() => {
     if (!profile?.deletionScheduledAt) return;
@@ -1389,31 +1392,62 @@ export function ProfileView({
   }
 
   async function updatePreferences(
-    nextPrefs: UserPreferences,
+    patch: Partial<UserPreferences>,
   ): Promise<boolean> {
-    try {
-      const res = await apiRequest<{
-        user: PublicUserSummary;
-        preferences: UserPreferences;
-      }>('/api/users/me/profile', {
-        method: 'PATCH',
-        token: session.token,
-        body: { preferences: nextPrefs },
-      });
-      onUserUpdated(res.user, res.preferences);
-      if (res.user.id === profile?.id) setProfile(res.user);
-      if (!nextPrefs.autoPlayProfileBgm) {
-        stopBgmPlayback();
-        setBgmPlaying(false);
-      }
-      return true;
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Could not update preference',
-        'error',
-      );
-      return false;
+    const version = ++prefsMutationVersionRef.current;
+    const base = pendingPrefsRef.current ?? currentPreferences;
+    const optimisticNext: UserPreferences = {
+      ...base,
+      ...patch,
+    };
+    pendingPrefsRef.current = optimisticNext;
+    setOptimisticPrefs(optimisticNext);
+
+    if (patch.autoPlayProfileBgm === false) {
+      stopBgmPlayback();
+      setBgmPlaying(false);
     }
+
+    let ok = false;
+    const task = async () => {
+      try {
+        const res = await apiRequest<{
+          user: PublicUserSummary;
+          preferences: UserPreferences;
+        }>('/api/users/me/profile', {
+          method: 'PATCH',
+          token: session.token,
+          body: { preferences: patch },
+        });
+        ok = true;
+        if (version === prefsMutationVersionRef.current) {
+          pendingPrefsRef.current = null;
+          setOptimisticPrefs(null);
+          onUserUpdated(res.user, res.preferences);
+          if (res.user.id === profile?.id) {
+            setProfile((prev) =>
+              prev && privacyDraftRef.current
+                ? { ...res.user, profilePrivacy: privacyDraftRef.current }
+                : res.user,
+            );
+          }
+        }
+      } catch (err) {
+        if (version === prefsMutationVersionRef.current) {
+          pendingPrefsRef.current = null;
+          setOptimisticPrefs(null);
+        }
+        onNotify(
+          err instanceof Error ? err.message : 'Could not update preference',
+          'error',
+        );
+      }
+    };
+
+    const run = prefsQueueRef.current.then(task, task);
+    prefsQueueRef.current = run;
+    await run;
+    return ok;
   }
 
   useEffect(() => {
@@ -1473,7 +1507,6 @@ export function ProfileView({
     setSaving(true);
     try {
       const saved = await updatePreferences({
-        ...currentPreferences,
         loungeUsernameColor: chatDisplayDraft.usernameColor,
         loungeUsernameFont: chatDisplayDraft.usernameFont,
         loungeUsernameAppearance: chatDisplayDraft.usernameAppearance,
@@ -1496,47 +1529,64 @@ export function ProfileView({
     }
   }
 
-  async function togglePreference(key: BooleanPreferenceKey) {
-    await updatePreferences({
-      ...currentPreferences,
-      [key]: !currentPreferences[key],
-    });
+  function togglePreference(key: BooleanPreferenceKey) {
+    const base = pendingPrefsRef.current ?? currentPreferences;
+    void updatePreferences({ [key]: !base[key] });
   }
 
   async function updateProfilePrivacy(
     key: keyof typeof PROFILE_PRIVACY_DEFAULTS,
     value: boolean,
   ) {
-    const previousProfile = profile;
-    const current = {
+    const version = ++privacyMutationVersionRef.current;
+    const basePrivacy = privacyDraftRef.current ?? {
       ...PROFILE_PRIVACY_DEFAULTS,
       ...profile?.profilePrivacy,
     };
-    const nextPrivacy = { ...current, [key]: value };
+    const nextPrivacy = { ...basePrivacy, [key]: value };
+    privacyDraftRef.current = nextPrivacy;
     setProfile((prev) =>
       prev ? { ...prev, profilePrivacy: nextPrivacy } : prev,
     );
-    try {
-      const response = await apiRequest<{
-        user: PublicUserSummary;
-        preferences: UserPreferences;
-      }>('/api/users/me/profile', {
-        method: 'PATCH',
-        token: session.token,
-        body: { profilePrivacy: nextPrivacy },
-      });
-      setProfile(response.user);
-      onUserUpdated(response.user, response.preferences);
-    } catch (error) {
-      setProfile(previousProfile);
-      onNotify(
-        error instanceof Error ? error.message : 'Could not update privacy',
-        'error',
-      );
-    }
+
+    const task = async () => {
+      try {
+        const response = await apiRequest<{
+          user: PublicUserSummary;
+          preferences: UserPreferences;
+        }>('/api/users/me/profile', {
+          method: 'PATCH',
+          token: session.token,
+          body: { profilePrivacy: { [key]: value } },
+        });
+        if (version === privacyMutationVersionRef.current) {
+          privacyDraftRef.current = null;
+          setProfile(response.user);
+          if (!pendingPrefsRef.current) {
+            onUserUpdated(response.user, response.preferences);
+          }
+        }
+      } catch (error) {
+        if (version === privacyMutationVersionRef.current) {
+          privacyDraftRef.current = null;
+          setProfile((prev) =>
+            prev ? { ...prev, profilePrivacy: basePrivacy } : prev,
+          );
+        }
+        onNotify(
+          error instanceof Error ? error.message : 'Could not update privacy',
+          'error',
+        );
+      }
+    };
+
+    const run = privacyQueueRef.current.then(task, task);
+    privacyQueueRef.current = run;
+    await run;
   }
 
   async function updateChildSafety(value: boolean) {
+    const version = ++childSafetyMutationVersionRef.current;
     const previousValue = childSafetyEnabled;
     setChildSafetyEnabled(value);
     try {
@@ -1548,10 +1598,25 @@ export function ProfileView({
         token: session.token,
         body: { childSafety: { privateMessagesFromFriendsOnly: value } },
       });
-      onUserUpdated(response.user, response.preferences);
-      onNotify('Child safety settings updated');
+      if (version === childSafetyMutationVersionRef.current) {
+        setProfile((prev) =>
+          prev
+            ? {
+                ...response.user,
+                profilePrivacy:
+                  privacyDraftRef.current ?? response.user.profilePrivacy,
+              }
+            : prev,
+        );
+        if (!pendingPrefsRef.current) {
+          onUserUpdated(response.user, response.preferences);
+        }
+        onNotify('Child safety settings updated');
+      }
     } catch (error) {
-      setChildSafetyEnabled(previousValue);
+      if (version === childSafetyMutationVersionRef.current) {
+        setChildSafetyEnabled(previousValue);
+      }
       onNotify(
         error instanceof Error
           ? error.message
@@ -3591,6 +3656,7 @@ export function ProfileView({
                   accentColor={profile.accentColor}
                   role={profile.role}
                   gender={profile.gender}
+                  crop={profile.avatarCrop}
                 />
                 <div>
                   <h3 id="profile-moderation-title">
@@ -3866,6 +3932,7 @@ export function ProfileView({
                       accentColor={selectedGiftRecipient.accentColor}
                       role={selectedGiftRecipient.role}
                       gender={selectedGiftRecipient.gender}
+                      crop={selectedGiftRecipient.avatarCrop}
                     />
                     <span>
                       <strong>{selectedGiftRecipient.username}</strong>
@@ -3916,6 +3983,7 @@ export function ProfileView({
                             accentColor={recipient.accentColor}
                             role={recipient.role}
                             gender={recipient.gender}
+                            crop={recipient.avatarCrop}
                           />
                           <span>
                             <strong>{recipient.username}</strong>
@@ -4124,6 +4192,7 @@ export function ProfileView({
                             accentColor={recipient.accentColor}
                             role={recipient.role}
                             gender={recipient.gender}
+                            crop={recipient.avatarCrop}
                           />
                           <span>
                             <strong>{recipient.username}</strong>
@@ -4149,6 +4218,7 @@ export function ProfileView({
                     accentColor={selectedGoldRecipient.accentColor}
                     role={selectedGoldRecipient.role}
                     gender={selectedGoldRecipient.gender}
+                    crop={selectedGoldRecipient.avatarCrop}
                   />
                   <span>
                     <strong>{selectedGoldRecipient.username}</strong>
@@ -4572,7 +4642,7 @@ export function ProfileView({
                     }
                   />
                   <label className="field-label" htmlFor="avatar-crop-x">
-                    Horizontal position
+                    Horizontal position · {Math.round(avatarCrop.x * 100)}%
                   </label>
                   <input
                     id="avatar-crop-x"
@@ -4589,7 +4659,7 @@ export function ProfileView({
                     }
                   />
                   <label className="field-label" htmlFor="avatar-crop-y">
-                    Vertical position
+                    Vertical position · {Math.round(avatarCrop.y * 100)}%
                   </label>
                   <input
                     id="avatar-crop-y"
@@ -5021,10 +5091,7 @@ export function ProfileView({
                             'USERNAME_OR_EMAIL') === value
                         }
                         onChange={() =>
-                          void updatePreferences({
-                            ...currentPreferences,
-                            loginMethod: value,
-                          })
+                          void updatePreferences({ loginMethod: value })
                         }
                       />
                       <span>{label}</span>
@@ -5199,6 +5266,7 @@ export function ProfileView({
                         accentColor={user.accentColor}
                         role={user.role}
                         gender={user.gender}
+                        crop={user.avatarCrop}
                       />
                       <span>
                         <strong>{user.username}</strong>
@@ -5233,6 +5301,7 @@ export function ProfileView({
                         accentColor={user.accentColor}
                         role={user.role}
                         gender={user.gender}
+                        crop={user.avatarCrop}
                       />
                       <span>
                         <strong>{user.username}</strong>
@@ -5259,6 +5328,7 @@ export function ProfileView({
                       accentColor={friend.accentColor}
                       role={friend.role}
                       gender={friend.gender}
+                      crop={friend.avatarCrop}
                     />
                     <span>
                       <strong>{friend.username}</strong>
@@ -5321,6 +5391,7 @@ export function ProfileView({
                       accentColor={user.accentColor}
                       role={user.role}
                       gender={user.gender}
+                      crop={user.avatarCrop}
                     />
                     <span>
                       <strong>{user.username}</strong>
@@ -5353,6 +5424,7 @@ export function ProfileView({
                         accentColor={user.accentColor}
                         role={user.role}
                         gender={user.gender}
+                        crop={user.avatarCrop}
                       />
                       <span>
                         <strong>{user.username}</strong>

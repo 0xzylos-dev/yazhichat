@@ -1715,6 +1715,7 @@ export function StaffConsoleView({
                           size={38}
                           role={user.role}
                           gender={user.gender}
+                          crop={user.avatarCrop}
                         />
                         <div className="staff-identity-user-copy">
                           {isEditing ? (
@@ -2019,6 +2020,7 @@ export function StaffConsoleView({
                       size={34}
                       role={u.role}
                       gender={u.gender}
+                      crop={u.avatarCrop}
                     />
                     <div className="staff-restriction-details">
                       <div className="staff-restriction-meta">
@@ -2471,6 +2473,7 @@ export function StaffConsoleView({
                                   size={32}
                                   role={u.role}
                                   gender={u.gender}
+                                  crop={u.avatarCrop}
                                 />
                                 <div className="staff-users-user-copy">
                                   <div className="staff-users-name">

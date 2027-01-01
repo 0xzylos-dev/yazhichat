@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import {
   Crown,
   Disc3,
@@ -165,6 +165,31 @@ export function UserAvatar({
   );
 }
 
+export function getAvatarCropStyle(crop?: AvatarCrop): CSSProperties | undefined {
+  if (!crop) return undefined;
+  const x = Number.isFinite(crop.x) ? Math.max(-1, Math.min(1, crop.x)) : 0;
+  const y = Number.isFinite(crop.y) ? Math.max(-1, Math.min(1, crop.y)) : 0;
+  const zoom = Number.isFinite(crop.zoom)
+    ? Math.max(1, Math.min(3, crop.zoom))
+    : 1;
+  if (x === 0 && y === 0 && zoom === 1) return undefined;
+
+  // Ensure horizontal/vertical adjustment works smoothly even when zoom === 1
+  // without exposing blank gaps around the avatar frame.
+  const panMagnitude = Math.max(Math.abs(x), Math.abs(y));
+  const effectiveZoom = Math.max(zoom, 1 + panMagnitude * 0.6);
+  const maxOffsetPercent = (effectiveZoom - 1) * 50;
+  const translateX = x * maxOffsetPercent;
+  const translateY = y * maxOffsetPercent;
+
+  return {
+    objectFit: 'cover',
+    objectPosition: 'center',
+    transform: `translate(${translateX}%, ${translateY}%) scale(${effectiveZoom})`,
+    transformOrigin: 'center',
+  };
+}
+
 function AvatarImage({
   src,
   name,
@@ -189,15 +214,7 @@ function AvatarImage({
       loading="lazy"
       decoding="async"
       onError={() => setFailed(true)}
-      style={
-        crop
-          ? {
-              objectPosition: `${50 + crop.x * 50}% ${50 + crop.y * 50}%`,
-              transform: `translate(${crop.x * Math.max(crop.zoom - 1, 0) * 50}%, ${crop.y * Math.max(crop.zoom - 1, 0) * 50}%) scale(${crop.zoom})`,
-              transformOrigin: 'center',
-            }
-          : undefined
-      }
+      style={getAvatarCropStyle(crop)}
     />
   );
 }

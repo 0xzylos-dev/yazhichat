@@ -19,6 +19,7 @@ export function ProfileAvatarLink({
       size={size}
       role={profile.role}
       gender={profile.gender}
+      crop={profile.avatarCrop}
     />
   );
 

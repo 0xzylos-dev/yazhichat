@@ -62,7 +62,10 @@ export interface GameChallengeView {
   targetId?: string;
   expiresAt: string;
   createdAt: string;
-  challenger: Pick<PublicUserSummary, 'id' | 'username' | 'avatarUrl' | 'role'>;
+  challenger: Pick<
+    PublicUserSummary,
+    'id' | 'username' | 'avatarUrl' | 'avatarCrop' | 'role'
+  >;
 }
 
 export interface GameSessionView {
@@ -84,7 +87,10 @@ export interface GameSessionView {
   moveCount: number;
   expiresAt: string;
   players: Array<
-    Pick<PublicUserSummary, 'id' | 'username' | 'avatarUrl' | 'role'>
+    Pick<
+      PublicUserSummary,
+      'id' | 'username' | 'avatarUrl' | 'avatarCrop' | 'role'
+    >
   >;
   viewerMark: 'X' | 'O';
 }
@@ -216,6 +222,7 @@ function compactProfile(userId: string) {
     id: summary.id,
     username: summary.username,
     avatarUrl: summary.avatarUrl,
+    avatarCrop: summary.avatarCrop,
     role: summary.role,
   };
 }

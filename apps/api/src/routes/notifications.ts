@@ -29,6 +29,13 @@ const userNotificationSchema = z
             'GUEST',
           ]),
           avatarUrl: z.string().max(2048).optional(),
+          avatarCrop: z
+            .object({
+              x: z.number().min(-1).max(1),
+              y: z.number().min(-1).max(1),
+              zoom: z.number().min(1).max(3),
+            })
+            .optional(),
           gender: z
             .enum([
               'WOMAN',

@@ -111,7 +111,10 @@ interface ChallengeView {
   targetId?: string;
   expiresAt: string;
   createdAt: string;
-  challenger: Pick<PublicUserSummary, 'id' | 'username' | 'avatarUrl' | 'role'>;
+  challenger: Pick<
+    PublicUserSummary,
+    'id' | 'username' | 'avatarUrl' | 'avatarCrop' | 'role'
+  >;
 }
 
 interface MyGame {
@@ -146,7 +149,10 @@ interface GameSessionView {
   moveCount: number;
   expiresAt: string;
   players: Array<
-    Pick<PublicUserSummary, 'id' | 'username' | 'avatarUrl' | 'role'>
+    Pick<
+      PublicUserSummary,
+      'id' | 'username' | 'avatarUrl' | 'avatarCrop' | 'role'
+    >
   >;
   viewerMark: 'X' | 'O';
 }
@@ -259,6 +265,7 @@ export function GameChallengePrompt({
         src={challenge.challenger.avatarUrl}
         name={challenge.challenger.username}
         role={challenge.challenger.role}
+        crop={challenge.challenger.avatarCrop}
         size={42}
       />
       <div className="game-challenge-toast-copy">
@@ -1310,6 +1317,7 @@ export function GameRoomPage({
                       src={player.avatarUrl}
                       name={player.username}
                       role={player.role}
+                      crop={player.avatarCrop}
                       size={38}
                     />
                     <span>
@@ -1759,6 +1767,7 @@ export function GameRoomPage({
                               src={user.avatarUrl}
                               name={user.username}
                               role={user.role}
+                              crop={user.avatarCrop}
                               size={35}
                             />
                             <span>{displayName(user)}</span>

@@ -354,6 +354,7 @@ export function StaffApplicationsInbox({
                   size={48}
                   role={application.applicant?.role}
                   gender={application.applicant?.gender}
+                  crop={application.applicant?.avatarCrop}
                 />
               </button>
               <div className="staff-application-details">

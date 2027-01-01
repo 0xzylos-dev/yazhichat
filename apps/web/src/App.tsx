@@ -1477,6 +1477,7 @@ export function App() {
             username: user.username,
             role: user.role,
             avatarUrl: user.avatarUrl || undefined,
+            avatarCrop: user.avatarCrop,
             gender: user.gender,
             isProfileAvailable: true,
           },
@@ -3510,6 +3511,7 @@ export function App() {
           ? {
               ...message,
               senderAvatarUrl: updatedUser.avatarUrl,
+              senderAvatarCrop: updatedUser.avatarCrop,
               senderRole: updatedUser.role,
               senderGender: updatedUser.gender,
             }
@@ -3525,6 +3527,7 @@ export function App() {
           ? {
               ...user,
               avatarUrl: updatedUser.avatarUrl,
+              avatarCrop: updatedUser.avatarCrop,
               role: updatedUser.role,
               gender: updatedUser.gender,
               chatDisplay: updatedUser.chatDisplay,
@@ -4510,6 +4513,7 @@ export function App() {
                   name={session.user.username}
                   size={32}
                   accentColor={session.user.accentColor}
+                  crop={session.user.avatarCrop}
                 />
               </button>
               {accountMenuOpen && (
@@ -5380,6 +5384,7 @@ export function App() {
                             size={34}
                             role={user.role}
                             gender={user.gender}
+                            crop={user.avatarCrop}
                           />
                           <span className="topbar-friend-request-identity">
                             <strong>{user.username}</strong>
@@ -5439,6 +5444,7 @@ export function App() {
                             size={34}
                             role={user.role}
                             gender={user.gender}
+                            crop={user.avatarCrop}
                           />
                           <span className="topbar-friend-request-identity">
                             <strong>{user.username}</strong>

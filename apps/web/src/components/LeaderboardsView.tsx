@@ -474,6 +474,7 @@ export function LeaderboardsView({
                         src={row.user.avatarUrl}
                         name={row.user.username}
                         size={row.rank === 1 ? 78 : 60}
+                        crop={row.user.avatarCrop}
                       />
                       <span className="leaderboard-podium-rank">
                         {row.rank}
@@ -568,6 +569,7 @@ export function LeaderboardsView({
                               size={26}
                               role={row.user.role}
                               gender={row.user.gender}
+                              crop={row.user.avatarCrop}
                             />
                             <div className="leaderboard-table-identity">
                               <div className="leaderboard-table-name">

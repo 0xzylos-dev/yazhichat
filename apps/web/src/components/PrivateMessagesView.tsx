@@ -2210,6 +2210,7 @@ export function PrivateMessagesView({
                   size={38}
                   role={user.role}
                   gender={user.gender}
+                  crop={user.avatarCrop}
                 />
               </button>
               <button
@@ -2266,6 +2267,7 @@ export function PrivateMessagesView({
                     size={34}
                     role={selectedPeer.role}
                     gender={selectedPeer.gender}
+                    crop={selectedPeer.avatarCrop}
                   />
                   <span className="pm-thread-user">
                     <span className="pm-thread-name-row">

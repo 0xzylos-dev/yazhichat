@@ -2416,6 +2416,7 @@ export function PublicChatView({
                       size={28}
                       role={minimizedPmPeer.role}
                       gender={minimizedPmPeer.gender}
+                      crop={minimizedPmPeer.avatarCrop}
                     />
                     {minimizedPmHasUnread && (
                       <span

@@ -306,6 +306,7 @@ function getReportProfile(
       username: user.username,
       role: user.role,
       avatarUrl: user.avatarUrl,
+      avatarCrop: publicUser.avatarCrop,
       gender: publicUser.gender,
       isProfileAvailable: true,
     };
@@ -319,6 +320,9 @@ function getReportProfile(
     role: onlineUser?.role ?? fallback?.role ?? fallbackRole,
     ...((onlineUser?.avatarUrl ?? fallback?.avatarUrl)
       ? { avatarUrl: onlineUser?.avatarUrl ?? fallback?.avatarUrl }
+      : {}),
+    ...((onlineUser?.avatarCrop ?? fallback?.avatarCrop)
+      ? { avatarCrop: onlineUser?.avatarCrop ?? fallback?.avatarCrop }
       : {}),
     ...((onlineUser?.gender ?? fallback?.gender)
       ? { gender: onlineUser?.gender ?? fallback?.gender }
