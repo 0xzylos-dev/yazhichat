@@ -1908,6 +1908,18 @@ export function PublicChatView({
             }
 
             const msg = item.message;
+            const liveMsg =
+              msg.senderId === session.user.id
+                ? {
+                    ...msg,
+                    senderAvatarUrl: session.user.avatarUrl || msg.senderAvatarUrl,
+                    senderAvatarCrop:
+                      session.user.avatarCrop ?? msg.senderAvatarCrop,
+                    senderRole: session.user.role,
+                    senderUsername: session.user.username,
+                    senderGender: session.user.gender ?? msg.senderGender,
+                  }
+                : msg;
             const senderChatDisplay =
               chatDisplayByUserId.get(msg.senderId) ??
               DEFAULT_CHAT_DISPLAY_PREFERENCES;
@@ -1915,7 +1927,7 @@ export function PublicChatView({
             return (
               <PublicMessageRow
                 key={msg.id}
-                msg={msg}
+                msg={liveMsg}
                 sessionUserId={session.user.id}
                 myUsernameLower={myUsernameLower}
                 sessionIsGuest={session.isGuest}
