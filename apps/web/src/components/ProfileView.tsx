@@ -1507,10 +1507,15 @@ export function ProfileView({
     key: keyof typeof PROFILE_PRIVACY_DEFAULTS,
     value: boolean,
   ) {
+    const previousProfile = profile;
     const current = {
       ...PROFILE_PRIVACY_DEFAULTS,
       ...profile?.profilePrivacy,
     };
+    const nextPrivacy = { ...current, [key]: value };
+    setProfile((prev) =>
+      prev ? { ...prev, profilePrivacy: nextPrivacy } : prev,
+    );
     try {
       const response = await apiRequest<{
         user: PublicUserSummary;
@@ -1518,11 +1523,12 @@ export function ProfileView({
       }>('/api/users/me/profile', {
         method: 'PATCH',
         token: session.token,
-        body: { profilePrivacy: { ...current, [key]: value } },
+        body: { profilePrivacy: nextPrivacy },
       });
       setProfile(response.user);
       onUserUpdated(response.user, response.preferences);
     } catch (error) {
+      setProfile(previousProfile);
       onNotify(
         error instanceof Error ? error.message : 'Could not update privacy',
         'error',
@@ -1531,6 +1537,8 @@ export function ProfileView({
   }
 
   async function updateChildSafety(value: boolean) {
+    const previousValue = childSafetyEnabled;
+    setChildSafetyEnabled(value);
     try {
       const response = await apiRequest<{
         user: PublicUserSummary;
@@ -1540,10 +1548,10 @@ export function ProfileView({
         token: session.token,
         body: { childSafety: { privateMessagesFromFriendsOnly: value } },
       });
-      setChildSafetyEnabled(value);
       onUserUpdated(response.user, response.preferences);
       onNotify('Child safety settings updated');
     } catch (error) {
+      setChildSafetyEnabled(previousValue);
       onNotify(
         error instanceof Error
           ? error.message
