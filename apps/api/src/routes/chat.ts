@@ -267,7 +267,20 @@ export function createChatRouter(io: Server): Router {
     const includePresence = req.query.includePresence !== '0';
     res.json({
       messages:
-        maintenanceMode || !includeMessages ? [] : publicRoom.getMessages(),
+        maintenanceMode || !includeMessages
+          ? []
+          : publicRoom.getMessages().map((msg) => {
+              const live = dataStore.getUserById(msg.senderId);
+              if (!live) return msg;
+              return {
+                ...msg,
+                senderUsername: live.username,
+                senderRole: live.role,
+                senderAvatarUrl: live.avatarUrl || undefined,
+                senderAvatarCrop: live.avatarCrop ?? msg.senderAvatarCrop,
+                senderGender: live.gender ?? msg.senderGender,
+              };
+            }),
       onlineUsers:
         maintenanceMode || !includePresence ? [] : publicRoom.listOnlineUsers(),
       typingUsers:
