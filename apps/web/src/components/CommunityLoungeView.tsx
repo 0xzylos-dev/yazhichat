@@ -90,6 +90,8 @@ interface CommunityLoungeViewProps {
   onOpenProfile: (userId: string) => void;
   onOpenPm: (userId: string) => void;
   onOpenFm: () => void;
+  onReportMessage: (message: PublicMessage) => void;
+  onModerateMessage: (message: PublicMessage) => void;
   onNotify: (text: string, kind?: 'info' | 'error') => void;
   onBack: () => void;
   onRoomRegistered?: () => void;
@@ -109,6 +111,8 @@ export function CommunityLoungeView({
   onOpenProfile,
   onOpenPm,
   onOpenFm,
+  onReportMessage,
+  onModerateMessage,
   onNotify,
   onBack,
   onRoomRegistered,
@@ -326,7 +330,8 @@ export function CommunityLoungeView({
       onOpenPm={onOpenPm}
       onOpenFm={onOpenFm}
       onMessageDelivered={(msg) => setMessages((prev) => [...prev, msg])}
-      onReportMessage={() => onNotify('Message reported for moderation.')}
+      onReportMessage={onReportMessage}
+      onModerateMessage={onModerateMessage}
       onNotify={onNotify}
       communityRoomId={roomId}
     />

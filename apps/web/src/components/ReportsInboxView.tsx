@@ -64,6 +64,12 @@ type ReportDropdownOption<T extends string> = {
   value: T;
   label: string;
 };
+type ReportDropdownPosition = {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+};
 type DismissReason =
   | 'duplicate'
   | 'no_violation'
@@ -180,6 +186,50 @@ function getDurationOptions(
   return [{ value: '', label: 'Permanent' }];
 }
 
+function getReportDropdownPosition(
+  bounds: DOMRect,
+  optionCount: number,
+): ReportDropdownPosition {
+  const viewportHeight = window.innerHeight;
+  const viewportWidth = window.innerWidth;
+  const gap = 6;
+  const margin = 8;
+  const desiredHeight = Math.min(
+    optionCount * 42 + 10,
+    260,
+    viewportHeight - 16,
+  );
+  const spaceAbove = Math.max(0, bounds.top - gap - margin);
+  const spaceBelow = Math.max(0, viewportHeight - bounds.bottom - gap - margin);
+  const openAbove = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
+  const availableHeight = openAbove ? spaceAbove : spaceBelow;
+  const maxHeight = Math.max(
+    Math.min(48, viewportHeight - 16),
+    Math.min(desiredHeight, availableHeight),
+  );
+  const width = Math.max(
+    0,
+    Math.min(Math.max(bounds.width, 150), viewportWidth - 24),
+  );
+  const left = Math.min(
+    Math.max(bounds.left, 12),
+    Math.max(12, viewportWidth - width - 12),
+  );
+  const preferredTop = openAbove
+    ? bounds.top - maxHeight - gap
+    : bounds.bottom + gap;
+
+  return {
+    top: Math.min(
+      Math.max(preferredTop, margin),
+      Math.max(margin, viewportHeight - maxHeight - margin),
+    ),
+    left,
+    width,
+    maxHeight,
+  };
+}
+
 function getDefaultDuration(action: ModerationAction): KickDurationState {
   if (action === 'restrict') {
     return { choice: '1', customAmount: '1', customUnit: 'hours' };
@@ -230,36 +280,7 @@ function ReportDropdown<T extends string>({
   const positionMenu = useCallback(() => {
     const bounds = triggerRef.current?.getBoundingClientRect();
     if (!bounds) return;
-
-    const viewportHeight = window.innerHeight;
-    const viewportWidth = window.innerWidth;
-    const openAbove = bounds.top + bounds.height / 2 >= viewportHeight / 2;
-    const availableHeight = openAbove
-      ? bounds.top - 16
-      : viewportHeight - bounds.bottom - 16;
-    const maxHeight = Math.max(
-      80,
-      Math.min(options.length * 42 + 10, 260, availableHeight),
-    );
-    const estimatedHeight = Math.min(options.length * 42 + 10, maxHeight);
-    const width = Math.min(Math.max(bounds.width, 150), viewportWidth - 24);
-    const left = Math.min(
-      Math.max(bounds.left, 12),
-      viewportWidth - width - 12,
-    );
-    const preferredTop = openAbove
-      ? bounds.top - estimatedHeight - 6
-      : bounds.bottom + 6;
-
-    setMenuPosition({
-      top: Math.min(
-        Math.max(preferredTop, 8),
-        viewportHeight - estimatedHeight - 8,
-      ),
-      left,
-      width,
-      maxHeight,
-    });
+    setMenuPosition(getReportDropdownPosition(bounds, options.length));
   }, [options.length]);
 
   useEffect(() => {
@@ -560,7 +581,10 @@ function DismissReasonSelect({
   const [activeIndex, setActiveIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [menuPosition, setMenuPosition] =
+    useState<ReportDropdownPosition | null>(null);
   const selectedIndex = DISMISS_REASONS.findIndex(
     (reason) => reason.value === value,
   );
@@ -576,17 +600,37 @@ function DismissReasonSelect({
     const closeOnOutsideClick = (event: PointerEvent) => {
       if (
         event.target instanceof Node &&
-        !rootRef.current?.contains(event.target)
+        !rootRef.current?.contains(event.target) &&
+        !menuRef.current?.contains(event.target)
       ) {
         setOpen(false);
       }
     };
+    const reposition = () => {
+      const bounds = triggerRef.current?.getBoundingClientRect();
+      if (bounds) {
+        setMenuPosition(
+          getReportDropdownPosition(bounds, DISMISS_REASONS.length),
+        );
+      }
+    };
     document.addEventListener('pointerdown', closeOnOutsideClick);
-    return () =>
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
+    return () => {
       document.removeEventListener('pointerdown', closeOnOutsideClick);
+      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', reposition, true);
+    };
   }, [open]);
 
   function showOptions(index = selectedIndex >= 0 ? selectedIndex : 0) {
+    const bounds = triggerRef.current?.getBoundingClientRect();
+    if (bounds) {
+      setMenuPosition(
+        getReportDropdownPosition(bounds, DISMISS_REASONS.length),
+      );
+    }
     setActiveIndex(index);
     setOpen(true);
   }
@@ -632,52 +676,58 @@ function DismissReasonSelect({
         </span>
         <ChevronDown size={15} aria-hidden="true" />
       </button>
-      {open && (
-        <div
-          id={listboxId}
-          className="reports-select-options"
-          role="listbox"
-          aria-label="Dismissal reasons"
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              event.preventDefault();
-              moveActiveOption(event.key === 'ArrowDown' ? 1 : -1);
-            } else if (event.key === 'Home') {
-              event.preventDefault();
-              setActiveIndex(0);
-            } else if (event.key === 'End') {
-              event.preventDefault();
-              setActiveIndex(DISMISS_REASONS.length - 1);
-            } else if (event.key === 'Escape') {
-              event.preventDefault();
-              setOpen(false);
-              triggerRef.current?.focus();
-            }
-          }}
-        >
-          {DISMISS_REASONS.map((reason, index) => (
-            <button
-              ref={(element) => {
-                optionRefs.current[index] = element;
-              }}
-              type="button"
-              role="option"
-              key={reason.value}
-              className={`reports-select-option ${value === reason.value ? 'selected' : ''}`}
-              aria-selected={value === reason.value}
-              onMouseEnter={() => setActiveIndex(index)}
-              onClick={() => {
-                onChange(reason.value);
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            id={listboxId}
+            className="reports-select-options reports-dropdown-menu"
+            role="listbox"
+            aria-label="Dismissal reasons"
+            style={menuPosition ?? undefined}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                moveActiveOption(event.key === 'ArrowDown' ? 1 : -1);
+              } else if (event.key === 'Home') {
+                event.preventDefault();
+                setActiveIndex(0);
+              } else if (event.key === 'End') {
+                event.preventDefault();
+                setActiveIndex(DISMISS_REASONS.length - 1);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
                 setOpen(false);
                 triggerRef.current?.focus();
-              }}
-            >
-              <span>{reason.label}</span>
-              {value === reason.value && <Check size={14} aria-hidden="true" />}
-            </button>
-          ))}
-        </div>
-      )}
+              }
+            }}
+          >
+            {DISMISS_REASONS.map((reason, index) => (
+              <button
+                ref={(element) => {
+                  optionRefs.current[index] = element;
+                }}
+                type="button"
+                role="option"
+                key={reason.value}
+                className={`reports-select-option ${value === reason.value ? 'selected' : ''}`}
+                aria-selected={value === reason.value}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => {
+                  onChange(reason.value);
+                  setOpen(false);
+                  triggerRef.current?.focus();
+                }}
+              >
+                <span>{reason.label}</span>
+                {value === reason.value && (
+                  <Check size={14} aria-hidden="true" />
+                )}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

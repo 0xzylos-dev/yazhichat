@@ -733,8 +733,40 @@ interface PublicChatViewProps {
   onOpenFm: () => void;
   onMessageDelivered: (msg: PublicMessage) => void;
   onReportMessage: (msg: PublicMessage) => void;
+  onModerateMessage: (msg: PublicMessage) => void;
   onNotify: (text: string, kind?: 'info' | 'error') => void;
   communityRoomId?: 'adults_only' | 'late_night_thoughts';
+}
+
+function canDirectlyModerateMessage(
+  session: SessionState,
+  targetRole: Role,
+  higherStaffOnline: boolean,
+): boolean {
+  const role = session.user.role;
+  if (
+    session.isGuest ||
+    targetRole === 'GUEST' ||
+    AUTHORITY_LEVEL[role] <= AUTHORITY_LEVEL[targetRole]
+  ) {
+    return false;
+  }
+
+  const permissions = new Set(session.permissions);
+  return (
+    ((role === 'OWNER' || role === 'ADMIN' || role === 'MODERATOR') &&
+      (permissions.has('moderation:warn') ||
+        permissions.has('moderation:restrict') ||
+        permissions.has('moderation:kick'))) ||
+    ((role === 'OWNER' || role === 'ADMIN') &&
+      permissions.has('moderation:ban')) ||
+    ((role === 'OWNER' ||
+      role === 'ADMIN' ||
+      role === 'MODERATOR' ||
+      role === 'PATROL') &&
+      permissions.has('moderation:mute') &&
+      (role !== 'PATROL' || !higherStaffOnline))
+  );
 }
 
 interface MemberSheetTarget {
@@ -800,6 +832,7 @@ export function PublicChatView({
   onOpenFm,
   onMessageDelivered,
   onReportMessage,
+  onModerateMessage,
   onNotify,
   communityRoomId,
 }: PublicChatViewProps) {
@@ -1006,8 +1039,21 @@ export function PublicChatView({
 
   const canDeleteAny =
     session.user.role === 'OWNER' || session.user.role === 'ADMIN';
-  const canModerateMute = session.permissions.includes('moderation:mute');
   const isMuted = session.user.status === 'muted';
+  const higherStaffOnline = onlineUsers.some(
+    (user) =>
+      !user.isGuest &&
+      user.status !== 'banned' &&
+      ['OWNER', 'ADMIN', 'MODERATOR'].includes(user.role),
+  );
+  const canModerateMemberSheetTarget = Boolean(
+    memberSheetTarget?.message &&
+    canDirectlyModerateMessage(
+      session,
+      memberSheetTarget.role,
+      higherStaffOnline,
+    ),
+  );
 
   useEffect(() => {
     if (isMuted) setActivePopover(null);
@@ -2698,14 +2744,16 @@ export function PublicChatView({
                         const target = memberSheetTarget.message;
                         if (!target) return;
                         setMemberSheetTarget(null);
-                        onReportMessage(target);
+                        if (canModerateMemberSheetTarget) {
+                          onModerateMessage(target);
+                        } else {
+                          onReportMessage(target);
+                        }
                       }}
                     >
-                      {canModerateMute &&
-                      AUTHORITY_LEVEL[session.user.role] >
-                        AUTHORITY_LEVEL[memberSheetTarget.role] ? (
+                      {canModerateMemberSheetTarget ? (
                         <>
-                          <ShieldAlert size={15} /> Moderate / Report Message
+                          <ShieldAlert size={15} /> Moderate Message
                         </>
                       ) : (
                         <>

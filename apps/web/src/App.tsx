@@ -115,6 +115,11 @@ const ReportModal = lazy(() =>
     default: component,
   })),
 );
+const MessageModerationModal = lazy(() =>
+  import('./components/MessageModerationModal').then(
+    ({ MessageModerationModal: component }) => ({ default: component }),
+  ),
+);
 const ReportsInboxView = lazy(() =>
   import('./components/ReportsInboxView').then(
     ({ ReportsInboxView: component }) => ({ default: component }),
@@ -1052,6 +1057,8 @@ export function App() {
   const [reportTargetMsg, setReportTargetMsg] = useState<PublicMessage | null>(
     null,
   );
+  const [moderateTargetMsg, setModerateTargetMsg] =
+    useState<PublicMessage | null>(null);
   const [reportTargetUser, setReportTargetUser] =
     useState<PublicUserSummary | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -4696,6 +4703,8 @@ export function App() {
                 setPage('pm');
               }}
               onOpenFm={openFmRadio}
+              onReportMessage={(msg) => setReportTargetMsg(msg)}
+              onModerateMessage={(msg) => setModerateTargetMsg(msg)}
               onNotify={notify}
             />
           )}
@@ -4732,6 +4741,7 @@ export function App() {
                 )
               }
               onReportMessage={(msg) => setReportTargetMsg(msg)}
+              onModerateMessage={(msg) => setModerateTargetMsg(msg)}
               onNotify={notify}
             />
           )}
@@ -5490,7 +5500,15 @@ export function App() {
             onNotify={notify}
           />
         )}
-        {reportTargetMsg ? (
+        {moderateTargetMsg ? (
+          <MessageModerationModal
+            session={session}
+            message={moderateTargetMsg}
+            onlineUsers={onlineUsers}
+            onClose={() => setModerateTargetMsg(null)}
+            onNotify={notify}
+          />
+        ) : reportTargetMsg ? (
           <ReportModal
             session={session}
             message={reportTargetMsg}

@@ -1,6 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import type {
   PublicUserSummary,
+  PublicMessage,
   SessionState,
   SiteSettingsData,
   StickerPackItem,
@@ -32,6 +33,8 @@ interface CommunitiesViewProps {
   onOpenProfile?: (userId: string) => void;
   onOpenPm?: (userId: string) => void;
   onOpenFm?: () => void;
+  onReportMessage?: (message: PublicMessage) => void;
+  onModerateMessage?: (message: PublicMessage) => void;
   onNotify?: (text: string, kind?: 'info' | 'error') => void;
   onAdultsOnlyRoomRegistered?: () => void;
 }
@@ -57,6 +60,8 @@ export function CommunitiesView({
   onOpenProfile = () => {},
   onOpenPm = () => {},
   onOpenFm = () => {},
+  onReportMessage = () => {},
+  onModerateMessage = () => {},
   onNotify = () => {},
   onAdultsOnlyRoomRegistered,
 }: CommunitiesViewProps) {
@@ -77,6 +82,8 @@ export function CommunitiesView({
           onOpenProfile={onOpenProfile}
           onOpenPm={onOpenPm}
           onOpenFm={onOpenFm}
+          onReportMessage={onReportMessage}
+          onModerateMessage={onModerateMessage}
           onNotify={onNotify}
           onBack={onBack ?? (() => {})}
           onRoomRegistered={onAdultsOnlyRoomRegistered}
@@ -100,6 +107,8 @@ export function CommunitiesView({
           onOpenProfile={onOpenProfile}
           onOpenPm={onOpenPm}
           onOpenFm={onOpenFm}
+          onReportMessage={onReportMessage}
+          onModerateMessage={onModerateMessage}
           onNotify={onNotify}
           onBack={onBack ?? (() => {})}
         />

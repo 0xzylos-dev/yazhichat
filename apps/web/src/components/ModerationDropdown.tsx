@@ -47,28 +47,32 @@ export function ModerationDropdown<T extends string>({
 
     const viewportHeight = window.innerHeight;
     const viewportWidth = window.innerWidth;
-    const openAbove = bounds.top + bounds.height / 2 >= viewportHeight / 2;
-    const availableHeight = openAbove
-      ? bounds.top - 16
-      : viewportHeight - bounds.bottom - 16;
-    const maxHeight = Math.max(
-      80,
-      Math.min(options.length * 42 + 10, 260, availableHeight),
+    const desiredHeight = Math.min(
+      options.length * 42 + 10,
+      260,
+      viewportHeight - 16,
     );
-    const estimatedHeight = Math.min(options.length * 42 + 10, maxHeight);
-    const width = Math.min(Math.max(bounds.width, 150), viewportWidth - 24);
+    const spaceAbove = Math.max(0, bounds.top - 16);
+    const spaceBelow = Math.max(0, viewportHeight - bounds.bottom - 16);
+    const openAbove = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
+    const availableHeight = openAbove ? spaceAbove : spaceBelow;
+    const maxHeight = Math.min(desiredHeight, availableHeight);
+    const width = Math.max(
+      0,
+      Math.min(Math.max(bounds.width, 150), viewportWidth - 24),
+    );
     const left = Math.min(
       Math.max(bounds.left, 12),
-      viewportWidth - width - 12,
+      Math.max(12, viewportWidth - width - 12),
     );
     const preferredTop = openAbove
-      ? bounds.top - estimatedHeight - 6
+      ? bounds.top - maxHeight - 6
       : bounds.bottom + 6;
 
     setMenuPosition({
       top: Math.min(
         Math.max(preferredTop, 8),
-        viewportHeight - estimatedHeight - 8,
+        Math.max(8, viewportHeight - maxHeight - 8),
       ),
       left,
       width,
