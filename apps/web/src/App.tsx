@@ -42,6 +42,11 @@ import { createPortal } from 'react-dom';
 import type { ProfileQuickAction } from './components/ProfileView';
 import { ProfileAvatarLink } from './components/ProfileAvatarLink';
 import { DailyStreakPreviewDialog } from './components/DailyStreakPreviewDialog';
+import {
+  NewYearWishDialog,
+  markNewYearWishShown,
+  shouldShowNewYearWish,
+} from './components/NewYearWishDialog';
 import { LoadingIndicator } from './components/LoadingIndicator';
 import {
   StaffConsoleActionMenu,
@@ -1096,6 +1101,19 @@ export function App() {
   const [giftNotification, setGiftNotification] =
     useState<NotificationItem | null>(null);
   const [dailyStreakPreviewOpen, setDailyStreakPreviewOpen] = useState(false);
+  const [newYearWishOpen, setNewYearWishOpen] = useState(false);
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) {
+      setNewYearWishOpen(false);
+      return;
+    }
+    if (shouldShowNewYearWish(userId)) {
+      markNewYearWishShown(userId);
+      setNewYearWishOpen(true);
+    }
+  }, [session?.user?.id]);
   const [dailyStreakPopupReason, setDailyStreakPopupReason] = useState<
     'login' | 'midnight' | null
   >(null);
@@ -5222,6 +5240,13 @@ export function App() {
             error={dailyStreakError}
             onClaim={handleDailyStreakClaim}
           />
+        )}
+
+      {newYearWishOpen &&
+        session &&
+        createPortal(
+          <NewYearWishDialog onClose={() => setNewYearWishOpen(false)} />,
+          document.body,
         )}
 
       {giftNotification?.gift &&
