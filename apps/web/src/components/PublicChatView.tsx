@@ -809,6 +809,14 @@ export function PublicChatView({
       : communityRoomId === 'late_night_thoughts'
         ? 'Late Night Thoughts'
         : siteSettings.roomName;
+  const onlineUsersById = useMemo(() => {
+    const map = new Map<string, OnlineUserPresence>();
+    for (const presence of onlineUsers) {
+      map.set(presence.userId, presence);
+    }
+    return map;
+  }, [onlineUsers]);
+
   const chatDisplayByUserId = useMemo(() => {
     const preferences = new Map<string, ChatDisplayPreferences>();
     for (const user of allUsers) {
@@ -1908,6 +1916,7 @@ export function PublicChatView({
             }
 
             const msg = item.message;
+            const livePeer = onlineUsersById.get(msg.senderId);
             const liveMsg =
               msg.senderId === session.user.id
                 ? {
@@ -1919,7 +1928,18 @@ export function PublicChatView({
                     senderUsername: session.user.username,
                     senderGender: session.user.gender ?? msg.senderGender,
                   }
-                : msg;
+                : livePeer
+                  ? {
+                      ...msg,
+                      senderAvatarUrl:
+                        livePeer.avatarUrl || msg.senderAvatarUrl,
+                      senderAvatarCrop:
+                        livePeer.avatarCrop ?? msg.senderAvatarCrop,
+                      senderRole: livePeer.role,
+                      senderUsername: livePeer.username,
+                      senderGender: livePeer.gender ?? msg.senderGender,
+                    }
+                  : msg;
             const senderChatDisplay =
               chatDisplayByUserId.get(msg.senderId) ??
               DEFAULT_CHAT_DISPLAY_PREFERENCES;
