@@ -192,7 +192,8 @@ function AvatarImage({
       style={
         crop
           ? {
-              transform: `translate(${crop.x * (crop.zoom - 1) * 50}%, ${crop.y * (crop.zoom - 1) * 50}%) scale(${crop.zoom})`,
+              objectPosition: `${50 + crop.x * 50}% ${50 + crop.y * 50}%`,
+              transform: `translate(${crop.x * Math.max(crop.zoom - 1, 0) * 50}%, ${crop.y * Math.max(crop.zoom - 1, 0) * 50}%) scale(${crop.zoom})`,
               transformOrigin: 'center',
             }
           : undefined
