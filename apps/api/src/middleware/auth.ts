@@ -61,7 +61,37 @@ export function requireAuth(
     return;
   }
 
-  if (!payload.isGuest) {
+  if (payload.isGuest) {
+    const guest = dataStore.getGuestSummaryById(payload.sub);
+    if (!guest) {
+      res.status(401).json({ error: 'Guest session has expired' });
+      return;
+    }
+    if (guest.status === 'banned') {
+      res.status(403).json({ error: 'This guest session has been suspended' });
+      return;
+    }
+    if (isUserKicked(guest)) {
+      res.status(403).json({
+        error: `This guest session is temporarily kicked until ${new Date(guest.kickedUntil!).toLocaleString()}`,
+        status: 'kicked',
+        kickedUntil: guest.kickedUntil,
+        reason: guest.restrictionReason || 'Temporary kick',
+      });
+      return;
+    }
+    if (isUserRestricted(guest)) {
+      res.status(403).json({
+        error: guest.restrictionReason || 'This guest session is restricted',
+        status: 'restricted',
+        restrictedUntil: guest.restrictedUntil,
+        reason: guest.restrictionReason || 'Temporary account restriction',
+      });
+      return;
+    }
+    payload.username = guest.username;
+    payload.role = 'GUEST';
+  } else {
     const user = dataStore.getUserById(payload.sub);
     if (!user) {
       res.status(401).json({ error: 'Account no longer exists' });

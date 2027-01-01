@@ -42,7 +42,6 @@ function getAvailableActions(
   if (
     session.isGuest ||
     message.senderId === session.user.id ||
-    message.senderRole === 'GUEST' ||
     AUTHORITY_LEVEL[role] <= AUTHORITY_LEVEL[message.senderRole]
   ) {
     return [];
@@ -136,8 +135,9 @@ export function MessageModerationModal({
 
     setBusy(true);
     try {
+      const targetPath = message.senderRole === 'GUEST' ? 'guests' : 'users';
       await apiRequest(
-        `/api/moderation/users/${encodeURIComponent(message.senderId)}/${action}`,
+        `/api/moderation/${targetPath}/${encodeURIComponent(message.senderId)}/${action}`,
         {
           method: 'POST',
           token: session.token,

@@ -515,6 +515,15 @@ export function YouTubePlaylistPicker({
                 setStatus('');
                 setError('');
               }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
+                  return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                event.currentTarget.form?.requestSubmit();
+                event.currentTarget.blur();
+              }}
               placeholder="Search YouTube videos..."
               maxLength={100}
               aria-label="Search YouTube videos"

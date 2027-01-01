@@ -190,8 +190,17 @@ export function GiphyPicker({
           <div className="giphy-picker-search-wrap">
             <input
               className="input giphy-picker-search"
+              type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
+                  return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                event.currentTarget.blur();
+              }}
               placeholder={`Search GIPHY ${contentLabel}`}
               aria-label={`Search GIPHY ${contentLabel}`}
               maxLength={50}

@@ -46,7 +46,7 @@ export function resetMediaUploadLimiterForTests(): void {
   if (config.NODE_ENV !== 'test') throw new Error('Test environment required');
   mediaUploadLimiter.clear();
 }
-const youtubeSearchLimiter = new SlidingWindowLimiter();
+const youtubeSearchDailyLimiter = new SlidingWindowLimiter();
 const staffRoomMessageLimiter = new SlidingWindowLimiter();
 const staffRoomMessageSchema = z.object({
   text: z.string().trim().min(1).max(1000),
@@ -968,13 +968,9 @@ export function createChatRouter(io: Server): Router {
         });
         return;
       }
-      if (!youtubeSearchLimiter.consume(req.auth!.sub, 10, 60_000)) {
-        res.status(429).json({
-          error: 'YouTube search limit reached — try again in a minute',
-        });
-        return;
-      }
-      if (!youtubeSearchLimiter.consume('global', 80, 24 * 60 * 60 * 1000)) {
+      if (
+        !youtubeSearchDailyLimiter.consume('global', 80, 24 * 60 * 60 * 1000)
+      ) {
         res
           .status(429)
           .json({ error: 'YouTube search is temporarily out of daily quota' });

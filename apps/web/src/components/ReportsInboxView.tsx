@@ -190,30 +190,30 @@ function getReportDropdownPosition(
   bounds: DOMRect,
   optionCount: number,
 ): ReportDropdownPosition {
-  const viewportHeight = window.innerHeight;
-  const viewportWidth = window.innerWidth;
+  const viewport = window.visualViewport;
+  const viewportTop = viewport?.offsetTop ?? 0;
+  const viewportLeft = viewport?.offsetLeft ?? 0;
+  const viewportHeight = viewport?.height ?? window.innerHeight;
+  const viewportWidth = viewport?.width ?? window.innerWidth;
   const gap = 6;
   const margin = 8;
   const desiredHeight = Math.min(
     optionCount * 42 + 10,
     260,
-    viewportHeight - 16,
+    Math.max(48, viewportHeight - 16),
   );
-  const spaceAbove = Math.max(0, bounds.top - gap - margin);
-  const spaceBelow = Math.max(0, viewportHeight - bounds.bottom - gap - margin);
+  const visibleBottom = viewportTop + viewportHeight;
+  const spaceAbove = Math.max(0, bounds.top - gap - margin - viewportTop);
+  const spaceBelow = Math.max(0, visibleBottom - bounds.bottom - gap - margin);
   const openAbove = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
-  const availableHeight = openAbove ? spaceAbove : spaceBelow;
-  const maxHeight = Math.max(
-    Math.min(48, viewportHeight - 16),
-    Math.min(desiredHeight, availableHeight),
-  );
+  const maxHeight = Math.min(desiredHeight, Math.max(48, viewportHeight - 16));
   const width = Math.max(
     0,
     Math.min(Math.max(bounds.width, 150), viewportWidth - 24),
   );
   const left = Math.min(
-    Math.max(bounds.left, 12),
-    Math.max(12, viewportWidth - width - 12),
+    Math.max(bounds.left, viewportLeft + 12),
+    Math.max(viewportLeft + 12, viewportLeft + viewportWidth - width - 12),
   );
   const preferredTop = openAbove
     ? bounds.top - maxHeight - gap
@@ -221,8 +221,8 @@ function getReportDropdownPosition(
 
   return {
     top: Math.min(
-      Math.max(preferredTop, margin),
-      Math.max(margin, viewportHeight - maxHeight - margin),
+      Math.max(preferredTop, viewportTop + margin),
+      Math.max(viewportTop + margin, visibleBottom - maxHeight - margin),
     ),
     left,
     width,
@@ -303,10 +303,14 @@ function ReportDropdown<T extends string>({
     document.addEventListener('pointerdown', closeOnOutsideClick);
     window.addEventListener('resize', reposition);
     window.addEventListener('scroll', reposition, true);
+    window.visualViewport?.addEventListener('resize', reposition);
+    window.visualViewport?.addEventListener('scroll', reposition);
     return () => {
       document.removeEventListener('pointerdown', closeOnOutsideClick);
       window.removeEventListener('resize', reposition);
       window.removeEventListener('scroll', reposition, true);
+      window.visualViewport?.removeEventListener('resize', reposition);
+      window.visualViewport?.removeEventListener('scroll', reposition);
     };
   }, [open, positionMenu]);
 
@@ -914,7 +918,8 @@ export function ReportsInboxView({
 
     setBusyReportId(report.id);
     const reason = report.reason.slice(0, action === 'ban' ? 240 : 200);
-    const path = `/api/moderation/users/${encodeURIComponent(report.targetUserId)}/${action}`;
+    const targetPath = report.targetRole === 'GUEST' ? 'guests' : 'users';
+    const path = `/api/moderation/${targetPath}/${encodeURIComponent(report.targetUserId)}/${action}`;
     const body =
       action === 'mute'
         ? {
@@ -1071,22 +1076,14 @@ export function ReportsInboxView({
               (AUTHORITY_LEVEL[role] ?? 0) >
               (AUTHORITY_LEVEL[report.targetRole as Role] ?? 0);
             const canMute =
-              report.targetRole !== 'GUEST' &&
-              ((['OWNER', 'ADMIN', 'MODERATOR'].includes(role) &&
+              (['OWNER', 'ADMIN', 'MODERATOR'].includes(role) &&
                 canActOnTarget) ||
-                (role === 'PATROL' && canActOnTarget && !higherStaffOnline));
+              (role === 'PATROL' && canActOnTarget && !higherStaffOnline);
             const canRestrict =
-              report.targetRole !== 'GUEST' &&
-              canActOnTarget &&
-              ['OWNER', 'ADMIN', 'MODERATOR'].includes(role);
+              canActOnTarget && ['OWNER', 'ADMIN', 'MODERATOR'].includes(role);
             const canKick =
-              report.targetRole !== 'GUEST' &&
-              canActOnTarget &&
-              ['OWNER', 'ADMIN', 'MODERATOR'].includes(role);
-            const canBan =
-              report.targetRole !== 'GUEST' &&
-              canActOnTarget &&
-              ['OWNER', 'ADMIN'].includes(role);
+              canActOnTarget && ['OWNER', 'ADMIN', 'MODERATOR'].includes(role);
+            const canBan = canActOnTarget && ['OWNER', 'ADMIN'].includes(role);
             const expanded = expandedReportId === report.id;
             const detailsId = `report-details-${report.id}`;
             const selectedAction = selectedActions[report.id];

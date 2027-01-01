@@ -2615,6 +2615,20 @@ export class DataStore {
     return structuredClone(guestSession.summary);
   }
 
+  updateGuestSummary(
+    id: string,
+    update: (summary: PublicUserSummary) => void,
+  ): PublicUserSummary | undefined {
+    const guestSession = this.guestSessions.get(id);
+    if (!guestSession) return undefined;
+    if (guestSession.expiresAt <= Date.now()) {
+      this.guestSessions.delete(id);
+      return undefined;
+    }
+    update(guestSession.summary);
+    return structuredClone(guestSession.summary);
+  }
+
   async cleanupExpiredGuestSessions(now = Date.now()): Promise<{
     expiredGuestIds: string[];
     removedConversations: Array<{ recipientId: string; guestId: string }>;
@@ -4464,38 +4478,25 @@ export class DataStore {
     return { sender, recipient };
   }
 
-  async consumeGifQuota(
-    userId: string,
-  ): Promise<{ allowed: boolean; used: number; limit: number }> {
+  async recordGifShare(userId: string): Promise<void> {
     const user = this.users.get(userId);
-    if (!user) return { allowed: false, used: 0, limit: 0 };
+    if (!user) return;
     const today = new Date().toISOString().slice(0, 10);
     if (user.gifsLastDate !== today) {
       user.gifsSharedToday = 0;
       user.gifsLastDate = today;
     }
     const allowance = this.getTierAllowance(user.rewardTier);
-    if (user.gifsSharedToday >= allowance.gifsPerDay) {
-      return {
-        allowed: false,
-        used: user.gifsSharedToday,
-        limit: allowance.gifsPerDay,
-      };
-    }
+    const earnsRankPoints = user.gifsSharedToday < allowance.gifsPerDay;
     user.gifsSharedToday += 1;
     user.gifsShared += 1;
-    user.rankingPoints += 5;
+    if (earnsRankPoints) user.rankingPoints += 5;
     user.rewardTier = computeTierForPoints(
       user.rankingPoints,
       this.rewardConfig.tiers,
     );
     this.evaluateAchievements(user);
     await this.persistUser(user);
-    return {
-      allowed: true,
-      used: user.gifsSharedToday,
-      limit: allowance.gifsPerDay,
-    };
   }
 
   // --- Config & Permissions ---

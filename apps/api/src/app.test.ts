@@ -1111,7 +1111,7 @@ describe('YazhiChat API architecture & permissions', () => {
       ]),
     );
 
-    const tooManyStickers = await request(app)
+    const manyStickers = await request(app)
       .post('/api/chat/public-messages')
       .set('Authorization', `Bearer ${token}`)
       .send({
@@ -1120,7 +1120,8 @@ describe('YazhiChat API architecture & permissions', () => {
           position: 0,
         })),
       });
-    expect(tooManyStickers.status).toBe(400);
+    expect(manyStickers.status).toBe(201);
+    expect(manyStickers.body.message.attachments).toHaveLength(11);
 
     const privateSent = await request(app)
       .post('/api/pm/conversations/usr_reg_1/messages')
@@ -1230,6 +1231,21 @@ describe('YazhiChat API architecture & permissions', () => {
       ]),
     );
 
+    const privateManyStickers = await request(app)
+      .post('/api/pm/conversations/usr_reg_1/messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        stickers: Array.from({ length: 11 }, (_, index) => ({
+          kind: 'sticker',
+          url: '',
+          provider: 'giphy',
+          providerId: `privateSticker${index}`,
+          position: 0,
+        })),
+      });
+    expect(privateManyStickers.status).toBe(201);
+    expect(privateManyStickers.body.message.attachments).toHaveLength(11);
+
     const insecureAttribution = await request(app)
       .post('/api/chat/public-messages')
       .set('Authorization', `Bearer ${token}`)
@@ -1256,6 +1272,40 @@ describe('YazhiChat API architecture & permissions', () => {
         gifPreviewUrl: 'https://example.com/not-giphy.gif',
       });
     expect(externalPreviewUrl.status).toBe(400);
+  });
+
+  it('allows GIF sends beyond the user tier daily allowance', async () => {
+    const user = dataStore.getUserById('usr_reg_1');
+    if (!user) throw new Error('Expected the seeded registered user');
+    const original = structuredClone(user);
+    const today = new Date().toISOString().slice(0, 10);
+    const tierGifRewardCap = dataStore.getTierAllowance('BRONZE').gifsPerDay;
+
+    try {
+      await dataStore.updateUser(user.id, (account) => {
+        account.rewardTier = 'BRONZE';
+        account.gifsLastDate = today;
+        account.gifsSharedToday = tierGifRewardCap;
+      });
+      const login = await request(app)
+        .post('/api/auth/login')
+        .send({ identifier: user.username, password: 'YazhiDemo!2026' });
+      expect(login.status).toBe(200);
+
+      const sent = await request(app)
+        .post('/api/chat/public-messages')
+        .set('Authorization', `Bearer ${login.body.token as string}`)
+        .send({ giphyId: 'unlimitedGif987' });
+
+      expect(sent.status).toBe(201);
+      expect(dataStore.getUserById(user.id)?.gifsSharedToday).toBe(
+        tierGifRewardCap + 1,
+      );
+    } finally {
+      await dataStore.updateUser(user.id, (account) =>
+        Object.assign(account, original),
+      );
+    }
   });
 
   it('archives sticker-only and GIF-only public messages', async () => {
@@ -3811,26 +3861,27 @@ describe('YazhiChat API architecture & permissions', () => {
     const token = login.body.token as string;
     const originalKey = config.YOUTUBE_KEY;
     config.YOUTUBE_KEY = 'test-youtube-key';
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          items: [
-            {
-              id: { videoId: 'abcdefghijk' },
-              snippet: {
-                title: 'Ambient Mix',
-                channelTitle: 'Yazhi Audio',
-                thumbnails: {
-                  medium: {
-                    url: 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg',
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: { videoId: 'abcdefghijk' },
+                snippet: {
+                  title: 'Ambient Mix',
+                  channelTitle: 'Yazhi Audio',
+                  thumbnails: {
+                    medium: {
+                      url: 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg',
+                    },
                   },
                 },
               },
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
     );
 
     try {
@@ -3851,7 +3902,15 @@ describe('YazhiChat API architecture & permissions', () => {
         .set('Authorization', `Bearer ${token}`);
       expect(cachedSearch.status).toBe(200);
       expect(cachedSearch.body.items).toEqual(search.body.items);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      for (let index = 0; index < 10; index += 1) {
+        const additionalSearch = await request(app)
+          .get(
+            `/api/chat/youtube-search?q=${encodeURIComponent(`unique unlimited query ${Date.now()} ${index}`)}`,
+          )
+          .set('Authorization', `Bearer ${token}`);
+        expect(additionalSearch.status).toBe(200);
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(11);
       const requestUrl = fetchMock.mock.calls[0]?.[0];
       expect(requestUrl).toBeInstanceOf(URL);
       if (requestUrl instanceof URL) {

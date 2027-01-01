@@ -4,6 +4,7 @@ import { createApp } from './app.js';
 import { signSessionToken } from './domain/security.js';
 import { UserModel } from './models/mongoose.js';
 import { publicRoom } from './realtime/publicRoom.js';
+import { processPublicMessageSend } from './realtime/publicSend.js';
 import {
   createUserPersistenceUpdate,
   dataStore,
@@ -30,6 +31,121 @@ describe('temporary moderation access', () => {
 
     expect(response.status).toBe(401);
     expect(response.body.error).toBe('Authentication required');
+  });
+
+  it('moderates active guest sessions and enforces chat mutes server-side', async () => {
+    const owner = dataStore.getUserById('usr_owner');
+    const seedUser = dataStore.getUserById('usr_reg_1');
+    if (!owner || !seedUser) throw new Error('Expected seeded users to exist');
+    const token = signSessionToken({
+      sub: owner.id,
+      username: owner.username,
+      role: owner.role,
+      isGuest: false,
+      authVersion: owner.authVersion ?? 0,
+    });
+    const guestId = `guest_moderation_${Date.now()}`;
+    dataStore.registerGuestSession({
+      ...toPublicUser(seedUser),
+      id: guestId,
+      username: 'Moderated guest',
+      role: 'GUEST',
+      status: 'active',
+    });
+
+    const response = await request(app)
+      .post(`/api/moderation/guests/${guestId}/mute`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ minutes: 5, reason: 'Disruptive public chat behavior' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe('muted');
+    expect(dataStore.getGuestSummaryById(guestId)?.mutedUntil).toBeTruthy();
+
+    const sendResult = await processPublicMessageSend(
+      {} as never,
+      {
+        userId: guestId,
+        username: 'Moderated guest',
+        role: 'GUEST',
+        isGuest: true,
+      },
+      { text: 'This should be blocked' },
+    );
+    expect(sendResult).toMatchObject({
+      ok: false,
+      status: 403,
+      error: 'Disruptive public chat behavior',
+    });
+  });
+
+  it('rejects a banned guest session on authenticated requests', async () => {
+    const owner = dataStore.getUserById('usr_owner');
+    const seedUser = dataStore.getUserById('usr_reg_1');
+    if (!owner || !seedUser) throw new Error('Expected seeded users to exist');
+    const ownerToken = signSessionToken({
+      sub: owner.id,
+      username: owner.username,
+      role: owner.role,
+      isGuest: false,
+      authVersion: owner.authVersion ?? 0,
+    });
+    const guestId = `guest_ban_test_${Date.now()}`;
+    dataStore.registerGuestSession({
+      ...toPublicUser(seedUser),
+      id: guestId,
+      username: 'Banned guest',
+      role: 'GUEST',
+      status: 'active',
+    });
+    const guestToken = signSessionToken({
+      sub: guestId,
+      username: 'Banned guest',
+      role: 'GUEST',
+      isGuest: true,
+    });
+
+    const ban = await request(app)
+      .post(`/api/moderation/guests/${guestId}/ban`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ reason: 'Repeated harmful behavior' });
+    expect(ban.status).toBe(200);
+    expect(dataStore.getGuestSummaryById(guestId)?.status).toBe('banned');
+
+    const denied = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${guestToken}`);
+    expect(denied.status).toBe(403);
+    expect(denied.body.error).toContain('suspended');
+  });
+
+  it('keeps guest moderation behind existing staff permissions', async () => {
+    const member = dataStore.getUserById('usr_reg_1');
+    const seedUser = dataStore.getUserById('usr_ranked');
+    if (!member || !seedUser) throw new Error('Expected seeded users to exist');
+    const memberToken = signSessionToken({
+      sub: member.id,
+      username: member.username,
+      role: member.role,
+      isGuest: false,
+      authVersion: member.authVersion ?? 0,
+    });
+    const guestId = `guest_permission_test_${Date.now()}`;
+    dataStore.registerGuestSession({
+      ...toPublicUser(seedUser),
+      id: guestId,
+      username: 'Unmoderated guest',
+      role: 'GUEST',
+      status: 'active',
+    });
+
+    const response = await request(app)
+      .post(`/api/moderation/guests/${guestId}/mute`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ minutes: 5, reason: 'Attempted unauthorized moderation' });
+
+    expect(response.status).toBe(403);
+    expect(dataStore.getGuestSummaryById(guestId)?.status).toBe('active');
   });
 
   it('keeps deletion timestamps out of ordinary user persistence updates', () => {

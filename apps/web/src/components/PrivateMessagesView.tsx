@@ -54,7 +54,6 @@ import {
   getStickerCode,
   getNocturneStickerUrl,
   GIPHY_STICKER_PACK,
-  MAX_STICKERS_PER_MESSAGE,
   serializeStickerTokens,
   splitTextWithInlineStickers,
   updateStickerTokenPositions,
@@ -1443,26 +1442,6 @@ export function PrivateMessagesView({
   }
 
   function selectSticker(sticker: StickerDraft) {
-    const catalog = stickers.map((item) => ({
-      source: 'catalog' as const,
-      id: item.id,
-      title: item.label,
-      code: item.code,
-      previewUrl: item.url,
-    }));
-    const composition = serializeStickerTokens(
-      draft,
-      selectedStickerTokens,
-      catalog,
-    );
-    if (composition.stickers.length >= MAX_STICKERS_PER_MESSAGE) {
-      onNotify(
-        `You can add up to ${MAX_STICKERS_PER_MESSAGE} stickers per message.`,
-        'error',
-      );
-      return;
-    }
-
     const start = Math.max(
       0,
       Math.min(
@@ -1546,13 +1525,6 @@ export function PrivateMessagesView({
       selectedStickerTokens,
       catalog,
     );
-    if (composition.stickers.length > MAX_STICKERS_PER_MESSAGE) {
-      onNotify(
-        `You can add up to ${MAX_STICKERS_PER_MESSAGE} stickers per message.`,
-        'error',
-      );
-      return;
-    }
     const text = composition.text.trim();
     const leadingTrim =
       composition.text.length - composition.text.trimStart().length;

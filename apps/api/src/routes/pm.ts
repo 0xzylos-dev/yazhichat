@@ -143,26 +143,13 @@ const pmStickerSchema = pmAttachmentSchema.refine(
   'Sticker attachment required',
 );
 
-const sendPmSchema = z
-  .object({
-    text: z.string().trim().max(1000).default(''),
-    clientMessageId: z.uuid().optional(),
-    replyToId: z.string().max(80).optional(),
-    attachment: pmAttachmentSchema.optional(),
-    stickers: z.array(pmStickerSchema).max(10).optional(),
-  })
-  .superRefine((payload, context) => {
-    if (
-      payload.attachment?.kind === 'sticker' &&
-      (payload.stickers?.length ?? 0) >= 10
-    ) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Up to 10 stickers are allowed per message',
-        path: ['stickers'],
-      });
-    }
-  });
+const sendPmSchema = z.object({
+  text: z.string().trim().max(1000).default(''),
+  clientMessageId: z.uuid().optional(),
+  replyToId: z.string().max(80).optional(),
+  attachment: pmAttachmentSchema.optional(),
+  stickers: z.array(pmStickerSchema).optional(),
+});
 
 export function createPmRouter(io: Server): Router {
   const router = Router();
@@ -402,19 +389,21 @@ export function createPmRouter(io: Server): Router {
         return;
       }
 
-      if (senderAccount && isUserMuted(senderAccount)) {
+      if (isUserMuted(sender)) {
         res.status(403).json({
           error:
-            senderAccount.restrictionReason ||
+            senderAccount?.restrictionReason ??
+            sender.restrictionReason ??
             'Your account is temporarily muted',
         });
         return;
       }
 
-      if (senderAccount && isUserRestricted(senderAccount)) {
+      if (isUserRestricted(sender)) {
         res.status(403).json({
           error:
-            senderAccount.restrictionReason ||
+            senderAccount?.restrictionReason ??
+            sender.restrictionReason ??
             'Your account is temporarily restricted',
         });
         return;

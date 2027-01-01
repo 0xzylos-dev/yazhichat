@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import {
   hasPermission,
+  isUserKicked,
   isUserMuted,
   isUserRestricted,
 } from '../domain/permissions.js';
@@ -78,7 +79,7 @@ const publicStickerSchema = z
 export const publicMessageSchema = z
   .object({
     text: z.string().trim().max(100_000).default(''),
-    stickers: z.array(publicStickerSchema).max(10).optional(),
+    stickers: z.array(publicStickerSchema).optional(),
     stickerId: z.string().max(64).optional(),
     giphyStickerId: z
       .string()
@@ -199,10 +200,27 @@ export async function processPublicMessageSend(
   rawPayload: unknown,
 ): Promise<PublicSendResult> {
   const matrix = dataStore.getPermissionMatrix();
+  const guest = sender.isGuest
+    ? dataStore.getGuestSummaryById(sender.userId)
+    : undefined;
   const durableUser = sender.isGuest
     ? undefined
     : dataStore.getUserById(sender.userId);
   const effectiveRole = durableUser?.role ?? sender.role;
+
+  if (
+    (sender.isGuest && !guest) ||
+    (guest &&
+      (guest.status === 'banned' ||
+        isUserKicked(guest) ||
+        isUserRestricted(guest)))
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'This guest session cannot send messages',
+    };
+  }
 
   if (!hasPermission(effectiveRole, 'public_chat:send', matrix)) {
     return {
@@ -234,6 +252,14 @@ export async function processPublicMessageSend(
           'You are currently muted in public chat',
       };
     }
+  }
+  if (guest && isUserMuted(guest)) {
+    return {
+      ok: false,
+      status: 403,
+      error:
+        guest.restrictionReason || 'You are currently muted in public chat',
+    };
   }
 
   const parsed = publicMessageSchema.safeParse(rawPayload);
@@ -359,16 +385,7 @@ export async function processPublicMessageSend(
         error: 'Media sharing is temporarily restricted on your account',
       };
     }
-    if (durableUser) {
-      const quota = await dataStore.consumeGifQuota(durableUser.id);
-      if (!quota.allowed) {
-        return {
-          ok: false,
-          status: 429,
-          error: `Daily GIF allowance reached (${quota.used}/${quota.limit} for ${durableUser.rewardTier} tier)`,
-        };
-      }
-    }
+    if (durableUser) await dataStore.recordGifShare(durableUser.id);
 
     if (giphyId) {
       attachments.push({

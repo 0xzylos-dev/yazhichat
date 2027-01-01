@@ -51,7 +51,6 @@ import {
   GIPHY_STICKER_PACK,
   getNocturneStickerUrl,
   getStickerCode,
-  MAX_STICKERS_PER_MESSAGE,
   serializeStickerTokens,
   splitTextWithInlineStickers,
   updateStickerTokenPositions,
@@ -744,11 +743,7 @@ function canDirectlyModerateMessage(
   higherStaffOnline: boolean,
 ): boolean {
   const role = session.user.role;
-  if (
-    session.isGuest ||
-    targetRole === 'GUEST' ||
-    AUTHORITY_LEVEL[role] <= AUTHORITY_LEVEL[targetRole]
-  ) {
+  if (session.isGuest || AUTHORITY_LEVEL[role] <= AUTHORITY_LEVEL[targetRole]) {
     return false;
   }
 
@@ -1533,25 +1528,6 @@ export function PublicChatView({
   }
 
   function selectSticker(sticker: StickerDraft) {
-    const composition = serializeStickerTokens(
-      text,
-      selectedStickerTokens,
-      stickers.map((item) => ({
-        source: 'catalog' as const,
-        id: item.id,
-        title: item.label,
-        code: item.code,
-        previewUrl: item.url,
-      })),
-    );
-    if (composition.stickers.length >= MAX_STICKERS_PER_MESSAGE) {
-      onNotify(
-        `You can add up to ${MAX_STICKERS_PER_MESSAGE} stickers per message.`,
-        'error',
-      );
-      return;
-    }
-
     const start = Math.max(
       0,
       Math.min(composerSelectionRef.current?.start ?? text.length, text.length),
@@ -1636,13 +1612,6 @@ export function PublicChatView({
       selectedStickerTokens,
       catalog,
     );
-    if (composition.stickers.length > MAX_STICKERS_PER_MESSAGE) {
-      onNotify(
-        `You can add up to ${MAX_STICKERS_PER_MESSAGE} stickers per message.`,
-        'error',
-      );
-      return;
-    }
     const filesToUpload = extra ? [] : [...mediaFiles, ...directMediaFiles];
     const trimmed = composition.text.trim();
     const leadingTrim =

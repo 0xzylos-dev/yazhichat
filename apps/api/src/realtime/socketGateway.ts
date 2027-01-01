@@ -118,7 +118,20 @@ export function attachSocketGateway(io: Server): void {
     );
 
     if (payload) {
-      if (!payload.isGuest) {
+      if (payload.isGuest) {
+        const guest = dataStore.getGuestSummaryById(payload.sub);
+        if (
+          !guest ||
+          guest.status === 'banned' ||
+          isUserKicked(guest) ||
+          isUserRestricted(guest)
+        ) {
+          next(new Error('Invalid or revoked guest session'));
+          return;
+        }
+        payload.role = 'GUEST';
+        payload.username = guest.username;
+      } else {
         const user = dataStore.getUserById(payload.sub);
         if (
           !user ||
@@ -553,7 +566,11 @@ export function attachSocketGateway(io: Server): void {
       (payload: { peerId?: string; isTyping?: boolean }) => {
         if (dataStore.getSiteSettings().maintenanceMode) return;
         if (!session || !payload?.peerId) return;
-        const sender = dataStore.getUserById(session.sub);
+        const sender =
+          dataStore.getUserById(session.sub) ??
+          (session.isGuest
+            ? dataStore.getGuestSummaryById(session.sub)
+            : undefined);
         const role = sender?.role ?? session.role;
         if (
           !hasPermission(role, 'pm:access', dataStore.getPermissionMatrix())
@@ -563,7 +580,7 @@ export function attachSocketGateway(io: Server): void {
         if (sender && (isUserMuted(sender) || isUserRestricted(sender))) {
           return;
         }
-        if (!sender && !dataStore.getGuestSummaryById(session.sub)) return;
+        if (!sender) return;
         io.to(`user:${payload.peerId}`).emit('pm:typing', {
           fromUserId: session.sub,
           isTyping: Boolean(payload.isTyping),
@@ -647,20 +664,22 @@ export function attachSocketGateway(io: Server): void {
             ack?.({ ok: false, error: 'Recipient unavailable' });
             return;
           }
-          if (senderAccount && isUserMuted(senderAccount)) {
+          if (isUserMuted(sender)) {
             ack?.({
               ok: false,
               error:
-                senderAccount.restrictionReason ||
+                senderAccount?.restrictionReason ??
+                sender.restrictionReason ??
                 'Your account is temporarily muted',
             });
             return;
           }
-          if (senderAccount && isUserRestricted(senderAccount)) {
+          if (isUserRestricted(sender)) {
             ack?.({
               ok: false,
               error:
-                senderAccount.restrictionReason ||
+                senderAccount?.restrictionReason ??
+                sender.restrictionReason ??
                 'Your account is temporarily restricted',
             });
             return;

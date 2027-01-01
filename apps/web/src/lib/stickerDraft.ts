@@ -41,8 +41,6 @@ export type InlineMessagePart =
   | { kind: 'text'; text: string }
   | { kind: 'sticker'; attachment: MessageAttachment };
 
-export const MAX_STICKERS_PER_MESSAGE = 10;
-
 export function getStickerCode(
   sticker: StickerDraft,
   selected: SelectedStickerToken[],
@@ -50,7 +48,8 @@ export function getStickerCode(
 ) {
   if (sticker.source === 'catalog') {
     return (
-      sticker.code ?? `:nocturne_${sticker.id.replace(/^stk_yazhi_/, '')}:`
+      sticker.code ??
+      `:nocturne_${sticker.id.replace(/^stk_yazhi_/, '')}:`
     );
   }
 
@@ -131,8 +130,7 @@ export function serializeStickerTokens(
       .filter((sticker) => sticker.source === 'catalog')
       .map((sticker) => [
         (
-          sticker.code ??
-          `:nocturne_${sticker.id.replace(/^stk_yazhi_/, '')}:`
+          sticker.code ?? `:nocturne_${sticker.id.replace(/^stk_yazhi_/, '')}:`
         ).toLowerCase(),
         sticker,
       ]),

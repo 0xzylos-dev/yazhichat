@@ -30,6 +30,7 @@ import type {
   ReportActionItem,
   ReportItem,
   ReportProfile,
+  PermissionKey,
   Role,
 } from '../domain/types.js';
 import {
@@ -1389,6 +1390,294 @@ export function createModerationRouter(io: Server): Router {
       }
       emitReportsUpdated(io);
       res.json({ report: enrichReportProfiles(updated) });
+    },
+  );
+
+  router.post(
+    '/guests/:id/:action',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const action = String(req.params.action);
+      if (!['warn', 'mute', 'restrict', 'kick', 'ban'].includes(action)) {
+        res.status(404).json({ error: 'Guest moderation action not found' });
+        return;
+      }
+      const moderationAction = action as
+        'warn' | 'mute' | 'restrict' | 'kick' | 'ban';
+      const permission = (
+        {
+          warn: 'moderation:warn',
+          mute: 'moderation:mute',
+          restrict: 'moderation:restrict',
+          kick: 'moderation:kick',
+          ban: 'moderation:ban',
+        } as const
+      )[moderationAction] satisfies PermissionKey;
+      if (
+        !hasPermission(auth.role, permission, dataStore.getPermissionMatrix())
+      ) {
+        res.status(403).json({
+          error: `Forbidden: missing permission "${permission}"`,
+        });
+        return;
+      }
+      if (!canPerformModerationAction(auth.role, moderationAction)) {
+        res.status(403).json({
+          error: `Your staff role cannot ${moderationAction} users`,
+        });
+        return;
+      }
+      if (
+        moderationAction === 'mute' &&
+        auth.role === 'PATROL' &&
+        hasHigherStaffOnline()
+      ) {
+        res.status(403).json({
+          error:
+            'Patrol staff can only mute users when higher staff are offline',
+        });
+        return;
+      }
+
+      const target = dataStore.getGuestSummaryById(String(req.params.id));
+      if (!target || target.role !== 'GUEST') {
+        res.status(404).json({ error: 'Active guest session not found' });
+        return;
+      }
+      if (!canActOnTarget(auth.role, target.role)) {
+        res.status(403).json({
+          error:
+            'Authority violation: cannot modify an equal or higher-authority account',
+        });
+        return;
+      }
+
+      let reason = '';
+      let reportId: string | undefined;
+      let resolveReport = false;
+      let durationMinutes = 0;
+      let warningCategory: ModerationWarningCategory | undefined;
+      let warningNote = '';
+      let validationError: string | undefined;
+
+      if (moderationAction === 'warn') {
+        const parsed = userWarningSchema.safeParse(req.body);
+        if (!parsed.success) {
+          validationError =
+            parsed.error.issues[0]?.message ?? 'Invalid warning parameters';
+        } else {
+          warningCategory = parsed.data.category;
+          warningNote = parsed.data.note;
+          const label = warningCategoryLabels[warningCategory];
+          reason = warningNote ? `${label}: ${warningNote}` : label;
+        }
+      } else if (moderationAction === 'mute') {
+        const parsed = muteSchema.safeParse(req.body);
+        if (!parsed.success) {
+          validationError =
+            parsed.error.issues[0]?.message ?? 'Invalid mute parameters';
+        } else {
+          reason = parsed.data.reason;
+          durationMinutes = parsed.data.minutes;
+          reportId = parsed.data.reportId;
+          resolveReport = parsed.data.resolveReport;
+        }
+      } else if (moderationAction === 'restrict') {
+        const parsed = restrictSchema.safeParse(req.body);
+        if (!parsed.success) {
+          validationError =
+            parsed.error.issues[0]?.message ?? 'Invalid restriction parameters';
+        } else {
+          reason = parsed.data.reason;
+          durationMinutes = parsed.data.hours * 60;
+          reportId = parsed.data.reportId;
+          resolveReport = parsed.data.resolveReport;
+        }
+      } else if (moderationAction === 'kick') {
+        const parsed = kickSchema.safeParse(req.body);
+        if (!parsed.success) {
+          validationError =
+            parsed.error.issues[0]?.message ?? 'A kick reason is required';
+        } else {
+          reason = parsed.data.reason;
+          durationMinutes = parsed.data.durationMinutes;
+          reportId = parsed.data.reportId;
+          resolveReport = parsed.data.resolveReport;
+        }
+      } else {
+        const parsed = banSchema.safeParse(req.body);
+        if (!parsed.success) {
+          validationError =
+            parsed.error.issues[0]?.message ?? 'A ban reason is required';
+        } else {
+          reason = parsed.data.reason;
+          reportId = parsed.data.reportId;
+          resolveReport = parsed.data.resolveReport;
+        }
+      }
+      if (validationError) {
+        res.status(400).json({ error: validationError });
+        return;
+      }
+
+      const linkedReport = await findLinkedReport(
+        reportId,
+        target.id,
+        auth.role,
+      );
+      if (!linkedReport.ok) {
+        res.status(linkedReport.status).json({ error: linkedReport.error });
+        return;
+      }
+      if (resolveReport && !linkedReport.report) {
+        res.status(400).json({ error: 'Resolving requires a linked report' });
+        return;
+      }
+      if (resolveReport && auth.role === 'PATROL') {
+        res.status(403).json({ error: 'Patrol staff cannot resolve reports' });
+        return;
+      }
+
+      const now = new Date();
+      const createdAt = now.toISOString();
+      const expiresAt = new Date(
+        now.getTime() + durationMinutes * 60_000,
+      ).toISOString();
+      const updated = dataStore.updateGuestSummary(target.id, (guest) => {
+        if (moderationAction === 'mute') {
+          guest.status = 'muted';
+          guest.mutedUntil = expiresAt;
+          guest.restrictionReason = reason;
+        } else if (moderationAction === 'restrict') {
+          guest.status = 'restricted';
+          guest.restrictedUntil = expiresAt;
+          guest.restrictionReason = reason;
+        } else if (moderationAction === 'kick') {
+          guest.kickedUntil = expiresAt;
+          guest.restrictionReason = reason;
+        } else if (moderationAction === 'ban') {
+          guest.status = 'banned';
+          guest.restrictionReason = reason;
+          delete guest.mutedUntil;
+          delete guest.restrictedUntil;
+          delete guest.kickedUntil;
+        }
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Active guest session not found' });
+        return;
+      }
+
+      let details: string;
+      let reportAction: ReportActionItem['action'] | undefined;
+      if (moderationAction === 'warn') {
+        const categoryLabel = warningCategoryLabels[warningCategory!];
+        details = `Warned ${target.username} for ${categoryLabel}`;
+        const warning = {
+          targetUserId: target.id,
+          targetUsername: target.username,
+          category: warningCategory!,
+          categoryLabel,
+          ...(warningNote ? { note: warningNote } : {}),
+          details,
+          actorProfile: getReportProfile(auth.sub, auth.username, auth.role),
+          targetProfile: getReportProfile(target.id, target.username, 'GUEST'),
+          createdAt,
+        };
+        io.to(`user:${target.id}`).emit('moderation:user_warning', warning);
+      } else {
+        const actionNames = {
+          mute: `Muted ${target.username} for ${durationMinutes} minutes`,
+          restrict: `Restricted ${target.username} for ${durationMinutes / 60} hours`,
+          kick: `Disconnected ${target.username} and blocked access for ${formatKickDuration(durationMinutes)}`,
+          ban: `Banned ${target.username}`,
+        };
+        details = actionNames[moderationAction];
+        reportAction =
+          moderationAction === 'mute'
+            ? 'muted'
+            : moderationAction === 'restrict'
+              ? 'restricted'
+              : moderationAction === 'kick'
+                ? 'kicked'
+                : 'banned';
+
+        if (moderationAction === 'kick') {
+          io.to(`user:${target.id}`).emit('account:kicked', {
+            actorUsername: auth.username,
+            actorRole: auth.role,
+            reason,
+            kickedUntil: updated.kickedUntil,
+          });
+          io.in(`user:${target.id}`).disconnectSockets(true);
+        } else {
+          io.to(`user:${target.id}`).emit('account:status', {
+            status: updated.status,
+            mutedUntil: updated.mutedUntil,
+            restrictedUntil: updated.restrictedUntil,
+            reason: updated.restrictionReason,
+          });
+          if (moderationAction === 'ban') {
+            io.in(`user:${target.id}`).disconnectSockets(true);
+          }
+        }
+      }
+
+      const auditAction = {
+        warn: 'USER_WARNED',
+        mute: 'USER_MUTED',
+        restrict: 'USER_RESTRICTED',
+        kick: 'USER_KICKED',
+        ban: 'USER_BANNED',
+      }[moderationAction];
+      await dataStore.recordAudit({
+        actorId: auth.sub,
+        actorUsername: auth.username,
+        actorRole: auth.role,
+        targetId: target.id,
+        targetUsername: target.username,
+        action: auditAction,
+        details,
+        reason,
+      });
+      details = includeReportResolution(details, resolveReport);
+      if (resolveReport) {
+        await resolveLinkedReportAfterAction(
+          linkedReport.report,
+          auth,
+          details,
+        );
+      }
+      if (reportAction) {
+        await addReportActionAndNotifyReporter(
+          io,
+          linkedReport.report,
+          auth,
+          reportAction,
+          details,
+          reason,
+        );
+      }
+      emitHigherStaffAction(io, {
+        actorId: auth.sub,
+        actorUsername: auth.username,
+        actorRole: auth.role,
+        targetUserId: target.id,
+        targetUsername: target.username,
+        action: moderationAction === 'warn' ? 'warned' : reportAction!,
+        details,
+        reason,
+        reportId,
+        createdAt,
+      });
+      emitReportsUpdated(io);
+
+      res.json({
+        ...(moderationAction === 'warn'
+          ? { status: 'warned' }
+          : { status: updated.status, kickedUntil: updated.kickedUntil }),
+      });
     },
   );
 

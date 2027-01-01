@@ -3025,8 +3025,8 @@ export function StaffConsoleView({
                     color: 'var(--text-muted)',
                   }}
                 >
-                  All tiers remain strictly bounded (max 200 GIFs/day, max 1000
-                  daily Gold cap).
+                  GIF and sticker sharing are not limited by rank. GIF rank
+                  rewards and daily Gold remain capped.
                 </p>
               </div>
               <button
@@ -3053,7 +3053,7 @@ export function StaffConsoleView({
                 >
                   <TierBadge tier={t.tier} />
                   <label className="field-label" style={{ fontSize: 11 }}>
-                    GIFs / Day
+                    GIF rank rewards / day
                     <input
                       type="number"
                       className="input"
@@ -3068,30 +3068,6 @@ export function StaffConsoleView({
                                 tiers: prev.tiers.map((item, i) =>
                                   i === idx
                                     ? { ...item, gifsPerDay: val }
-                                    : item,
-                                ),
-                              }
-                            : prev,
-                        );
-                      }}
-                    />
-                  </label>
-                  <label className="field-label" style={{ fontSize: 11 }}>
-                    Sticker Slots
-                    <input
-                      type="number"
-                      className="input"
-                      style={{ width: '100%', height: 32, marginTop: 4 }}
-                      value={t.stickerSlots}
-                      onChange={(e) => {
-                        const val = Number(e.target.value) || 1;
-                        setRewardDraft((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                tiers: prev.tiers.map((item, i) =>
-                                  i === idx
-                                    ? { ...item, stickerSlots: val }
                                     : item,
                                 ),
                               }
