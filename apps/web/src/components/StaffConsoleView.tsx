@@ -266,6 +266,7 @@ function StaffRoleDropdown({
   if (REVERTABLE_STAFF_ROLES.has(value)) {
     eligibleOptions.unshift('REVERT');
   }
+  const [openUp, setOpenUp] = useState(false);
   const listboxId = `staff-role-options-${userId}`;
 
   useEffect(() => {
@@ -303,7 +304,13 @@ function StaffRoleDropdown({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          if (!open && triggerRef.current) {
+            const rect = triggerRef.current.getBoundingClientRect();
+            setOpenUp(rect.bottom > window.innerHeight / 2);
+          }
+          setOpen((current) => !current);
+        }}
       >
         <span>{roleDisplayName(value)}</span>
         <ChevronDown size={12} aria-hidden="true" />
@@ -313,6 +320,11 @@ function StaffRoleDropdown({
           id={listboxId}
           className="staff-role-dropdown-options"
           role="listbox"
+          style={
+            openUp
+              ? { top: 'auto', bottom: 'calc(100% + 4px)', maxHeight: '260px', overflowY: 'auto' }
+              : { maxHeight: '260px', overflowY: 'auto' }
+          }
           aria-label={`Role options for ${username}`}
         >
           {eligibleOptions.map((role) => (
