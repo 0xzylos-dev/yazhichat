@@ -3031,8 +3031,12 @@ export function App() {
         }
         setSession((prev) => {
           if (!prev) return prev;
+          const isIncomingForMe =
+            payload.message?.recipientId === prev.user.id;
           const unreadPmCount = Number.isFinite(payload.totalUnread)
-            ? Math.max(0, payload.totalUnread ?? 0)
+            ? isIncomingForMe
+              ? Math.max(prev.unreadPmCount + 1, payload.totalUnread ?? 0)
+              : Math.max(0, payload.totalUnread ?? 0)
             : prev.unreadPmCount + 1;
           return { ...prev, unreadPmCount };
         });
